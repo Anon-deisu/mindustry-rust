@@ -5,7 +5,9 @@ use crate::{
     core::World,
     entities::{unit_ref::UnitRef, unit_world::UnitWorld},
 };
-use std::thread::JoinHandle;
+use std::{cell::RefCell, rc::Rc, thread::JoinHandle};
+
+pub type UnitGroupRef = Rc<RefCell<UnitGroup>>;
 
 /// Formation retains the same unit objects across network ID and ownership changes.
 #[derive(Default)]

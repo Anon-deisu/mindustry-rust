@@ -174,7 +174,7 @@ impl AIController {
                 unit.wobble(context.time, context.delta);
             }
             unit.look_at(
-                unit.pref_rotation(definition, context.world),
+                unit.pref_rotation(definition, context.world, context.state),
                 definition,
                 context.delta,
             );
@@ -409,15 +409,7 @@ impl AIController {
         } else {
             None
         };
-        let next = adapter.next_tile(
-            &context.paths.pathfinder,
-            unit.team,
-            cost,
-            field,
-            tile,
-            true,
-            avoid,
-        );
+        let next = adapter.next_tile(context, unit.team, cost, field, tile, true, avoid);
         if (tile.pos() == next.pos() && stop_at_target_tile)
             || !unit.can_pass(next.x as i32, next.y as i32, definition, context.world)
         {

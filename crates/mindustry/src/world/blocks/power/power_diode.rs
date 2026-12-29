@@ -3,8 +3,9 @@
 use super::{PowerGraph, PowerWorld};
 use crate::{
     TilePosition,
+    arc::math::geom::Geometry,
     core::World,
-    world::{Block, meta::BlockGroup},
+    world::{Block, Building, meta::BlockGroup},
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -25,7 +26,7 @@ impl PowerDiode {
     pub fn bar(world: &World, tile: Option<TilePosition>) -> f32 {
         if let Some(building) = tile.and_then(|position| world.build_at(position)) {
             if world.resolve_block(&building.block).has_power {
-                let graph = &world.logistics.graphs[&building.power.as_ref().unwrap().graph];
+                let graph = world.power_graph(building.power.as_ref().unwrap().graph);
                 return graph.last_power_stored() / graph.total_battery_capacity(world);
             }
         }
@@ -34,34 +35,33 @@ impl PowerDiode {
 
     pub fn update(world: &mut World, position: TilePosition) {
         let building = world.build_at(position).unwrap();
-        let team = building.team;
-        let rotation = building.rotation;
-        let Some(front) = crate::world::blocks::distribution::TransportWorldView::nearby(
-            world, position, rotation,
-        ) else {
-            return;
-        };
-        let Some(back) = crate::world::blocks::distribution::TransportWorldView::nearby(
-            world,
-            position,
-            (rotation + 2) % 4,
-        ) else {
-            return;
-        };
-        let back = world.build_at(back).unwrap();
-        let front = world.build_at(front).unwrap();
+        if let Some((back, front)) = Self::endpoints(world, building) {
+            Self::update_graphs(world, back, front);
+        }
+    }
+
+    /// Building.front/back use the original receiver's tile, including
+    /// Vars.emptyTile on a payload. It need not occupy that tile in World.
+    pub(super) fn endpoints(world: &World, building: &Building) -> Option<(i32, i32)> {
+        let distance = world.resolve_block(&building.block).size / 2 + 1;
+        let direction = Geometry::d4(building.rotation);
+        let dx = direction.x * distance;
+        let dy = direction.y * distance;
+        let front = world.build(building.tile_x() + dx, building.tile_y() + dy)?;
+        let back = world.build(building.tile_x() - dx, building.tile_y() - dy)?;
         if !world.resolve_block(&back.block).has_power
             || !world.resolve_block(&front.block).has_power
-            || back.team != team
-            || front.team != team
+            || back.team != building.team
+            || front.team != building.team
         {
-            return;
+            return None;
         }
         let back_id = back.power.as_ref().unwrap().graph;
         let front_id = front.power.as_ref().unwrap().graph;
-        if back_id == front_id {
-            return;
-        }
+        (back_id != front_id).then_some((back_id, front_id))
+    }
+
+    pub(super) fn update_graphs(world: &mut World, back_id: i32, front_id: i32) {
         let mut back = world.logistics.graphs.remove(&back_id).unwrap();
         let mut front = world.logistics.graphs.remove(&front_id).unwrap();
         Self::transfer(&mut back, &mut front, world);

@@ -503,6 +503,8 @@ pub fn initialize_progression(
     bundle: Option<&Bundle>,
     tree: &TechTree,
 ) -> io::Result<()> {
+    // OreBlock.init takes its name from the final item, including mod overrides.
+    logic.world.refresh_ore_names(bundle);
     logic.combat.initialize_definitions(|id| {
         let unit = logic.units.unit_type(id);
         unit.lifetime * unit.speed
@@ -510,6 +512,7 @@ pub fn initialize_progression(
     let unit_ids: Vec<_> = logic.units.unit_types.keys().copied().collect();
     for id in unit_ids {
         let unit = Arc::get_mut(logic.units.unit_types.get_mut(&id).unwrap()).unwrap();
+        unit.init_tread_effect(&mut logic.effects);
         unit.init_gameplay(&mut logic.combat);
         logic.units.estimate_dps(id, &logic.combat.bullet_types);
     }
@@ -575,6 +578,11 @@ pub fn initialize_progression(
     }
     for planet in &mut planets.all {
         planet.unlockable.post_init();
+    }
+    for id in 0..registry.count(ContentType::Team) {
+        registry
+            .with_team_entry_mut(id as ContentId, |entry| entry.unlockable.post_init())
+            .unwrap();
     }
     Ok(())
 }

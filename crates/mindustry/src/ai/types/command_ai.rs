@@ -3,6 +3,7 @@ use super::{AiContext, command_target::CommandTarget};
 use crate::{
     ContentId, EntityId, TeamId, TilePosition,
     ai::{
+        UnitGroup, UnitGroupRef,
         unit_command::UnitCommand,
         unit_stance::{StanceBits, UnitStance, UnitStances},
     },
@@ -123,8 +124,13 @@ pub trait CommandContext {
     fn is_near_obstacle(&self, unit: &Unit, other: &Unit) -> bool;
     fn is_path_impassable(&self, unit: &Unit, definition: &UnitType, x: i32, y: i32) -> bool;
     fn peer_target_position(&self, unit: &crate::entities::unit_ref::UnitRef) -> Option<Vec2>;
-    fn formation_offset(&self, group: usize, index: usize) -> Option<Vec2>;
-    fn update_group_raycast(&mut self, unit: &Unit, group: usize, index: usize, destination: Vec2);
+    fn update_group_raycast(
+        &self,
+        unit: &Unit,
+        group: &mut UnitGroup,
+        index: usize,
+        destination: Vec2,
+    );
     fn attack_target_position(&self, target: &CommandTarget, unit: &Unit) -> Vec2;
     fn can_pickup_unit(
         &self,
@@ -189,7 +195,7 @@ pub struct CommandAI {
     pub target_pos: Option<Vec2>,
     pub target_build: Option<crate::world::BuildingRef>,
     pub attack_target: Option<CommandTarget>,
-    pub group: Option<usize>,
+    pub group: Option<UnitGroupRef>,
     pub group_index: usize,
     pub unreachable_buildings: Vec<TilePosition>,
     pub read_attack_target: i32,
@@ -756,8 +762,8 @@ impl CommandAI {
             let mut move_target = destination;
             let mut offset_destination = destination;
             if self.command != Some(UnitCommand::ENTER_PAYLOAD) {
-                if let Some(group) = self.group {
-                    if let Some(offset) = context.formation_offset(group, self.group_index) {
+                if let Some(group) = &self.group {
+                    if let Some(offset) = group.borrow().offset(self.group_index) {
                         offset_destination.add(offset);
                     }
                 }
@@ -1109,12 +1115,17 @@ impl CommandAI {
                     self.command_queue.push(CommandPosition::Position(previous));
                 }
             }
-            if let Some(group) = self.group {
+            if let Some(group) = &self.group {
                 let destination = match next {
                     CommandPosition::Position(position) => position,
                     CommandPosition::Target(target) => target.position(&context.ai(), Some(unit)),
                 };
-                context.update_group_raycast(unit, group, self.group_index, destination);
+                context.update_group_raycast(
+                    unit,
+                    &mut group.borrow_mut(),
+                    self.group_index,
+                    destination,
+                );
             }
         } else {
             self.group = None;

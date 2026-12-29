@@ -3,9 +3,14 @@ use super::{
     Bundle,
     element::{Bounds, TextMetrics, WHITE, alpha},
     format::format_amount,
+    styles::Drawable,
 };
 use crate::{
     ContentId,
+    arc::{
+        graphics::Color,
+        scene::ui::tooltip::{Tooltip, TooltipTarget},
+    },
     graphics::draw::{DrawList, FontKind, align},
     type_::Item,
     world::modules::ItemModule,
@@ -16,13 +21,35 @@ use std::collections::BTreeSet;
 pub struct CoreItemsDisplay {
     used_items: BTreeSet<ContentId>,
     visible_items: Vec<ContentId>,
+    targets: Vec<TooltipTarget>,
     pub background: bool,
 }
 
 impl CoreItemsDisplay {
+    fn tooltip(text: String) -> Tooltip {
+        Tooltip::label(
+            text,
+            FontKind::Outline,
+            Some(Drawable::Tinted("whiteui", alpha(Color::BLACK, 0.6))),
+            4.0,
+        )
+    }
+
     pub fn reset_used(&mut self) {
         self.used_items.clear();
+        self.visible_items.clear();
+        self.clear_targets();
         self.background = false;
+    }
+
+    fn clear_targets(&mut self) {
+        for target in self.targets.drain(..) {
+            target.tooltip.set_attached(false);
+        }
+    }
+
+    pub fn tooltip_targets(&self) -> &[TooltipTarget] {
+        &self.targets
     }
 
     /// `Seq.contains` in the source stops after the first newly seen item each update.
@@ -30,6 +57,7 @@ impl CoreItemsDisplay {
         if let Some(core) = core {
             for item in items {
                 if core.get(item.id) > 0 && self.used_items.insert(item.id) {
+                    self.clear_targets();
                     self.visible_items = items
                         .iter()
                         .filter(|item| self.used_items.contains(&item.id))
@@ -92,7 +120,7 @@ impl CoreItemsDisplay {
     }
 
     pub fn draw(
-        &self,
+        &mut self,
         list: &mut DrawList,
         bounds: Bounds,
         items: &[Item],
@@ -113,13 +141,17 @@ impl CoreItemsDisplay {
         }
         let columns = self.columns(core, bundle, metrics, scale);
         let row_height = (24.0 * scale).max(metrics.line_height(FontKind::Default, scale));
+        let used_width = columns[..self.visible_items.len().min(4)]
+            .iter()
+            .map(|width| width + 30.0 * scale)
+            .sum::<f32>();
+        let left = bounds.x + (bounds.width - used_width) / 2.0;
         for (index, id) in self.visible_items.iter().enumerate() {
             let view = items
                 .iter()
                 .find(|view| view.id == *id)
                 .expect("Visible core items belong to the content registry");
-            let x = bounds.x
-                + 4.0 * scale
+            let x = left
                 + columns[..index % 4]
                     .iter()
                     .map(|width| width + 30.0 * scale)
@@ -141,6 +173,27 @@ impl CoreItemsDisplay {
                 0.0,
             );
             let amount = core.map_or(0, |items| items.get(*id));
+            let column = columns[index % 4];
+            let icon_bounds = Bounds::new(x, y - 12.0 * scale, 24.0 * scale, 24.0 * scale);
+            let text_height = metrics.line_height(FontKind::Default, scale);
+            let count_bounds =
+                Bounds::new(x + 27.0 * scale, y - text_height / 2.0, column, text_height);
+            let count = amount.to_string();
+            if index * 2 == self.targets.len() {
+                self.targets.push(TooltipTarget {
+                    bounds: icon_bounds,
+                    tooltip: Self::tooltip(view.localized_name.clone()),
+                });
+                self.targets.push(TooltipTarget {
+                    bounds: count_bounds,
+                    tooltip: Self::tooltip(count),
+                });
+            } else {
+                self.targets[index * 2].bounds = icon_bounds;
+                let target = &mut self.targets[index * 2 + 1];
+                target.bounds = count_bounds;
+                target.tooltip.set_text(count);
+            }
             list.text(
                 format_amount(amount as i64, bundle),
                 [x + 27.0 * scale, y],
@@ -151,44 +204,5 @@ impl CoreItemsDisplay {
             );
         }
         list.reset();
-    }
-
-    pub fn tooltip(
-        &self,
-        point: [f32; 2],
-        bounds: Bounds,
-        items: &[Item],
-        core: Option<&ItemModule>,
-        bundle: &Bundle,
-        metrics: &impl TextMetrics,
-        scale: f32,
-    ) -> Option<String> {
-        let columns = self.columns(core, bundle, metrics, scale);
-        let row_height = (24.0 * scale).max(metrics.line_height(FontKind::Default, scale));
-        for (index, id) in self.visible_items.iter().enumerate() {
-            let x = bounds.x
-                + 4.0 * scale
-                + columns[..index % 4]
-                    .iter()
-                    .map(|width| width + 30.0 * scale)
-                    .sum::<f32>();
-            let y = bounds.y + bounds.height - 4.0 * scale - row_height * ((index / 4 + 1) as f32);
-            if Bounds::new(x, y, 24.0 * scale, row_height).contains(point[0], point[1]) {
-                return Some(
-                    items
-                        .iter()
-                        .find(|view| view.id == *id)
-                        .unwrap()
-                        .localized_name
-                        .clone(),
-                );
-            }
-            if Bounds::new(x + 27.0 * scale, y, columns[index % 4], row_height)
-                .contains(point[0], point[1])
-            {
-                return Some(core.map_or(0, |items| items.get(*id)).to_string());
-            }
-        }
-        None
     }
 }

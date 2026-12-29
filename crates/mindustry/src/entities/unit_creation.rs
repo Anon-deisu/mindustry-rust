@@ -13,10 +13,7 @@ use super::{Unit, UnitRef, UnitWorld};
 use crate::{
     ContentId, EntityId, TeamId,
     ai::types::{AiRuntime, ControllerState},
-    arc::{
-        graphics::Color,
-        math::{Angles, Vec2},
-    },
+    arc::{graphics::Color, math::Vec2},
     asyncs::UnitPhysicsContext,
     core::{World, runtime_context::UnitFrameContext},
     game::Rules,
@@ -306,14 +303,10 @@ impl UnitWorld {
             definition.segment_unit,
             definition.segment_end_unit,
         );
-        let offset = if segmented {
-            Vec2::new(
-                Angles::trnsx(rotation, spacing * segments as f32 / 2.0),
-                Angles::trnsy(rotation, spacing * segments as f32 / 2.0),
-            )
-        } else {
-            Vec2::ZERO
-        };
+        let mut offset = Vec2::ZERO;
+        if segmented {
+            offset.trns(rotation, spacing * segments as f32 / 2.0);
+        }
         let mut detached =
             self.create_detached(type_id, team, &context.frame.state.rules, context.world)?;
         detached.unit.rotation = rotation;
@@ -325,7 +318,7 @@ impl UnitWorld {
             consumer(self, &reference, context)?;
         }
         if segmented {
-            let mut last = id;
+            let mut last = reference.clone();
             for index in 0..segments {
                 let next_type = if index == segments - 1 {
                     end_type.unwrap_or(segment_type.unwrap_or(type_id))
@@ -338,18 +331,18 @@ impl UnitWorld {
                     &context.frame.state.rules,
                     context.world,
                 )?;
-                next.unit.x = x - Angles::trnsx(rotation, spacing * (index + 1) as f32) + offset.x;
-                next.unit.y = y - Angles::trnsy(rotation, spacing * (index + 1) as f32) + offset.y;
+                let mut displacement = Vec2::ZERO;
+                displacement.trns(rotation, spacing * (index + 1) as f32);
+                next.unit.x = x - displacement.x + offset.x;
+                next.unit.y = y - displacement.y + offset.y;
                 next.unit.rotation = rotation;
                 let next_reference = next.unit.unit_ref();
-                let next_id = self.add_detached(next, context)?;
-                if self.units[&next_id].entity_kind == UnitEntityKind::Segment {
-                    super::comp::segment_comp::add_child(&mut self.units, last, next_id);
-                }
+                self.add_detached(next, context)?;
+                super::comp::segment_comp::add_child(self, context.world, &last, &next_reference);
                 if let Some(consumer) = &mut consumer {
                     consumer(self, &next_reference, context)?;
                 }
-                last = next_id;
+                last = next_reference;
             }
         }
         Ok((id, reference))

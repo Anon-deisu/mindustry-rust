@@ -1,5 +1,9 @@
 // Source: core/src/mindustry/ui/fragments/HudFragment.java
 //! Wave controls, unit and payload display, pause state and spawn warnings.
+mod core_info;
+mod editor_blocks;
+pub use editor_blocks::{EditorBlockAction, EditorBlocks};
+
 use crate::{
     arc::{graphics::Color, math::Mathf, util::Time},
     core::Logic,
@@ -138,7 +142,11 @@ pub struct HudFragment {
     pub network_server: bool,
     pub player_admin: bool,
     pub waiting_for_players: bool,
+    pause_disabled: bool,
+    pause_label_alpha: f32,
     pub core_items: CoreItemsDisplay,
+    pub editor_blocks: EditorBlocks,
+    core_info: core_info::CoreInfo,
     hud_text: String,
     show_hud_text: bool,
     hud_alpha: f32,
@@ -168,7 +176,11 @@ impl Default for HudFragment {
             network_server: false,
             player_admin: false,
             waiting_for_players: false,
+            pause_disabled: false,
+            pause_label_alpha: 1.0,
             core_items: CoreItemsDisplay::default(),
+            editor_blocks: EditorBlocks::default(),
+            core_info: core_info::CoreInfo::default(),
             hud_text: String::new(),
             show_hud_text: false,
             hud_alpha: 0.0,
@@ -193,8 +205,13 @@ impl HudFragment {
     pub fn toggle_menus(&mut self) {
         self.shown = !self.shown;
     }
+    pub fn show_pause_disabled(&mut self) {
+        self.pause_disabled = true;
+    }
     pub(crate) fn reset_world(&mut self) {
         self.core_items.reset_used();
+        self.core_info.reset();
+        self.editor_blocks.reset_world();
         self.show_hud_text = false;
         self.hud_alpha = 0.0;
     }
@@ -209,6 +226,7 @@ impl HudFragment {
         self.width = width;
         self.height = height;
         self.scale = scale;
+        self.editor_blocks.color_picker.resize(width, height, scale);
     }
     pub fn set_mobile_platform(&mut self, platform: super::menu_fragment::MenuPlatform) {
         self.mobile = platform.mobile;
@@ -216,6 +234,7 @@ impl HudFragment {
         self.margin_top = platform.margin_top;
         self.margin_right = platform.margin_right;
         self.margin_bottom = platform.margin_bottom;
+        self.core_info.notch = platform.mac_notch_height;
     }
     fn center(&self) -> [f32; 2] {
         [
@@ -233,6 +252,14 @@ impl HudFragment {
     }
     pub fn update(&mut self, delta_seconds: f32) {
         self.delta = delta_seconds * 60.0;
+        if self.pause_disabled {
+            self.pause_label_alpha -= self.delta / 60.0;
+            if self.pause_label_alpha <= 0.0 {
+                self.pause_disabled = false;
+            }
+        } else {
+            self.pause_label_alpha = 1.0;
+        }
         let target = if self.show_hud_text { 1.0 } else { 0.0 };
         self.hud_alpha += (target - self.hud_alpha) * (0.2 * self.delta).clamp(0.0, 1.0);
     }
@@ -401,8 +428,14 @@ impl HudFragment {
     /// makeStatusTable is touchable even without an enabled skip action; both
     /// the original wave pane and its button prevent clicks reaching the world.
     pub fn has_mouse(&self, point: [f32; 2], logic: &Logic) -> bool {
-        if !self.shown() || logic.state.is_editor() || logic.state.is_menu() {
+        if !self.shown() || logic.state.is_menu() {
             return false;
+        }
+        if self.core_info.has_mouse(point) {
+            return true;
+        }
+        if logic.state.is_editor() {
+            return self.editor_blocks.has_mouse(point);
         }
         let skip = self.skip_bounds();
         Bounds::new(self.margin_left, skip.y, 329.0 * self.scale, skip.height)
@@ -412,11 +445,13 @@ impl HudFragment {
     /// The wave-status background is touchable but has no active click listener.
     pub fn consumes_pointer_down(&self, point: [f32; 2], logic: &Logic) -> bool {
         self.shown()
-            && !logic.state.is_editor()
             && !logic.state.is_menu()
-            && self.skip_bounds().contains(point[0], point[1])
+            && (self.core_attack_hit(point)
+                || logic.state.is_editor() && self.editor_blocks.has_mouse(point)
+                || !logic.state.is_editor() && self.skip_bounds().contains(point[0], point[1]))
     }
     pub fn cancel_pointer(&mut self) {
+        self.editor_blocks.cancel_pointer();
         self.pressed = false;
         self.visual_pressed_until = 0;
     }
@@ -623,6 +658,32 @@ impl HudFragment {
                 FontKind::Outline,
             );
         }
+        if self.pause_disabled
+            && self.shown()
+            && !self.mobile
+            && !self.waiting_for_players
+            && !logic.state.is_paused()
+            && !(logic.state.game_over && logic.state.is_campaign())
+        {
+            let height = 36.0 * self.scale;
+            let top = self.height - self.margin_top;
+            list.color = alpha(Color::BLACK, 0.6 * self.pause_label_alpha);
+            list.rect(
+                self.margin_left,
+                top - height,
+                self.width - self.margin_left - self.margin_right,
+                height,
+            );
+            list.color = alpha(WHITE, self.pause_label_alpha);
+            list.text(
+                bundle.resolve("@pause.disabled"),
+                [self.center()[0], top - height / 2.0],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Outline,
+            );
+        }
         super::menu_fragment::draw_side_gutters(
             list,
             self.width,
@@ -640,53 +701,6 @@ impl HudFragment {
                 0.0,
                 align::CENTER,
                 FontKind::Outline,
-            );
-        }
-        if self.shown() && self.hud_alpha >= 0.001 {
-            list.color = alpha(WHITE, self.hud_alpha);
-            list.text(
-                label_text(bundle, &self.hud_text),
-                [
-                    self.center()[0],
-                    self.height - self.margin_top - 70.0 * self.scale,
-                ],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Outline,
-            );
-        }
-        // This warning belongs to the game scene, not the hideable wave pane.
-        let near = local.is_some_and(|player| {
-            logic.spawner.player_near(
-                &logic.world,
-                &logic.state,
-                player.dead(&logic.world, &logic.units),
-                player.team,
-                player.x,
-                player.y,
-            )
-        });
-        self.near_alpha = Mathf::lerp_delta(
-            self.near_alpha,
-            if near { 1.0 } else { 0.0 },
-            0.1,
-            self.delta,
-        );
-        if self.near_alpha > 0.0 {
-            let color = lerp_color(
-                WHITE,
-                Color::SCARLET,
-                Mathf::absin(logic.time.time, 10.0, 1.0),
-            );
-            list.color = alpha(color, self.near_alpha);
-            list.text(
-                bundle.resolve("@nearpoint"),
-                self.center(),
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Default,
             );
         }
         list.reset();

@@ -396,7 +396,7 @@ pub(super) fn append(
     let mut warnings = Vec::new();
     target.extend(read_list(values, registry, combat, &mut warnings)?);
     for warning in warnings {
-        eprintln!("{warning}");
+        crate::arc::util::log::warn!("{warning}");
     }
     Ok(())
 }

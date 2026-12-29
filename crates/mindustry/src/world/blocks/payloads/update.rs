@@ -567,7 +567,16 @@ impl PayloadRuntime {
                                 .services
                                 .net_server
                                 .sync_building(frame.services.net, building, |out| {
-                                    building.write_base(out, writer.fog)?;
+                                    building.write_base(out, writer.fog, world, |disabler| {
+                                        if let Some(unit) = detached.as_deref() {
+                                            writer.building_in_scope(
+                                                disabler,
+                                                crate::io::entity_save::EntityWriteScope::Unit(unit),
+                                            )
+                                        } else {
+                                            writer.units.building(world, disabler)
+                                        }
+                                    })?;
                                     world.payloads.write_payload_state(
                                         &building.block,
                                         state,

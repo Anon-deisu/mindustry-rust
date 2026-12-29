@@ -254,6 +254,13 @@ impl Application {
                 point,
                 Time::nanos() as u64,
             );
+        } else if self.ui.editor.shown {
+            self.ui.editor.touch_map_view(
+                touch.id,
+                native_touch_phase(touch.phase),
+                point,
+                Time::nanos() as u64,
+            );
         }
         self.sync_mobile_touch_focus();
         let primary = self.input.pointer;
@@ -414,6 +421,7 @@ impl Application {
             has_keyboard: has_field || has_dialog,
             has_dialog,
             has_scroll: self.native_minimap_has_mouse()
+                || self.editor_blocks_scroll_focus()
                 || self.ui.config.has_scroll_focus(self.input.pointer)
                 || self.ui.placement.has_scroll_focus(self.input.pointer),
             chat_shown: self.ui.chat.shown,

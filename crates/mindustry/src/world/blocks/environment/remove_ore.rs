@@ -30,17 +30,17 @@ impl RemoveOre {
         y: i32,
         access: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    ) {
+    ) -> std::io::Result<()> {
         let tile = world.tiles.getn(x, y).object_ref();
-        Self::place_ended_on_tile(world, &tile, access, frame);
+        Self::place_ended_on_tile(world, &tile, access, frame)
     }
     pub fn place_ended_on_tile(
         world: &mut World,
         tile: &crate::world::TileRef,
         access: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    ) {
+    ) -> std::io::Result<()> {
         let air = world.block_ref(crate::content::Blocks::AIR);
-        world.set_overlay_on_tile_with_context(tile, air, access, frame);
+        world.set_overlay_on_tile_with_context(tile, air, access, frame)
     }
 }

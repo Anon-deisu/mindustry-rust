@@ -381,20 +381,7 @@ fn square_wave_effect(
     };
     let radius = e.fin() * rand.random(4.0, 11.0) + 4.0;
     let angle = e.rotation + rand.random_max(360.0) + rotation;
-    let cos = Mathf::cos_deg(angle);
-    let sin = Mathf::sin_deg(angle);
-    let points = [
-        [-radius, -radius],
-        [radius, -radius],
-        [radius, radius],
-        [-radius, radius],
-    ]
-    .map(|[dx, dy]| [e.x + dx * cos - dy * sin, e.y + dx * sin + dy * cos]);
-    d.push(crate::graphics::draw::Primitive::Polyline {
-        points: points.to_vec(),
-        stroke: d.stroke,
-        closed: true,
-    });
+    outline_poly(d, e.x, e.y, 4, radius, angle - 45.0);
     lights.add(lighting, e.x, e.y, 23.0, e.color, e.fout() * 0.7);
 }
 fn hit_bullet_big(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {

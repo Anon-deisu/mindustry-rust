@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/maps/filters/ClearFilter.java
-use super::{FilterContent, GenerateFilter, GenerateInput};
-use crate::{ctype::ContentRef, world::Tiles};
+use super::{FilterContent, GenerateFilter, GenerateInput, TileProvider};
+use crate::ctype::ContentRef;
 
 #[derive(Clone, Debug)]
 pub struct ClearFilter {
@@ -20,7 +20,12 @@ impl ClearFilter {
 }
 
 impl GenerateFilter for ClearFilter {
-    fn apply_tile(&self, input: &mut GenerateInput, _tiles: &Tiles, content: &impl FilterContent) {
+    fn apply_tile(
+        &self,
+        input: &mut GenerateInput,
+        _tiles: &impl TileProvider,
+        content: &impl FilterContent,
+    ) {
         if self.ignore != content.air()
             && (input.block == self.ignore
                 || input.floor == self.ignore

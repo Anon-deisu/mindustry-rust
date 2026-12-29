@@ -1,161 +1,242 @@
-// Sources: ConsumeItemDynamic.java, ConsumeLiquidsDynamic.java,
-// ConsumePayloadDynamic.java; UnitFactory/UnitAssembler/BlockProducer and
-// PayloadAmmoTurret's anonymous Consume.build override.
-use super::{ConsumptionGroup, Requirement};
+// Source: core/src/mindustry/world/consumers/ConsumeItemDynamic.java
+// Source: core/src/mindustry/world/consumers/ConsumeLiquidsDynamic.java
+// Source: core/src/mindustry/world/consumers/ConsumePayloadDynamic.java
+// Source: core/src/mindustry/world/consumers/ConsumePayloads.java
+// Source: core/src/mindustry/world/consumers/ConsumePayloadFilter.java
+// Source: core/src/mindustry/world/blocks/defense/turrets/PayloadAmmoTurret.java
+use super::{ConsumptionGroup, Predicate, Requirement};
 use crate::{
     content::{Planets, SectorPresets},
     core::Logic,
     ctype::{ContentValue, UnlockableContent},
-    type_::{ItemStack, LiquidStack, PayloadStack},
+    type_::{ItemStack, LiquidStack, PayloadSeq, PayloadStack},
     world::{
-        Building, BuildingRef,
+        Building,
         blocks::{
-            defense::turrets::{TurretBuild, TurretDefinition, TurretSpecialState},
+            defense::turrets::{
+                TurretBuild, TurretDefinition, TurretSpecialState, runtime::TurretRuntime,
+            },
             payloads::{PayloadContent, PayloadDefinition, PayloadState},
-            units::{UnitDefinition, UnitState},
+            units::UnitDefinition,
         },
-        consumers::{RequirementArray, RequirementRef, empty_item_requirements},
+        consumers::{ConsumeItems, Consumer, ConsumerRef, RequirementArray},
     },
 };
 
-struct CapturedArray<T> {
-    array: RequirementArray<T>,
-    // Each Java predicate captures its stack object, not an array index.
-    stacks: Vec<RequirementRef<T>>,
+/// The last Consume*Dynamic to call Table.update owns its sole Runnable.
+/// Older groups keep the stack objects captured by their original ReqImages.
+pub(super) enum Plan {
+    Items(RequirementArray<ItemStack>),
+    Liquids(RequirementArray<LiquidStack>),
+    Payloads(RequirementArray<PayloadStack>),
 }
 
-#[derive(Default)]
-pub(super) struct DynamicConsumption {
-    /// Constructor-installed dynamic consumers precede content declarations.
-    pub before: Vec<ConsumptionGroup>,
-    /// Consumers appended by init follow the existing declared consumers.
-    pub after: Vec<ConsumptionGroup>,
-    items: Option<CapturedArray<ItemStack>>,
-    liquids: Option<CapturedArray<LiquidStack>>,
-    payloads: Option<CapturedArray<PayloadStack>>,
-    payload_inventory: Option<crate::type_::PayloadSeq>,
-}
-
-impl DynamicConsumption {
-    pub fn clear(&mut self) {
-        *self = Self::default();
+impl Plan {
+    pub fn selected(logic: &Logic, building: &Building, consumer: &Consumer) -> Self {
+        let world = &logic.world;
+        let rules = &logic.state.rules;
+        let definition = world.payloads.definitions[&building.block.object_id()].borrow();
+        match (&*definition, payload_state(logic, building)) {
+            (PayloadDefinition::Units(config), PayloadState::Units(state)) => {
+                let inputs = config.consumption_inputs(state, rules, building.team);
+                match consumer {
+                    Consumer::ItemDynamic(_) => Self::Items(inputs.items.unwrap()),
+                    Consumer::LiquidsDynamic(_) => Self::Liquids(inputs.liquids.unwrap()),
+                    Consumer::PayloadDynamic(_) => Self::Payloads(inputs.payloads.unwrap()),
+                    _ => unreachable!(),
+                }
+            }
+            (PayloadDefinition::Constructor(config), PayloadState::Producer(state)) => {
+                let recipe = state.recipe.as_ref().map(|block| world.resolve_block(block));
+                Self::Items(config.producer.requirements(recipe, rules))
+            }
+            (PayloadDefinition::SingleBlockProducer(config), PayloadState::Producer(_)) => {
+                Self::Items(config.producer.requirements(
+                    Some(world.resolve_block(&config.result)),
+                    rules,
+                ))
+            }
+            _ => unreachable!("dynamic consumer requires its producer plan"),
+        }
     }
 
-    pub fn prepare(
-        &mut self,
+    pub fn same_array(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Items(a), Self::Items(b)) => a.ptr_eq(b),
+            (Self::Liquids(a), Self::Liquids(b)) => a.ptr_eq(b),
+            (Self::Payloads(a), Self::Payloads(b)) => a.ptr_eq(b),
+            _ => false,
+        }
+    }
+
+    pub fn build(
+        &self,
         logic: &Logic,
-        reference: &BuildingRef,
-        rebuild: bool,
+        building: &Building,
+        consumer: &ConsumerRef,
         planets: &Planets,
         presets: &SectorPresets,
-    ) {
-        if rebuild {
-            self.clear();
-        }
-        let world = &logic.world;
-        let building = world.resolve_building_ref(&logic.units, reference, None);
-        if let Some(definition) = world.payloads.definitions.get(&building.block.object_id()) {
-            let config = definition.borrow();
-            let state = payload_state(logic, building);
-            match (&*config, state) {
-                (
-                    PayloadDefinition::Units(UnitDefinition::Factory(factory)),
-                    PayloadState::Units(UnitState::Factory(state)),
-                ) => {
-                    let items = if state.current_plan == -1 {
-                        empty_item_requirements()
-                    } else {
-                        factory.plans
-                            [state.current_plan.min(factory.plans.len() as i32 - 1) as usize]
-                            .requirements
-                            .clone()
-                    };
-                    let multiplier = logic.state.rules.unit_cost(building.team);
-                    prepare_items(
-                        &mut self.items,
-                        &mut self.before,
-                        0,
-                        items,
-                        logic,
-                        building,
-                        multiplier,
-                        true,
-                    );
-                }
-                (
-                    PayloadDefinition::Units(UnitDefinition::Assembler(assembler)),
-                    PayloadState::Units(UnitState::Assembler(state)),
-                ) => {
-                    let plan = state.plan(assembler);
-                    let multiplier = logic.state.rules.unit_cost(building.team);
-                    prepare_payloads(
-                        &mut self.payloads,
-                        &mut self.payload_inventory,
-                        &mut self.after,
-                        0,
-                        plan.requirements.clone(),
-                        logic,
-                        &state.blocks,
-                        multiplier,
-                        planets,
-                        presets,
-                    );
-                    prepare_items(
-                        &mut self.items,
-                        &mut self.after,
-                        1,
-                        plan.item_req.clone(),
-                        logic,
-                        building,
-                        multiplier,
-                        false,
-                    );
-                    prepare_liquids(
-                        &mut self.liquids,
-                        &mut self.after,
-                        2,
-                        plan.liquid_req.clone(),
-                        logic,
-                        building,
-                    );
-                }
-                (PayloadDefinition::Constructor(config), PayloadState::Producer(state)) => {
-                    let recipe = state
-                        .recipe
-                        .as_ref()
-                        .map(|reference| world.resolve_block(reference));
-                    let requirements = config.producer.requirements(recipe, &logic.state.rules);
-                    prepare_items(
-                        &mut self.items,
-                        &mut self.before,
-                        0,
-                        requirements,
-                        logic,
-                        building,
-                        1.0,
-                        true,
-                    );
-                }
-                (PayloadDefinition::SingleBlockProducer(config), PayloadState::Producer(_)) => {
-                    let requirements = config.producer.requirements(
-                        Some(world.resolve_block(&config.result)),
-                        &logic.state.rules,
-                    );
-                    prepare_items(
-                        &mut self.items,
-                        &mut self.before,
-                        0,
-                        requirements,
-                        logic,
-                        building,
-                        1.0,
-                        true,
-                    );
-                }
-                _ => {}
-            }
+    ) -> (Predicate, ConsumptionGroup) {
+        match self {
+            Self::Items(stacks) => items(logic, building, consumer, stacks, true),
+            Self::Liquids(stacks) => liquids(logic, stacks, true),
+            Self::Payloads(stacks) => payloads(logic, building, consumer, stacks, planets, presets),
         }
     }
+}
+
+pub(super) fn multiplier(logic: &Logic, building: &Building, consumer: &ConsumerRef) -> f32 {
+    consumer_multiplier(logic, building).unwrap_or_else(|| {
+        let multiplier = consumer.base().multiplier.clone();
+        multiplier.get(building)
+    })
+}
+
+pub(super) fn items(
+    logic: &Logic,
+    building: &Building,
+    consumer: &ConsumerRef,
+    stacks: &RequirementArray<ItemStack>,
+    dynamic: bool,
+) -> (Predicate, ConsumptionGroup) {
+    let mut captured = Vec::new();
+    let requirements = (0..stacks.len())
+        .map(|index| {
+            let stack = stacks.borrow()[index].clone();
+            let (item, amount) = {
+                let stack = stack.borrow();
+                (stack.item, stack.amount)
+            };
+            let amount = ConsumeItems::required_amount(amount, multiplier(logic, building, consumer));
+            captured.push(stack);
+            let item = &logic.world.items[item as usize];
+            Requirement::new(item.ui_icon.as_ref().unwrap(), Some(amount), false)
+                .with_content(ContentValue::Other(item.key()), &item.localized_name)
+        })
+        .collect();
+    let group = if dynamic {
+        ConsumptionGroup::grid_left(requirements)
+    } else {
+        ConsumptionGroup::grid(requirements)
+    };
+    (
+        Predicate::Items {
+            stacks: captured,
+            dynamic,
+        },
+        group,
+    )
+}
+
+pub(super) fn liquids(
+    logic: &Logic,
+    stacks: &RequirementArray<LiquidStack>,
+    dynamic: bool,
+) -> (Predicate, ConsumptionGroup) {
+    let stacks = stacks.borrow().clone();
+    let requirements = stacks
+        .iter()
+        .map(|stack| {
+            let liquid = &logic.world.liquids[stack.borrow().liquid as usize];
+            Requirement::new(liquid.ui_icon.as_ref().unwrap(), None, false)
+        })
+        .collect();
+    (
+        Predicate::Liquids { stacks, dynamic },
+        ConsumptionGroup::grid(requirements),
+    )
+}
+
+fn inventory(logic: &Logic, building: &Building) -> PayloadSeq {
+    let world = &logic.world;
+    if world
+        .defense
+        .turrets
+        .blocks
+        .contains_key(&building.block.object_id())
+    {
+        TurretRuntime::get_payloads_state(turret_state(logic, building))
+            .unwrap()
+            .clone()
+    } else {
+        let PayloadState::Units(state) = payload_state(logic, building) else {
+            unreachable!("getPayloads requires a payload inventory")
+        };
+        state.get_payloads().unwrap().clone()
+    }
+}
+
+pub(super) fn payloads(
+    logic: &Logic,
+    building: &Building,
+    consumer: &ConsumerRef,
+    stacks: &RequirementArray<PayloadStack>,
+    planets: &Planets,
+    presets: &SectorPresets,
+) -> (Predicate, ConsumptionGroup) {
+    let inventory = inventory(logic, building);
+    let mut captured = Vec::new();
+    let mut requirements = Vec::new();
+    while captured.len() < stacks.len() {
+        let stack = stacks.borrow()[captured.len()].clone();
+        let (content, amount) = {
+            let stack = stack.borrow();
+            let content = match &stack.item {
+                PayloadContent::Block(reference) => &logic.world.resolve_block(reference).content,
+                PayloadContent::Unit(id) => &logic.units.unit_type(*id).unlockable,
+                PayloadContent::Other(key) => crate::content::runtime_context::unlockable_content(
+                    &logic.world,
+                    &logic.units,
+                    &logic.weather.definitions,
+                    planets,
+                    presets,
+                    *key,
+                ),
+            };
+            (content, stack.amount)
+        };
+        let amount = ConsumeItems::required_amount(amount, multiplier(logic, building, consumer));
+        requirements.push(
+            Requirement::new(content.ui_icon.as_ref().unwrap(), Some(amount), false)
+                .with_content(content.content_value(), &content.localized_name),
+        );
+        captured.push(stack);
+    }
+    (
+        Predicate::Payloads {
+            inventory,
+            stacks: captured,
+        },
+        ConsumptionGroup::grid(requirements),
+    )
+}
+
+pub(super) fn payload_filter(
+    logic: &Logic,
+    building: &Building,
+    fitting: &[PayloadContent],
+) -> (Predicate, ConsumptionGroup) {
+    let inventory = inventory(logic, building);
+    let mut contents = Vec::new();
+    let mut requirements = Vec::new();
+    // The base build method iterates blocks only; the turret override adds units.
+    for block in logic.world.blocks.active() {
+        let content = PayloadContent::Block(block.reference());
+        if fitting.contains(&content) && unlocked(logic, block) {
+            contents.push(content);
+            requirements.push(
+                Requirement::new(block.ui_icon.as_ref().unwrap(), Some(1), false)
+                    .with_content(block.content_value(), &block.localized_name),
+            );
+        }
+    }
+    (
+        Predicate::PayloadFilter {
+            inventory,
+            contents,
+        },
+        ConsumptionGroup::cycle(requirements),
+    )
 }
 
 pub(super) fn payload_ammo(
@@ -206,10 +287,7 @@ pub(super) fn current_payload_ammo(logic: &Logic, building: &Building) -> Option
 
 /// These original initCapacities overrides apply to every consumer, including
 /// explicit fixed consumers declared by the built-in or a content patch.
-pub(super) fn consumer_multiplier(logic: &Logic, reference: &BuildingRef) -> Option<f32> {
-    let building = logic
-        .world
-        .resolve_building_ref(&logic.units, reference, None);
+fn consumer_multiplier(logic: &Logic, building: &Building) -> Option<f32> {
     let definition = logic
         .world
         .payloads
@@ -255,176 +333,5 @@ pub(super) fn turret_state<'a>(logic: &'a Logic, building: &Building) -> &'a Tur
         payload.defense.as_deref().unwrap().turret.as_ref().unwrap()
     } else {
         &logic.world.defense.turrets.states[&building.id]
-    }
-}
-
-fn set_group(groups: &mut Vec<ConsumptionGroup>, index: usize, group: ConsumptionGroup) {
-    if index == groups.len() {
-        groups.push(group);
-    } else {
-        groups[index] = group;
-    }
-}
-
-fn amount(value: i32, multiplier: f32) -> i32 {
-    (f64::from(value as f32 * multiplier) + 0.5).floor() as i32
-}
-
-fn capture<T>(array: RequirementArray<T>) -> CapturedArray<T> {
-    let stacks = array.borrow().iter().cloned().collect();
-    CapturedArray { array, stacks }
-}
-
-fn prepare_items(
-    captured: &mut Option<CapturedArray<ItemStack>>,
-    groups: &mut Vec<ConsumptionGroup>,
-    index: usize,
-    array: RequirementArray<ItemStack>,
-    logic: &Logic,
-    building: &Building,
-    multiplier: f32,
-    refresh: bool,
-) {
-    if captured
-        .as_ref()
-        .is_none_or(|old| refresh && !old.array.ptr_eq(&array))
-    {
-        let current = capture(array);
-        let requirements = current
-            .stacks
-            .iter()
-            .map(|stack| {
-                let stack = stack.borrow();
-                let item = &logic.world.items[stack.item as usize];
-                Requirement::new(
-                    item.ui_icon.as_ref().unwrap(),
-                    Some(amount(stack.amount, multiplier)),
-                    false,
-                )
-                .with_content(ContentValue::Other(item.key()), &item.localized_name)
-            })
-            .collect();
-        set_group(groups, index, ConsumptionGroup::grid_left(requirements));
-        *captured = Some(current);
-    }
-    for (stack, requirement) in captured
-        .as_ref()
-        .unwrap()
-        .stacks
-        .iter()
-        .zip(groups[index].requirements_mut())
-    {
-        let stack = stack.borrow();
-        requirement.image.valid = building
-            .items
-            .as_ref()
-            .is_some_and(|items| items.get(stack.item) >= amount(stack.amount, multiplier));
-    }
-}
-
-fn prepare_liquids(
-    captured: &mut Option<CapturedArray<LiquidStack>>,
-    groups: &mut Vec<ConsumptionGroup>,
-    index: usize,
-    array: RequirementArray<LiquidStack>,
-    logic: &Logic,
-    building: &Building,
-) {
-    if captured
-        .as_ref()
-        .is_none_or(|old| !old.array.ptr_eq(&array))
-    {
-        let current = capture(array);
-        let requirements = current
-            .stacks
-            .iter()
-            .map(|stack| {
-                let stack = stack.borrow();
-                let liquid = &logic.world.liquids[stack.liquid as usize];
-                Requirement::new(liquid.ui_icon.as_ref().unwrap(), None, false)
-            })
-            .collect();
-        set_group(groups, index, ConsumptionGroup::grid(requirements));
-        *captured = Some(current);
-    }
-    for (stack, requirement) in captured
-        .as_ref()
-        .unwrap()
-        .stacks
-        .iter()
-        .zip(groups[index].requirements_mut())
-    {
-        let stack = stack.borrow();
-        requirement.image.valid = building
-            .liquids
-            .as_ref()
-            .is_some_and(|liquids| liquids.get(stack.liquid) > 0.0);
-    }
-}
-
-fn prepare_payloads(
-    captured: &mut Option<CapturedArray<PayloadStack>>,
-    captured_inventory: &mut Option<crate::type_::PayloadSeq>,
-    groups: &mut Vec<ConsumptionGroup>,
-    index: usize,
-    array: RequirementArray<PayloadStack>,
-    logic: &Logic,
-    inventory: &crate::type_::PayloadSeq,
-    multiplier: f32,
-    planets: &Planets,
-    presets: &SectorPresets,
-) {
-    // All three Assembler consumers call Element.update on the SAME outer
-    // displayConsumption table. That API replaces its Runnable: the final
-    // liquid consumer owns the updater. Payload and item actors remain the
-    // original actors built when this table was constructed, even after a tier
-    // change. Their predicates still read their captured stack/inventory objects.
-    if captured.is_none() {
-        let current = capture(array);
-        let requirements = current
-            .stacks
-            .iter()
-            .map(|stack| {
-                let stack = stack.borrow();
-                let content = match &stack.item {
-                    PayloadContent::Block(reference) => {
-                        &logic.world.resolve_block(reference).content
-                    }
-                    PayloadContent::Unit(id) => &logic.units.unit_type(*id).unlockable,
-                    PayloadContent::Other(key) => {
-                        crate::content::runtime_context::unlockable_content(
-                            &logic.world,
-                            &logic.units,
-                            &logic.weather.definitions,
-                            planets,
-                            presets,
-                            *key,
-                        )
-                    }
-                };
-                Requirement::new(
-                    content.ui_icon.as_ref().unwrap(),
-                    Some(amount(stack.amount, multiplier)),
-                    false,
-                )
-                .with_content(content.content_value(), &content.localized_name)
-            })
-            .collect();
-        set_group(groups, index, ConsumptionGroup::grid(requirements));
-        *captured = Some(current);
-        *captured_inventory = Some(inventory.clone());
-    }
-    for (stack, requirement) in captured
-        .as_ref()
-        .unwrap()
-        .stacks
-        .iter()
-        .zip(groups[index].requirements_mut())
-    {
-        let stack = stack.borrow();
-        requirement.image.valid = captured_inventory
-            .as_ref()
-            .unwrap()
-            .contains_amount(&stack.item, amount(stack.amount, multiplier));
     }
 }

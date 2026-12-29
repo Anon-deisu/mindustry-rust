@@ -63,7 +63,7 @@ pub(crate) fn apply(
     let result =
         super::block_content::consumers::read(world, reference, value, registry, &mut warnings);
     for warning in warnings {
-        eprintln!("{warning}");
+        crate::arc::util::log::warn!("{warning}");
     }
     if let Err(error) = result {
         // This restoration is the original DataPatcher resetCons exception path.

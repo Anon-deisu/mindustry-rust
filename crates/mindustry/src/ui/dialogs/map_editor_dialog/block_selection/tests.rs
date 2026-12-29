@@ -109,7 +109,7 @@ impl Scene {
 
     fn input(&mut self, event: UiInput) -> Vec<TextFieldCommand> {
         self.dialog
-            .input_selection(&event, &self.world, &self.styles, &Assets, &Assets)
+            .input_selection(&event, &mut self.world, &self.styles, &Assets, &Assets)
             .unwrap()
             .unwrap()
     }
@@ -140,10 +140,9 @@ impl Scene {
     }
 
     fn value(&self, reference: &ContentRef) -> Option<i32> {
-        match &*self.world.environment.definitions[&reference.object_id()].borrow() {
-            EnvironmentBlock::CharacterOverlay(value) => value.last_config,
-            EnvironmentBlock::RuneOverlay(value) => value.last_config,
-            _ => unreachable!(),
+        match self.world.resolve_block(reference).last_config.as_deref() {
+            Some(Object::Integer(value)) => Some(*value),
+            _ => None,
         }
     }
 }

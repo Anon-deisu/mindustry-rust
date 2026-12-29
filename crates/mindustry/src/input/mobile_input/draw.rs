@@ -322,7 +322,7 @@ mod tests {
         input.removals[0].borrow_mut().anim_scale = 1.0;
         input.mode = PlaceMode::Placing;
         input.line_mode = true;
-        let mut plans = PlanRenderer::new(&world, &Atlas, Default::default(), "mobile");
+        let mut plans = PlanRenderer::new(&world, &units, &Atlas, Default::default(), "mobile");
         let mut draw = DrawList::new();
         let view = Viewport {
             x: 64.0,

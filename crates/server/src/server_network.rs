@@ -3,7 +3,7 @@
 use crate::runtime::ServerRuntime;
 use mindustry::{
     EntityId,
-    arc::settings::Settings,
+    arc::{settings::Settings, util::log},
     content::{ContentRegistry, Planets, SectorPresets},
     core::{
         Logic,
@@ -31,7 +31,6 @@ struct ChatContext<'a> {
     scripts: &'a mut mindustry::modding::scripts::Scripts,
     bundle: &'a mindustry::ui::Bundle,
     username: &'a str,
-    logs: &'a mut Vec<String>,
 }
 impl ChatContext<'_> {
     fn fire_chat(
@@ -105,7 +104,6 @@ impl ServerRuntime {
             scripts: &mut self.scripts,
             bundle: &self.script_bundle,
             username: &self.username,
-            logs: &mut self.network_messages,
         };
         let result = self.net_server.send_chat_message(
             &mut self.network,
@@ -121,10 +119,10 @@ impl ServerRuntime {
                 if message.starts_with(&server.client_commands.commands.prefix)
                     && settings.get_bool("logCommands")
                 {
-                    context.logs.push(format!(
-                        "<{}: {message}>",
+                    log::info!(
+                        "<&fi&lk{}: &lw{message}&fr>",
                         logic.players.player(player).plain_name()
-                    ));
+                    );
                 }
                 let ChatContext {
                     registry,
@@ -173,11 +171,11 @@ impl ServerRuntime {
             },
         )?;
         if let Some(chat) = result {
-            self.network_messages.push(format!(
-                "{}: {}",
+            log::info!(
+                "&fi&lc{}: &lw{}",
                 self.logic.players.player(chat.sender).plain_name(),
                 chat.message
-            ));
+            );
         }
         Ok(())
     }

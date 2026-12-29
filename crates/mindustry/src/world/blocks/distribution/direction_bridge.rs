@@ -58,7 +58,10 @@ impl DirectionBridge {
         }
     }
     pub fn state(world: &World, position: TilePosition) -> Option<&DirectionBridgeBuild> {
-        match world.logistics.states.get(&position)? {
+        Self::bridge_state(world.logistics.states.get(&position)?)
+    }
+    fn bridge_state(state: &LogisticsState) -> Option<&DirectionBridgeBuild> {
+        match state {
             LogisticsState::DuctBridge(state) => Some(&state.bridge),
             LogisticsState::DirectionBridge(state)
             | LogisticsState::DirectionLiquidBridge(state) => Some(state),
@@ -202,7 +205,9 @@ impl DirectionBridge {
             false,
             draw,
         );
-        let state = Self::state(world, b.tile).unwrap();
+        let state = super::state_refs::state(world, units, &b.reference, None, None)
+            .and_then(Self::bridge_state)
+            .unwrap();
         for dir in 0..4 {
             if dir == b.rotation {
                 continue;

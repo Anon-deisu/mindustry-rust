@@ -1,7 +1,10 @@
 // Source: core/src/mindustry/core/UI.java (announce, showInfoToast, showInfoPopup)
 // Source: core/src/mindustry/world/blocks/storage/CoreBlock.java (beginLaunch)
 use super::{
-    Bundle, element::TextMetrics, fonts::ContentIcons, fragments::hud_fragment::label_text,
+    Bundle,
+    element::{Bounds, TextMetrics},
+    fonts::ContentIcons,
+    fragments::hud_fragment::label_text,
 };
 use crate::{
     arc::graphics::Color,
@@ -22,6 +25,7 @@ struct AnnouncementState {
     entries: Vec<Announcement>,
     next_id: u64,
     last_announcement: Option<u64>,
+    core_info_margin: f32,
     hud_toasts: hud_toasts::HudToasts,
 }
 struct Announcement {
@@ -34,7 +38,9 @@ struct Announcement {
 enum AnnouncementKind {
     Sector,
     Announce,
-    Toast,
+    Toast {
+        margin_top: f32,
+    },
     Popup {
         id: Option<String>,
         align: i32,
@@ -47,7 +53,7 @@ impl Announcement {
         let fraction = self.elapsed / self.duration;
         match self.kind {
             AnnouncementKind::Popup { .. } => 1.0,
-            AnnouncementKind::Toast => {
+            AnnouncementKind::Toast { .. } => {
                 let fade = ((fraction - 0.9) * 10.0).clamp(0.0, 1.0);
                 1.0 - crate::arc::math::Interp::FADE.apply(fade)
             }
@@ -59,7 +65,9 @@ impl Announcement {
     fn center(&self, [w, h]: [f32; 2], [width, height]: [f32; 2], scale: f32) -> [f32; 2] {
         match self.kind {
             AnnouncementKind::Sector | AnnouncementKind::Announce => [w / 2.0, h / 2.0],
-            AnnouncementKind::Toast => [w / 2.0, h - 10.0 * scale - height / 2.0],
+            AnnouncementKind::Toast { margin_top } => {
+                [w / 2.0, h - margin_top - 10.0 * scale - height / 2.0]
+            }
             AnnouncementKind::Popup { align, padding, .. } => {
                 let [top, left, bottom, right] = padding.map(|pad| pad as f32 * scale);
                 let x = if align & align::LEFT != 0 {
@@ -95,6 +103,7 @@ impl Default for Announcements {
             entries: Vec::new(),
             next_id: 0,
             last_announcement: None,
+            core_info_margin: 0.0,
             hud_toasts: hud_toasts::HudToasts::default(),
         })))
     }
@@ -150,13 +159,18 @@ impl Announcements {
             kind: AnnouncementKind::Announce,
         });
     }
+    pub(super) fn set_core_info_margin(&self, margin: f32) {
+        self.0.borrow_mut().core_info_margin = margin;
+    }
     pub fn toast(&self, text: String, duration: f32) {
+        // UI.showInfoToast captures the current coreinfo height when the table is created.
+        let margin_top = self.0.borrow().core_info_margin;
         self.push(Announcement {
             id: 0,
             text,
             elapsed: 0.0,
             duration,
-            kind: AnnouncementKind::Toast,
+            kind: AnnouncementKind::Toast { margin_top },
         });
     }
     pub fn info_popup(
@@ -203,7 +217,7 @@ impl Announcements {
                 && (hud_shown
                     || matches!(
                         entry.kind,
-                        AnnouncementKind::Toast | AnnouncementKind::Popup { .. }
+                        AnnouncementKind::Toast { .. } | AnnouncementKind::Popup { .. }
                     ))
         });
     }
@@ -214,11 +228,12 @@ impl Announcements {
         metrics: &impl TextMetrics,
         bundle: &Bundle,
         viewport: [f32; 2],
+        scene: Bounds,
         scale: f32,
     ) {
         let state = self.0.borrow();
         let mut overlay = DrawList::default();
-        overlay.z = Layer::MAX;
+        overlay.z = Layer::MAX + 1.0;
         for entry in &state.entries {
             let text = label_text(bundle, &entry.text);
             let margin = match entry.kind {
@@ -234,7 +249,12 @@ impl Announcements {
                 * text.split('\n').count() as f32
                 + margin * 2.0;
             let alpha = entry.alpha();
-            let center = entry.center(viewport, [width, height], scale);
+            let extent = match entry.kind {
+                AnnouncementKind::Sector | AnnouncementKind::Announce => viewport,
+                _ => [scene.width, scene.height],
+            };
+            let [x, y] = entry.center(extent, [width, height], scale);
+            let center = [scene.x + x, scene.y + y];
             overlay.color = Color::new(0.0, 0.0, 0.0, 0.3 * alpha);
             overlay.rect(
                 center[0] - width / 2.0,
@@ -252,6 +272,7 @@ impl Announcements {
         let mut state = self.0.borrow_mut();
         state.entries.clear();
         state.last_announcement = None;
+        state.core_info_margin = 0.0;
     }
 }
 

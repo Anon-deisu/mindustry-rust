@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/maps/filters/ScatterFilter.java
-use super::{FilterContent, GenerateFilter, GenerateInput};
-use crate::{arc::math::Mathf, ctype::ContentRef, world::Tiles};
+use super::{FilterContent, GenerateFilter, GenerateInput, TileProvider};
+use crate::{arc::math::Mathf, ctype::ContentRef};
 
 #[derive(Clone, Debug)]
 pub struct ScatterFilter {
@@ -28,7 +28,12 @@ impl ScatterFilter {
 }
 
 impl GenerateFilter for ScatterFilter {
-    fn apply_tile(&self, input: &mut GenerateInput, _tiles: &Tiles, content: &impl FilterContent) {
+    fn apply_tile(
+        &self,
+        input: &mut GenerateInput,
+        _tiles: &impl TileProvider,
+        content: &impl FilterContent,
+    ) {
         if self.block != content.air()
             && (input.floor == self.floor_onto || self.floor_onto == content.air())
             && input.block == content.air()

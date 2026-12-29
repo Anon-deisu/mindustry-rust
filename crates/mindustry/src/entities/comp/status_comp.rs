@@ -86,6 +86,15 @@ impl Unit {
             return;
         }
         let incoming = &statuses[effect as usize];
+        // All teams reveal statuses in campaign, including reactive-only effects.
+        if frame.state.is_campaign() {
+            incoming.unlock(&mut crate::ctype::RuntimeUnlockContext {
+                state: frame.state,
+                network_client: frame.services.net.client(),
+                settings: frame.services.settings,
+                unlocked_event: |content| self.events.push(UnitEvent::StatusUnlocked(content)),
+            });
+        }
         let mut entries = std::mem::take(&mut self.statuses);
         for entry in &mut entries {
             if entry.effect == effect {
@@ -303,10 +312,11 @@ impl Unit {
         timers: &DelayQueue<SimulationTask>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> &mut StatusEntry {
-        if let Some(index) = self
-            .statuses
-            .iter()
-            .position(|entry| statuses[entry.effect as usize].dynamic)
+        if self.has_effect(dynamic)
+            && let Some(index) = self
+                .statuses
+                .iter()
+                .position(|entry| statuses[entry.effect as usize].dynamic)
         {
             return &mut self.statuses[index];
         }
@@ -439,7 +449,7 @@ impl StatusTarget for UnitStatusTarget<'_, '_, '_> {
         (self.unit.x, self.unit.y)
     }
     fn hit_size(&self) -> f32 {
-        self.unit.hit_size
+        self.def.hit_size
     }
     fn bounds(&self) -> f32 {
         self.unit.bounds()
@@ -448,7 +458,7 @@ impl StatusTarget for UnitStatusTarget<'_, '_, '_> {
         self.unit.team
     }
     fn in_fog_to_player(&self) -> bool {
-        self.unit.hidden_in_fog
+        self.unit.in_fog_to_player(self.frame)
     }
     fn emit_effect(&mut self, effect: &str, x: f32, y: f32, color: Color, parentize: bool) {
         let unit = &*self.unit;
@@ -469,7 +479,7 @@ impl StatusTarget for UnitStatusTarget<'_, '_, '_> {
             },
         );
     }
-    fn trigger(&mut self, trigger: &str) {
-        self.unit.events.push(UnitEvent::Trigger(trigger.into()));
+    fn trigger(&mut self, trigger: crate::game::event_type::Trigger) {
+        self.unit.events.push(UnitEvent::Trigger(trigger));
     }
 }

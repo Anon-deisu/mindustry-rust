@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/maps/filters/BlendFilter.java
-use super::{FilterContent, GenerateFilter, GenerateInput};
-use crate::{ctype::ContentRef, world::Tiles};
+use super::{FilterContent, GenerateFilter, GenerateInput, TileProvider};
+use crate::ctype::ContentRef;
 
 #[derive(Clone, Debug)]
 pub struct BlendFilter {
@@ -25,7 +25,12 @@ impl GenerateFilter for BlendFilter {
     fn is_buffered(&self) -> bool {
         true
     }
-    fn apply_tile(&self, input: &mut GenerateInput, tiles: &Tiles, content: &impl FilterContent) {
+    fn apply_tile(
+        &self,
+        input: &mut GenerateInput,
+        tiles: &impl TileProvider,
+        content: &impl FilterContent,
+    ) {
         if input.floor == self.block
             || self.block == content.air()
             || input.floor == self.ignore
@@ -41,9 +46,9 @@ impl GenerateFilter for BlendFilter {
                     continue;
                 }
                 let tile = input.tile(tiles, (input.x + x) as f32, (input.y + y) as f32);
-                if tile.floor == self.block
-                    || tile.block == self.block
-                    || tile.overlay == self.block
+                if tile.floor == &self.block
+                    || tile.block == &self.block
+                    || tile.overlay == &self.block
                 {
                     if content.is_floor(&self.floor) {
                         input.floor = self.floor.clone();

@@ -73,120 +73,23 @@ impl AiRuntime {
     /// Updates shared request queues and publishes completed formation work, without advancing a unit.
     pub fn prepare_frame(
         &mut self,
-        world: &mut World,
+        world: &World,
         units: &UnitWorld,
-        combat: &CombatWorld,
         state: &GameState,
-        paths: &mut WorldPathfinder,
-        spawner: &crate::ai::WaveSpawner,
+        paths: &WorldPathfinder,
     ) {
-        let now_ms = simulation_time_ms(state.tick);
-        self.control_pathfinder.update_world(
-            world,
-            units,
-            state,
-            &paths.pathfinder.tiles,
-            now_ms,
-            Some(Duration::from_millis(12)),
-        );
-        let spawn_positions: Vec<_> = spawner
-            .get_spawns()
-            .iter()
-            .map(|&pos| world.tile_at(pos).unwrap().array(world.width()) as i32)
-            .collect();
-        let references: Vec<_> = units
-            .unit_group
-            .copy()
-            .into_iter()
-            .filter(|reference| {
-                let unit = units.group_unit(reference);
-                unit.is_valid() && unit.parent_segment.is_none() && implemented(&unit.controller)
-            })
-            .collect();
-        let required: BTreeSet<_> = references
-            .iter()
-            .filter_map(|reference| {
-                let unit = units.group_unit(reference);
-                let definition = units.unit_type(unit.type_id);
-                let controller = units
-                    .retired_controllers
-                    .get(&unit.object_id)
-                    .map(Box::as_ref)
-                    .or_else(|| {
-                        self.controllers.get(&unit.id).filter(|controller| {
-                            controller.bound_unit_object() == Some(unit.object_id)
-                        })
-                    });
-                let needs_field = match &unit.controller {
-                    UnitControllerKind::Ground
-                    | UnitControllerKind::Factory(
-                        ControllerFactory::Hug | ControllerFactory::Suicide,
-                    ) => true,
-                    UnitControllerKind::Logic(_) => {
-                        matches!(controller, Some(ControllerState::Logic(logic))
-                            if logic.control == crate::logic::LUnitControl::AutoPathfind && !unit.is_flying())
-                    }
-                    UnitControllerKind::Factory(ControllerFactory::Builder { .. }) => {
-                        let builder = match controller {
-                            Some(ControllerState::Builder(ai)) => Some(ai),
-                            _ => None,
-                        };
-                        BuilderAI::needs_ground_field(builder, unit, definition, state)
-                    }
-                    UnitControllerKind::Command => {
-                        let command = match controller {
-                            Some(ControllerState::Command(ai)) => Some(ai),
-                            _ => None,
-                        };
-                        let id = command
-                            .and_then(|ai| ai.command)
-                            .or(definition.default_command)
-                            .or_else(|| definition.commands.first().copied());
-                        let factory = id.and_then(|id| world.unit_commands[id as usize].controller);
-                        match factory {
-                            Some(ControllerFactory::Builder { .. }) => {
-                                let builder = command
-                                    .filter(|ai| ai.last_command == id)
-                                    .and_then(|ai| ai.command_controller.as_ref()?.builder());
-                                BuilderAI::needs_ground_field(builder, unit, definition, state)
-                            }
-                            Some(ControllerFactory::Ground | ControllerFactory::Hug | ControllerFactory::Suicide) => true,
-                            _ => false,
-                        }
-                    }
-                    _ => false,
-                };
-                needs_field.then(|| (unit.team, path_cost(definition.flowfield_path_type)))
-            })
-            .collect();
-        {
-            let status_damage = |id: ContentId| units.status_effects[id as usize].damage;
-            let building_solid = |building: &Building| world.resolve_block(&building.block).solid;
-            let adapter = WorldPathAdapter {
+        if !units.network_client {
+            self.control_pathfinder.update_world(
                 world,
-                rules: &state.rules,
-                status_damage: &status_damage,
-                building_solid: &building_solid,
-            };
-            paths.refresh_core_targets(&adapter, state, &spawn_positions, now_ms, |building| {
-                building_status(world, units, combat, building, state) == BlockStatus::NoInput
-            });
-            for (team, cost) in required {
-                paths.ensure_core_field(
-                    &adapter,
-                    state,
-                    &spawn_positions,
-                    team,
-                    cost,
-                    now_ms,
-                    |building| {
-                        building_status(world, units, combat, building, state) == BlockStatus::NoInput
-                    },
-                );
-            }
+                units,
+                state,
+                &paths.pathfinder.tiles,
+                simulation_time_ms(state.tick),
+                Some(Duration::from_millis(12)),
+            );
         }
-        for group in &mut self.groups {
-            group.poll_formation(|reference, from, to| {
+        self.groups.retain(|group| {
+            !group.borrow_mut().poll_formation(|reference, from, to| {
                 let unit = units.resolve_ref(world, reference, None);
                 let grid = ControlPathGrid::for_unit(
                     world,
@@ -199,8 +102,8 @@ impl AiRuntime {
                     (World::to_tile(from.x), World::to_tile(from.y)),
                     (World::to_tile(to.x), World::to_tile(to.y)),
                 )
-            });
-        }
+            })
+        });
     }
     fn create_state(
         unit: &Unit,

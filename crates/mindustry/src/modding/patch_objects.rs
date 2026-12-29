@@ -3,6 +3,7 @@
 //! Source field names are matched to statically checked Rust references.
 use super::patch_fields::{Field, PatchObject, unlockable_field};
 use super::patch_draw::DrawField;
+use super::patch_meta::{FlagField, MetaField};
 use crate::{
     ctype::ContentType,
     type_::{
@@ -427,10 +428,9 @@ impl PatchObject for UnitType {
             "segmentEndUnit" => {
                 Field::OptionalContent(&mut self.segment_end_unit, ContentType::Unit)
             }
-            "buildTime" => Field::F32Cell(&self.build_time),
-            "totalRequirements" => Field::OptionalItemStacks(self.total_requirements.get_mut()),
-            "cachedRequirements" => Field::OptionalItemStacks(self.cached_requirements.get_mut()),
-            "firstRequirements" => Field::OptionalItemStacks(self.first_requirements.get_mut()),
+            "buildTime" | "totalRequirements" | "cachedRequirements" | "firstRequirements" => {
+                return Err(format!("Field '{name}' cannot be edited (protected)"));
+            }
             _ => return unlockable_field(&mut self.unlockable, name),
         })
     }
@@ -471,17 +471,26 @@ impl PatchObject for Block {
             ),
             "breakEffect" => Field::EffectName(&mut self.break_effect),
             "placeEffect" => Field::EffectName(&mut self.place_effect),
-            "cacheLayer" => Field::I32(&mut self.cache_layer),
+            "cacheLayer" => Field::Meta(MetaField::CacheLayer(&mut self.cache_layer)),
+            "buildingCacheLayer" => Field::Meta(MetaField::BuildingLayer(&mut self.building_cache_layer)),
+            "category" => Field::Meta(MetaField::Category(&mut self.category)),
+            "group" => Field::Meta(MetaField::Group(&mut self.group)),
+            "buildVisibility" => Field::Meta(MetaField::Visibility(&mut self.build_visibility)),
+            "flags" => Field::Meta(MetaField::Flags(self, FlagField::Set)),
             "subclass" => Field::OptionalText(&mut self.subclass),
             "requirements" => Field::ItemStacks(&mut self.requirements),
             "researchCostMultipliers" => {
                 Field::ContentFloatMap(&mut self.research_cost_multipliers, ContentType::Item)
             }
             "researchCost" => Field::OptionalItemStacks(&mut self.research_cost),
-            "consPower" => return Err("Field 'consPower' cannot be edited (@NoPatch)".into()),
-            "consumers" => return Err("Field 'consumers' cannot be edited (@NoPatch)".into()),
-            "itemFilter" => return Err("Field 'itemFilter' cannot be edited (@NoPatch)".into()),
-            "liquidFilter" => return Err("Field 'liquidFilter' cannot be edited (@NoPatch)".into()),
+            "lastConfig" | "buildType" | "configurations" | "itemFilter" | "liquidFilter"
+            | "consumers" | "optionalConsumers" | "nonOptionalConsumers" | "updateConsumers"
+            | "consPower" | "barMap" | "consumeBuilder" => {
+                return Err(format!("Field '{name}' cannot be edited (@NoPatch)"));
+            }
+            "timerDump" | "generatedIcons" => {
+                return Err(format!("Field '{name}' cannot be edited (protected)"));
+            }
             "itemDrop" => Field::OptionalContent(&mut self.item_drop, ContentType::Item),
             "forceTeam" => Field::OptionalTeam(&mut self.force_team),
             "attributes" => Field::Attributes(&mut self.attributes),

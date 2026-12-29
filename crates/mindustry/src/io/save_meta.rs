@@ -29,9 +29,8 @@ impl SaveMeta {
         let map = maps
             .and_then(|maps| maps.iter().find(|map| map.name() == map_name))
             .cloned();
-        let mods = super::json_reader::parse(tags.get("mods").map_or("[]", String::as_str))
+        let mods = super::json_io::read_strings(tags.get("mods").map_or("[]", String::as_str))
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        let mods = serde_json::from_value(mods)?;
         Ok(Self {
             version,
             build,

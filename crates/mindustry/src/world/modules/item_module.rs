@@ -107,7 +107,10 @@ impl ItemModule {
     pub fn has_stacks(&self, stacks: &[ItemStack], multiplier: f32) -> bool {
         stacks.iter().all(|s| {
             (s.item as usize) < self.length()
-                && self.has_amount(s.item, (s.amount as f32 * multiplier + 0.5).floor() as i32)
+                && self.has_amount(
+                    s.item,
+                    crate::world::consumers::ConsumeItems::required_amount(s.amount, multiplier),
+                )
         })
     }
     pub fn has_one(&self, stacks: &[ItemStack]) -> bool {

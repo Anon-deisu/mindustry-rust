@@ -383,12 +383,10 @@ pub fn control(
                     None,
                 );
                 if accepted > 0 {
-                    let (mut unit, occupied) = units.take_group_unit(reference);
-                    let result = item_transfer_calls::transfer_item_to(
-                        world, units, combat, frame, &mut unit, item, accepted, x, y, &target_ref,
-                    );
-                    units.restore_updated_unit(unit, occupied);
-                    result?;
+                    item_transfer_calls::transfer_item_to_ref(
+                        world, units, combat, frame, reference, item, accepted, x, y, &target_ref,
+                        None,
+                    )?;
                     runtime.unit_timeouts.insert(id, world.time);
                 }
             }
@@ -422,12 +420,9 @@ pub fn control(
                     .get(item)
                     .min(p3.numi().min(unit.max_accepted(item, def)));
                 if taken > 0 {
-                    let (mut unit, occupied) = units.take_group_unit(reference);
-                    let result = item_transfer_calls::take_items(
-                        world, units, combat, frame, &target_ref, item, taken, &mut unit,
-                    );
-                    units.restore_updated_unit(unit, occupied);
-                    result?;
+                    item_transfer_calls::take_items_ref(
+                        world, units, frame, &target_ref, item, taken, reference, None,
+                    )?;
                     runtime.unit_timeouts.insert(id, world.time);
                 }
             }

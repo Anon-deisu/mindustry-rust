@@ -6,7 +6,7 @@ use crate::{
     TeamId,
     arc::{graphics::Color, math::Mathf},
     core::World,
-    entities::unit_world::UnitWorld,
+    entities::{CombatWorld, unit_world::UnitWorld},
     game::{
         Rules,
         fog_control::{FogControl, FogEvent},
@@ -67,6 +67,7 @@ impl FogRenderer {
         &mut self,
         world: &World,
         units: &UnitWorld,
+        combat: &CombatWorld,
         fog: &FogControl,
         rules: &Rules,
         team: TeamId,
@@ -93,20 +94,14 @@ impl FogRenderer {
             self.last_team = Some(team);
         }
         let mut dynamic = DrawList::new();
-        for build in world.buildings.values() {
-            if build.team == team
-                && world
-                    .resolve_block(&build.block)
-                    .flags
-                    .contains(&BlockFlag::HasFogRadius)
-            {
-                poly(
-                    &mut dynamic,
-                    build.x,
-                    build.y,
-                    world.fog_radius(build.id) * 8.0,
-                );
-            }
+        for &id in world.block_indexer.flagged(team, BlockFlag::HasFogRadius) {
+            let build = &world.buildings[&id];
+            poly(
+                &mut dynamic,
+                build.x,
+                build.y,
+                world.fog_radius(id, combat, rules) * 8.0,
+            );
         }
         for unit in units.units.values() {
             if unit.team == team {

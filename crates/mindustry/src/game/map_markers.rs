@@ -17,6 +17,9 @@ pub enum MarkerChannel {
     Light,
 }
 impl MarkerChannel {
+    pub fn visible(self, marker: &ObjectiveMarker) -> bool {
+        self.index(marker) != -1
+    }
     fn index(self, marker: &ObjectiveMarker) -> i32 {
         match self {
             Self::World => marker.common.world,
@@ -124,6 +127,13 @@ impl MapMarkers {
         }
         self.map.get_mut(&id).unwrap().control(control, p1, p2, p3);
     }
+    pub fn list(&self, channel: MarkerChannel) -> &[i32] {
+        match channel {
+            MarkerChannel::World => &self.world_markers,
+            MarkerChannel::Minimap => &self.map_markers,
+            MarkerChannel::Light => &self.light_markers,
+        }
+    }
     fn list_mut(&mut self, channel: MarkerChannel) -> &mut Vec<i32> {
         match channel {
             MarkerChannel::World => &mut self.world_markers,
@@ -176,7 +186,11 @@ impl MapMarkers {
             },
         )
     }
-    pub fn read<R: Read>(input: &mut Reads<R>, registry: &ContentRegistry) -> io::Result<Self> {
+    pub fn read<R: Read>(
+        input: &mut Reads<R>,
+        registry: &ContentRegistry,
+        world: &crate::core::World,
+    ) -> io::Result<Self> {
         let ubjson::UbjsonValue::Object(values) = ubjson::read_value(input)? else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -188,8 +202,9 @@ impl MapMarkers {
             let id = id
                 .parse::<i32>()
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-            let marker = ObjectiveMarker::from_ubjson(value, registry)
+            let mut marker = ObjectiveMarker::from_ubjson(value, registry)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            marker.bind_texture_building(world);
             markers.map.insert(id, marker);
         }
         markers.rebuild_channels();

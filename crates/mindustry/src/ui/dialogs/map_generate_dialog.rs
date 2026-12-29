@@ -1,20 +1,26 @@
 // Source: core/src/mindustry/editor/MapGenerateDialog.java
+// Source: core/src/mindustry/maps/filters/FilterOption.java
+// Source: core/src/mindustry/maps/filters/LogicFilter.java
+mod draw;
+mod preview;
+pub use preview::PreviewUpdate;
+
 use crate::{
-    arc::math::Vec2,
+    arc::{
+        math::Vec2,
+        scene::ui::tooltip::{Tooltip, TooltipTarget},
+    },
     content::{Blocks, ContentRegistry},
     core::World,
-    ctype::ContentRef,
-    graphics::draw::{DrawList, FontKind, align},
-    maps::filters::{
-        BlockOption, Filter, FilterContentView, FilterKind, FilterOption, GenerateInput,
-        MirrorFilter,
-    },
-    ui::{
-        Bundle, Styles, UiInput,
-        element::{Bounds, WHITE, rgba},
-        fonts::icon_code,
-    },
-    world::{BlockStore, Tiles},
+    ctype::{ContentRef, ContentType},
+    graphics::draw::DrawList,
+    maps::filters::{Filter, FilterKind, FilterOption},
+    ui::{Bundle, Styles, UiInput, element::Bounds},
+    world::BlockStore,
+};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,7 +30,11 @@ pub enum GenerateCommand {
     Copy,
     Paste,
     Reset,
+    EditLogic(String),
+    CopyBlock(String),
+    PasteBlock(usize, usize),
 }
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EditHit {
     Back,
@@ -33,81 +43,147 @@ enum EditHit {
     Clear,
     Reset,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Action {
+    Randomize,
+    Up,
+    Down,
+    Copy,
+    Remove,
+}
+
+impl Action {
+    fn labels(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Randomize => ("refresh", "@editor.randomize"),
+            Self::Up => ("upOpen", "@editor.moveup"),
+            Self::Down => ("downOpen", "@editor.movedown"),
+            Self::Copy => ("copy", "@editor.copy"),
+            Self::Remove => ("cancel", "@waves.remove"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Hit {
     Back,
     Apply,
     Randomize,
     Edit,
     Add,
-    Select(usize),
-    Remove(usize),
-    Up(usize),
-    Down(usize),
-    Type(usize),
-    Option(usize),
-    Block(ContentRef),
+    Card(usize, Action),
+    Option(usize, usize),
+    Type(&'static str),
+    DefaultOres,
+    Block(usize),
+}
+
+enum Popup {
+    Add,
+    Blocks {
+        filter: usize,
+        option: usize,
+        choices: Vec<ContentRef>,
+    },
+}
+
+struct Card {
+    index: usize,
+    bounds: Bounds,
+    actions: Vec<(Action, Bounds)>,
+    options: Vec<(FilterOption, Bounds)>,
+}
+
+enum ScrollDrag {
+    Knob(f32),
+    Press([f32; 2]),
+    Pan,
 }
 
 pub struct MapGenerateDialog {
     pub shown: bool,
     pub applied: bool,
     pub filters: Vec<Filter>,
-    pub selected: Option<usize>,
     pub clipboard_available: bool,
     edit_shown: bool,
     edit_pressed: Option<EditHit>,
     edit_scroll: f32,
-    preview: Option<Tiles>,
-    adding: bool,
-    picker: Option<(usize, BlockOption)>,
-    slider: Option<usize>,
+    editing_logic: Option<usize>,
+    preview: preview::Preview,
+    popup: Option<Popup>,
+    popup_scroll: f32,
+    slider: Option<(usize, usize, Bounds)>,
     dragging_mirror: Option<usize>,
+    last_drag: Option<Instant>,
     pressed: Option<Hit>,
+    right_pressed: Option<(usize, usize)>,
     pointer: [f32; 2],
     width: f32,
     height: f32,
     scale: f32,
     scroll: f32,
+    scroll_drag: Option<ScrollDrag>,
+    tooltips: HashMap<Hit, Tooltip>,
 }
+
 impl Default for MapGenerateDialog {
     fn default() -> Self {
         Self::new(true)
     }
 }
+
 impl MapGenerateDialog {
     pub fn new(applied: bool) -> Self {
         Self {
             shown: false,
             applied,
             filters: Vec::new(),
-            selected: None,
             clipboard_available: false,
             edit_shown: false,
             edit_pressed: None,
             edit_scroll: 0.0,
-            preview: None,
-            adding: false,
-            picker: None,
+            editing_logic: None,
+            preview: preview::Preview::default(),
+            popup: None,
+            popup_scroll: 0.0,
             slider: None,
             dragging_mirror: None,
+            last_drag: None,
             pressed: None,
+            right_pressed: None,
             pointer: [0.0; 2],
             width: 0.0,
             height: 0.0,
             scale: 1.0,
             scroll: 0.0,
+            scroll_drag: None,
+            tooltips: HashMap::new(),
         }
     }
-    pub fn show(&mut self, world: &World) {
+
+    pub fn show(&mut self, world: &World, mobile: bool) {
         self.shown = true;
         self.edit_shown = false;
         self.edit_pressed = None;
         self.edit_scroll = 0.0;
-        self.adding = false;
-        self.picker = None;
-        self.update_preview(world);
+        self.popup = None;
+        self.scroll = 0.0;
+        self.preview.setup(world, mobile);
+        self.rebuild(world);
     }
+
+    pub fn hide(&mut self) {
+        self.preview.finish();
+        self.shown = false;
+        self.slider = None;
+        self.dragging_mirror = None;
+        self.pressed = None;
+        self.right_pressed = None;
+        self.scroll_drag = None;
+        self.tooltips.clear();
+    }
+
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
         self.height = height;
@@ -116,7 +192,16 @@ impl MapGenerateDialog {
             0.0,
             (self.edit_panel().height - self.edit_pane().height).max(0.0),
         );
+        self.clamp_scroll();
+        self.tooltips.clear();
     }
+
+    pub fn rebuild(&mut self, world: &World) {
+        self.clamp_scroll();
+        self.tooltips.clear();
+        self.update_preview(world);
+    }
+
     pub fn copy_text(
         &self,
         registry: &ContentRegistry,
@@ -130,74 +215,90 @@ impl MapGenerateDialog {
         registry: &ContentRegistry,
         world: &World,
     ) -> Result<(), String> {
-        let values: Vec<serde_json::Value> =
-            serde_json::from_str(text).map_err(|error| error.to_string())?;
-        self.filters = values
-            .iter()
-            .map(|value| Filter::from_json(value, registry))
-            .collect::<Result<_, _>>()?;
-        self.selected = None;
-        self.update_preview(world);
+        self.filters = crate::maps::maps::decode_filters(text, registry)?;
+        self.rebuild(world);
         Ok(())
     }
-    pub fn update_preview(&mut self, world: &World) {
-        // Preview filter buffers contain values only; live Tile identities,
-        // occupants and entity lookup arrays must not be copied into them.
-        let mut tiles = Tiles::new(world.width(), world.height(), world.block_ref(Blocks::AIR));
-        for (source, target) in world.tiles.iter().zip(tiles.iter_mut()) {
-            target.block = source.block.clone();
-            target.floor = source.floor.clone();
-            target.overlay = source.overlay.clone();
-            target.set_packed_data(source.get_packed_data());
+
+    pub fn editing_logic(&self) -> bool {
+        self.editing_logic.is_some()
+    }
+
+    pub fn finish_logic(&mut self, code: Option<String>) {
+        let index = self.editing_logic.take().unwrap();
+        if let Some(code) = code {
+            let FilterKind::Logic(filter) = &mut self.filters[index].kind else {
+                unreachable!()
+            };
+            filter.code = Some(code);
         }
-        let content = FilterContentView {
-            blocks: &world.blocks,
-            environment: &world.environment,
-            air: world.block_ref(Blocks::AIR),
-            spawn: world.block_ref(Blocks::SPAWN),
+    }
+
+    fn set_block(&mut self, index: usize, option: usize, value: ContentRef, world: &World) {
+        let FilterOption::Block {
+            name, selection, ..
+        } = self.filters[index].options()[option]
+        else {
+            unreachable!()
         };
-        for filter in &mut self.filters {
-            let mut output = Vec::with_capacity(tiles.array.len());
-            for tile in &tiles {
-                let mut input = GenerateInput::from_tile(tile, tiles.width, tiles.height);
-                filter.apply_tile(&mut input, &tiles, &content);
-                output.push(input);
-            }
-            for (tile, input) in tiles.array.iter_mut().zip(output) {
-                tile.floor = input.floor;
-                tile.overlay = input.overlay;
-                if !world.resolve_block(&tile.block).synthetic()
-                    && !world.resolve_block(&input.block).synthetic()
-                {
-                    tile.block = input.block;
-                }
-                tile.set_packed_data(input.packed_data);
+        self.filters[index].set_option(
+            name,
+            FilterOption::Block {
+                name,
+                value,
+                selection,
+            },
+        );
+        self.update_preview(world);
+    }
+
+    pub fn paste_block(
+        &mut self,
+        index: usize,
+        option: usize,
+        name: &str,
+        registry: &ContentRegistry,
+        world: &World,
+    ) {
+        let FilterOption::Block { selection, .. } = self.filters[index].options()[option] else {
+            unreachable!()
+        };
+        if let Some(id) = registry.id(ContentType::Block, name) {
+            let block = world.blocks.current(id);
+            if selection.accepts(block, &world.block_ref(Blocks::AIR)) {
+                self.set_block(index, option, block.reference(), world);
             }
         }
-        self.preview = Some(tiles);
     }
-    fn preview_bounds(&self) -> Option<Bounds> {
-        let tiles = self.preview.as_ref()?;
-        let available = Bounds::new(
-            310.0 * self.scale,
-            90.0 * self.scale,
-            self.width - 680.0 * self.scale,
-            self.height - 180.0 * self.scale,
-        );
-        let unit =
-            (available.width / tiles.width as f32).min(available.height / tiles.height as f32);
-        Some(Bounds::new(
-            available.x + (available.width - tiles.width as f32 * unit) / 2.0,
-            available.y + (available.height - tiles.height as f32 * unit) / 2.0,
-            tiles.width as f32 * unit,
-            tiles.height as f32 * unit,
-        ))
+
+    fn preview_area(&self) -> Bounds {
+        let s = self.scale;
+        Bounds::new(
+            8.0 * s,
+            80.0 * s,
+            self.width / 2.0 - 13.0 * s,
+            self.height - 144.0 * s,
+        )
     }
+
+    fn preview_bounds(&self) -> Bounds {
+        let area = self.preview_area();
+        let width = self.preview.width as f32;
+        let height = self.preview.height as f32;
+        let fit = (area.width / width).min(area.height / height);
+        Bounds::new(
+            area.x + (area.width - width * fit) / 2.0,
+            area.y + (area.height - height * fit) / 2.0,
+            width * fit,
+            height * fit,
+        )
+    }
+
     fn hit_mirror(&self) -> Option<usize> {
-        if self.adding || self.picker.is_some() {
+        if self.popup.is_some() || !self.over(self.preview_area()) {
             return None;
         }
-        let bounds = self.preview_bounds()?;
+        let bounds = self.preview_bounds();
         if bounds.width <= 0.0 || bounds.height <= 0.0 {
             return None;
         }
@@ -236,150 +337,368 @@ impl MapGenerateDialog {
             None
         }
     }
-    fn drag_mirror(&mut self, index: usize, world: &World) {
-        let bounds = self.preview_bounds().unwrap();
-        if bounds.width <= 0.0 || bounds.height <= 0.0 {
-            return;
-        }
+    fn drag_mirror(&mut self, index: usize, world: &World, force: bool) {
+        let bounds = self.preview_bounds();
         let FilterKind::Mirror(mirror) = &mut self.filters[index].kind else {
             unreachable!()
         };
         mirror.axis_x = ((self.pointer[0] - bounds.x) / bounds.width).clamp(0.0, 1.0);
         mirror.axis_y = ((self.pointer[1] - bounds.y) / bounds.height).clamp(0.0, 1.0);
-        self.update_preview(world);
+        let now = Instant::now();
+        if force
+            || self
+                .last_drag
+                .is_none_or(|last| now.duration_since(last) >= Duration::from_millis(33))
+        {
+            self.last_drag = Some(now);
+            self.update_preview(world);
+        }
     }
-    fn types(&self) -> Vec<&'static str> {
+
+    fn over(&self, bounds: Bounds) -> bool {
+        bounds.contains(self.pointer[0], self.pointer[1])
+    }
+
+    fn types(&self) -> impl Iterator<Item = &'static str> {
         Filter::ALL_TYPES
             .into_iter()
             .filter(|class| !self.applied || !Filter::is_post_type(class))
-            .collect()
     }
-    fn options(&self) -> Vec<FilterOption> {
-        self.selected
-            .map_or_else(Vec::new, |index| self.filters[index].options())
+
+    fn footer(&self) -> Vec<(Hit, Bounds, &'static str, &'static str)> {
+        let s = self.scale;
+        let count = if self.applied { 5.0 } else { 4.0 };
+        let cell = (184.0 * s).min(self.width / count);
+        [
+            (Hit::Back, "@back", "left"),
+            (Hit::Apply, "@editor.apply", "ok"),
+            (Hit::Randomize, "@editor.randomize", "refresh"),
+            (Hit::Edit, "@edit", "edit"),
+            (Hit::Add, "@add", "add"),
+        ]
+        .into_iter()
+        .filter(|(hit, _, _)| self.applied || *hit != Hit::Apply)
+        .enumerate()
+        .map(|(index, (hit, text, icon))| {
+            let x = self.width / 2.0 - count * cell / 2.0 + index as f32 * cell;
+            (
+                hit,
+                Bounds::new(x + 2.0 * s, 8.0 * s, cell - 4.0 * s, 64.0 * s),
+                text,
+                icon,
+            )
+        })
+        .collect()
     }
-    fn option_bounds(&self, index: usize) -> Bounds {
+
+    fn card_pane(&self) -> Bounds {
+        let area = self.preview_area();
         Bounds::new(
-            self.width - 348.0 * self.scale,
-            self.height - (168.0 + index as f32 * 44.0) * self.scale,
-            328.0 * self.scale,
-            40.0 * self.scale,
+            area.x + area.width + 10.0 * self.scale,
+            area.y,
+            area.width,
+            area.height,
         )
     }
-    fn controls(&self, world: &World) -> Vec<(Hit, Bounds, String)> {
+
+    fn cards(&self) -> (Vec<Card>, f32) {
         let s = self.scale;
-        let mut out = Vec::new();
-        let labels = [
-            (Hit::Back, "@back"),
-            (Hit::Apply, "@editor.apply"),
-            (Hit::Randomize, "@editor.randomize"),
-            (Hit::Edit, "@edit"),
-            (Hit::Add, "@add"),
-        ];
-        // Original footer cells are 180 x 64 with two pixels of padding.
-        let size = 184.0 * s;
-        let count = if self.applied { 5 } else { 4 };
-        let mut index = 0;
-        for (hit, text) in labels {
-            if hit == Hit::Apply && !self.applied {
-                continue;
-            }
-            out.push((
-                hit,
-                Bounds::new(
-                    self.width / 2.0 - count as f32 * size / 2.0 + index as f32 * size + 2.0 * s,
-                    8.0 * s,
-                    180.0 * s,
-                    64.0 * s,
-                ),
-                text.into(),
-            ));
-            index += 1;
-        }
-        if self.adding {
-            for (index, class) in self.types().into_iter().enumerate() {
-                out.push((
-                    Hit::Type(index),
-                    Bounds::new(
-                        self.width / 2.0 - 270.0 * s + (index % 3) as f32 * 180.0 * s,
-                        self.height / 2.0 + 160.0 * s - (index / 3 + 1) as f32 * 60.0 * s,
-                        178.0 * s,
-                        58.0 * s,
-                    ),
-                    format!("@filter.{}", class.to_lowercase()),
-                ));
-            }
-        } else if let Some((_, selection)) = self.picker {
-            let pane = Bounds::new(
-                self.width / 2.0 - 200.0 * s,
-                90.0 * s,
-                400.0 * s,
-                self.height - 180.0 * s,
-            );
-            let air = world.block_ref(Blocks::AIR);
-            for (index, block) in world
-                .blocks
-                .iter()
-                .filter(|block| selection.accepts(block, &air))
-                .enumerate()
-            {
-                let bounds = Bounds::new(
-                    pane.x + (index % 8) as f32 * 50.0 * s,
-                    pane.y + pane.height - (index / 8 + 1) as f32 * 50.0 * s + self.scroll,
-                    50.0 * s,
-                    50.0 * s,
-                );
-                if bounds.y >= pane.y && bounds.y + bounds.height <= pane.y + pane.height {
-                    out.push((Hit::Block(block.reference()), bounds, String::new()));
+        let pane = self.card_pane();
+        let columns = ((self.width / 2.0 / (290.0 * s)) as usize).max(1);
+        let mut cards = Vec::new();
+        let mut height = 0.0;
+        for (row, filters) in self.filters.chunks(columns).enumerate() {
+            let top = pane.y + pane.height + self.scroll - height - 3.0 * s;
+            let mut row_height = 0.0_f32;
+            let start = cards.len();
+            for (column, filter) in filters.iter().enumerate() {
+                let index = row * columns + column;
+                let left = pane.x + (3.0 + column as f32 * 286.0) * s;
+                let mut actions = Vec::new();
+                for action in [
+                    Action::Remove,
+                    Action::Copy,
+                    Action::Down,
+                    Action::Up,
+                    Action::Randomize,
+                ] {
+                    if (action == Action::Down && index + 1 == self.filters.len())
+                        || (action == Action::Up && index == 0)
+                    {
+                        continue;
+                    }
+                    let x = left + (238.0 - actions.len() as f32 * 37.0) * s;
+                    actions.push((action, Bounds::new(x, top - 42.0 * s, 42.0 * s, 42.0 * s)));
                 }
+                let mut y = top - 48.0 * s;
+                let mut options = Vec::new();
+                for option in filter.options() {
+                    let (width, size, pad) = match option {
+                        FilterOption::Slider { .. } => (262.0, 42.0, 3.0),
+                        FilterOption::Toggle { .. } => (268.0, 32.0, 5.0),
+                        FilterOption::Block { .. } | FilterOption::Code => (48.0, 48.0, 4.0),
+                    };
+                    let x = left
+                        + (6.0
+                            + if matches!(option, FilterOption::Toggle { .. }) {
+                                0.0
+                            } else {
+                                pad
+                            })
+                            * s;
+                    y -= (pad + size) * s;
+                    options.push((option, Bounds::new(x, y, width * s, size * s)));
+                    y -= pad * s;
+                }
+                row_height = row_height.max(top - y + 6.0 * s);
+                cards.push(Card {
+                    index,
+                    bounds: Bounds::new(left, top, 280.0 * s, 0.0),
+                    actions,
+                    options,
+                });
             }
+            for card in &mut cards[start..] {
+                card.bounds.y -= row_height;
+                card.bounds.height = row_height;
+            }
+            height += row_height + 6.0 * s;
+        }
+        (cards, height)
+    }
+
+    fn popup_layout(&self) -> (Bounds, f32, Vec<(Hit, Bounds)>) {
+        let s = self.scale;
+        let (columns, cell, width, pad, entries) = match self.popup.as_ref().unwrap() {
+            Popup::Add => (
+                3,
+                56.0,
+                195.0,
+                0.0,
+                self.types()
+                    .map(Hit::Type)
+                    .chain([Hit::DefaultOres])
+                    .collect::<Vec<_>>(),
+            ),
+            Popup::Blocks { choices, .. } => (
+                10,
+                38.0,
+                38.0,
+                3.0,
+                (0..choices.len()).map(Hit::Block).collect(),
+            ),
+        };
+        let total = entries.len().div_ceil(columns) as f32 * cell * s;
+        let height = total.min(self.edit_pane().height);
+        let margin = if matches!(self.popup, Some(Popup::Add)) {
+            14.0 * s
         } else {
-            for (index, filter) in self.filters.iter().enumerate() {
-                let y = self.height - (126.0 + index as f32 * 62.0) * s + self.scroll;
-                if y < 80.0 * s || y + 60.0 * s > self.height - 65.0 * s {
+            0.0
+        };
+        let panel_width = (columns.min(entries.len()) as f32 * width * s
+            + margin
+            + if total > height { 24.0 * s } else { 0.0 })
+        .min(self.width);
+        let pane = Bounds::new(
+            (self.width - panel_width) / 2.0,
+            self.edit_pane().y + (self.edit_pane().height - height) / 2.0,
+            panel_width,
+            height,
+        );
+        let controls = entries
+            .into_iter()
+            .enumerate()
+            .map(|(index, hit)| {
+                let x = pane.x + ((index % columns) as f32 * width + pad) * s;
+                let y = pane.y + height + self.popup_scroll
+                    - ((index / columns + 1) as f32 * cell - pad) * s;
+                (
+                    hit,
+                    Bounds::new(x, y, (width - 2.0 * pad) * s, (cell - 2.0 * pad) * s),
+                )
+            })
+            .collect();
+        (pane, total, controls)
+    }
+
+    fn popup_bounds(&self) -> Bounds {
+        if let Some(Popup::Blocks { choices, .. }) = &self.popup {
+            if choices.len() <= 100 {
+                let s = self.scale;
+                let (pane, _, _) = self.popup_layout();
+                let width = (pane.width.max(210.0 * s) + 40.0 * s).min(self.width);
+                return Bounds::new(
+                    (self.width - width) / 2.0,
+                    pane.y - 80.0 * s,
+                    width,
+                    pane.height + 144.0 * s,
+                );
+            }
+        }
+        Bounds::new(0.0, 0.0, self.width, self.height)
+    }
+
+    fn popup_back(&self) -> Bounds {
+        let s = self.scale;
+        Bounds::new(
+            (self.width - 210.0 * s) / 2.0,
+            self.popup_bounds().y + 8.0 * s,
+            210.0 * s,
+            64.0 * s,
+        )
+    }
+
+    fn hit(&self) -> Option<Hit> {
+        if self.popup.is_some() {
+            if self.over(self.popup_back()) {
+                return Some(Hit::Back);
+            }
+            let (pane, _, controls) = self.popup_layout();
+            if self.over(pane) {
+                return controls
+                    .into_iter()
+                    .find(|(_, b)| self.over(*b))
+                    .map(|(hit, _)| hit);
+            }
+            return None;
+        }
+        if self.over(self.card_pane()) {
+            for card in self.cards().0 {
+                if !self.over(card.bounds) {
                     continue;
                 }
-                out.push((
-                    Hit::Select(index),
-                    Bounds::new(16.0 * s, y, 188.0 * s, 60.0 * s),
-                    format!("@filter.{}", filter.class_tag().to_lowercase()),
-                ));
-                out.push((
-                    Hit::Remove(index),
-                    Bounds::new(206.0 * s, y, 48.0 * s, 60.0 * s),
-                    String::new(),
-                ));
-                if index > 0 {
-                    out.push((
-                        Hit::Up(index),
-                        Bounds::new(256.0 * s, y + 30.0 * s, 40.0 * s, 30.0 * s),
-                        String::new(),
-                    ));
+                for (action, bounds) in card.actions {
+                    if self.over(bounds) {
+                        return Some(Hit::Card(card.index, action));
+                    }
                 }
-                if index + 1 < self.filters.len() {
-                    out.push((
-                        Hit::Down(index),
-                        Bounds::new(256.0 * s, y, 40.0 * s, 30.0 * s),
-                        String::new(),
-                    ));
+                for (option, (_, bounds)) in card.options.into_iter().enumerate() {
+                    if self.over(bounds) {
+                        return Some(Hit::Option(card.index, option));
+                    }
                 }
-            }
-            for (index, option) in self.options().into_iter().enumerate() {
-                out.push((
-                    Hit::Option(index),
-                    self.option_bounds(index),
-                    format!("@filter.option.{}", option.name()),
-                ));
             }
         }
-        out
-    }
-    fn hit(&self, world: &World) -> Option<Hit> {
-        self.controls(world)
+        self.footer()
             .into_iter()
-            .find(|(_, bounds, _)| bounds.contains(self.pointer[0], self.pointer[1]))
-            .map(|(hit, _, _)| hit)
+            .find(|(_, b, _, _)| self.over(*b))
+            .map(|(hit, _, _, _)| hit)
     }
+
+    fn scroll_metrics(&self) -> (Bounds, f32, f32) {
+        if self.popup.is_some() {
+            let (pane, total, _) = self.popup_layout();
+            (pane, (total - pane.height).max(0.0), self.popup_scroll)
+        } else {
+            let pane = self.card_pane();
+            (pane, (self.cards().1 - pane.height).max(0.0), self.scroll)
+        }
+    }
+
+    fn set_scroll(&mut self, value: f32, max: f32) {
+        let offset = if self.popup.is_some() {
+            &mut self.popup_scroll
+        } else {
+            &mut self.scroll
+        };
+        *offset = value.clamp(0.0, max);
+    }
+
+    fn clamp_scroll(&mut self) {
+        let (_, max, value) = self.scroll_metrics();
+        self.set_scroll(value, max);
+    }
+
+    fn scrollbar(&self) -> Option<(Bounds, Bounds)> {
+        let (pane, max, offset) = self.scroll_metrics();
+        let width = 24.0 * self.scale;
+        if max == 0.0 || pane.height <= 40.0 * self.scale {
+            return None;
+        }
+        let track = Bounds::new(pane.x + pane.width - width, pane.y, width, pane.height);
+        let height = (track.height.powi(2) / (track.height + max))
+            .floor()
+            .max(40.0 * self.scale);
+        let y = track.y + ((track.height - height) * (1.0 - offset / max)).floor();
+        Some((track, Bounds::new(track.x, y, width, height)))
+    }
+
+    fn drag_scroll(&mut self, x: f32, y: f32) {
+        let (_, max, offset) = self.scroll_metrics();
+        match self.scroll_drag {
+            Some(ScrollDrag::Knob(grab)) => {
+                if let Some((track, knob)) = self.scrollbar() {
+                    let fraction = 1.0 - (y - track.y - grab) / (track.height - knob.height);
+                    self.set_scroll(fraction * max, max);
+                }
+            }
+            Some(ScrollDrag::Press([px, py])) if (x - px).abs() < 20.0 && (y - py).abs() < 20.0 => {
+            }
+            Some(ScrollDrag::Press(_)) | Some(ScrollDrag::Pan) => {
+                self.scroll_drag = Some(ScrollDrag::Pan);
+                self.pressed = None;
+                self.set_scroll(offset + y - self.pointer[1], max);
+            }
+            None => {}
+        }
+    }
+
+    pub fn tooltip_targets(&mut self, world: &World, bundle: &Bundle) -> Vec<TooltipTarget> {
+        if self.edit_shown || self.editing_logic() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut add = |hit, mut bounds: Bounds, pane: Bounds, label: &str| {
+            let top = (bounds.y + bounds.height).min(pane.y + pane.height);
+            bounds.y = bounds.y.max(pane.y);
+            bounds.height = top - bounds.y;
+            if bounds.height > 0.0 {
+                out.push((hit, bounds, label.to_owned()));
+            }
+        };
+        match &self.popup {
+            Some(Popup::Add) => {}
+            Some(Popup::Blocks { choices, .. }) => {
+                let (pane, _, controls) = self.popup_layout();
+                for (hit, bounds) in controls {
+                    let Hit::Block(index) = hit else {
+                        unreachable!()
+                    };
+                    let block = world.resolve_block(&choices[index]);
+                    let text = if block.is_air() {
+                        bundle.resolve("@none")
+                    } else {
+                        &block.localized_name
+                    };
+                    add(hit, bounds, pane, text);
+                }
+            }
+            None => {
+                let pane = self.card_pane();
+                for card in self.cards().0 {
+                    for (action, bounds) in card.actions {
+                        add(
+                            Hit::Card(card.index, action),
+                            bounds,
+                            pane,
+                            bundle.resolve(action.labels().1),
+                        );
+                    }
+                }
+            }
+        }
+        out.into_iter()
+            .map(|(hit, bounds, text)| TooltipTarget {
+                tooltip: self
+                    .tooltips
+                    .entry(hit)
+                    .or_insert_with(|| Tooltip::new(text))
+                    .clone(),
+                bounds,
+            })
+            .collect()
+    }
+
     fn edit_pane(&self) -> Bounds {
         Bounds::new(
             0.0,
@@ -470,8 +789,7 @@ impl MapGenerateDialog {
                         Some(EditHit::Clear) => {
                             self.edit_shown = false;
                             self.filters.clear();
-                            self.selected = None;
-                            self.update_preview(world);
+                            self.rebuild(world);
                         }
                         Some(EditHit::Reset) => {
                             self.edit_shown = false;
@@ -497,25 +815,23 @@ impl MapGenerateDialog {
         commands
     }
 
-    fn drag_slider(&mut self, index: usize, world: &World) {
+    fn drag_slider(&mut self, index: usize, option: usize, bounds: Bounds) {
         let FilterOption::Slider {
             name,
             min,
             max,
             step,
             ..
-        } = self.options()[index]
+        } = self.filters[index].options()[option]
         else {
-            return;
+            unreachable!()
         };
-        let bounds = self.option_bounds(index);
-        let value = min
-            + ((self.pointer[0] - bounds.x - 145.0 * self.scale)
-                / (bounds.width - 155.0 * self.scale))
-                .clamp(0.0, 1.0)
-                * (max - min);
-        let value = (value / step).round() * step;
-        self.filters[self.selected.unwrap()].set_option(
+        let inset = (4.0 + 29.0 / 2.0) * self.scale;
+        let progress = (self.pointer[0] - bounds.x - inset) / (bounds.width - 2.0 * inset);
+        let raw = min + (max - min) * progress;
+        let rounded = ((raw / step) as f64 + 0.5).floor() as i32;
+        let value = (rounded as f32 * step).clamp(min, max);
+        self.filters[index].set_option(
             name,
             FilterOption::Slider {
                 name,
@@ -525,8 +841,172 @@ impl MapGenerateDialog {
                 step,
             },
         );
-        self.update_preview(world);
     }
+
+    fn block_at(&self) -> Option<(usize, usize)> {
+        if let Some(Hit::Option(index, option)) = self.hit() {
+            if matches!(
+                self.filters[index].options()[option],
+                FilterOption::Block { .. }
+            ) {
+                return Some((index, option));
+            }
+        }
+        None
+    }
+
+    fn down(&mut self, world: &World) {
+        let (pane, max, offset) = self.scroll_metrics();
+        if let Some((track, knob)) = self.scrollbar().filter(|(track, _)| self.over(*track)) {
+            if self.over(knob) {
+                self.scroll_drag = Some(ScrollDrag::Knob(self.pointer[1] - knob.y));
+            } else {
+                let page = if self.pointer[1] < knob.y {
+                    track.height
+                } else {
+                    -track.height
+                };
+                self.set_scroll(offset + page, max);
+            }
+            return;
+        }
+        self.pressed = self.hit();
+        if let Some(Hit::Option(index, option)) = self.pressed {
+            let (value, bounds) = &self.cards().0[index].options[option];
+            if matches!(value, FilterOption::Slider { .. }) {
+                self.slider = Some((index, option, *bounds));
+                self.drag_slider(index, option, *bounds);
+                return;
+            }
+        }
+        if self.over(pane) && max > 0.0 {
+            self.scroll_drag = Some(ScrollDrag::Press(self.pointer));
+        } else if let Some(index) = self.hit_mirror() {
+            self.dragging_mirror = Some(index);
+            self.drag_mirror(index, world, true);
+        }
+    }
+
+    fn back(&mut self, commands: &mut Vec<GenerateCommand>) {
+        if self.popup.take().is_some() {
+            self.tooltips.clear();
+        } else if self.applied {
+            self.hide();
+        } else {
+            commands.push(GenerateCommand::Store);
+        }
+    }
+
+    fn clicked(
+        &mut self,
+        hit: Hit,
+        world: &mut World,
+        registry: &ContentRegistry,
+        commands: &mut Vec<GenerateCommand>,
+    ) {
+        match hit {
+            Hit::Back => self.back(commands),
+            Hit::Apply => commands.push(GenerateCommand::Apply),
+            Hit::Edit => {
+                self.edit_shown = true;
+                self.edit_pressed = None;
+                self.edit_scroll = 0.0;
+            }
+            Hit::Randomize => {
+                for filter in &mut self.filters {
+                    filter.randomize(&mut world.rng);
+                }
+                self.update_preview(world);
+            }
+            Hit::Add => {
+                self.popup = Some(Popup::Add);
+                self.popup_scroll = 0.0;
+            }
+            Hit::Type(class) => {
+                let mut filter = Filter::default_type(class, registry);
+                filter.randomize(&mut world.rng);
+                self.filters.push(filter);
+                self.popup = None;
+                self.rebuild(world);
+            }
+            Hit::DefaultOres => {
+                crate::maps::maps::add_default_ores(&mut self.filters, world);
+                self.popup = None;
+                self.rebuild(world);
+            }
+            Hit::Card(index, Action::Randomize) => {
+                self.filters[index].randomize(&mut world.rng);
+                self.update_preview(world);
+            }
+            Hit::Card(index, action) => {
+                match action {
+                    Action::Up => self.filters.swap(index, index - 1),
+                    Action::Down => self.filters.swap(index, index + 1),
+                    Action::Copy => {
+                        let mut copy = self.filters[index].clone();
+                        copy.randomize(&mut world.rng);
+                        self.filters.insert(index + 1, copy);
+                    }
+                    Action::Remove => {
+                        self.filters.remove(index);
+                    }
+                    Action::Randomize => unreachable!(),
+                }
+                self.rebuild(world);
+            }
+            Hit::Option(index, option) => match self.filters[index].options()[option] {
+                FilterOption::Block { selection, .. } => {
+                    let air = world.block_ref(Blocks::AIR);
+                    let choices = world
+                        .blocks
+                        .iter()
+                        .filter(|b| selection.accepts(b, &air))
+                        .map(|block| block.reference())
+                        .collect();
+                    self.popup = Some(Popup::Blocks {
+                        filter: index,
+                        option,
+                        choices,
+                    });
+                    self.popup_scroll = 0.0;
+                    self.tooltips.clear();
+                }
+                FilterOption::Toggle { name, value } => {
+                    self.filters[index].set_option(
+                        name,
+                        FilterOption::Toggle {
+                            name,
+                            value: !value,
+                        },
+                    );
+                    self.update_preview(world);
+                }
+                FilterOption::Code => {
+                    let FilterKind::Logic(filter) = &self.filters[index].kind else {
+                        unreachable!()
+                    };
+                    self.editing_logic = Some(index);
+                    commands.push(GenerateCommand::EditLogic(
+                        filter.code.clone().unwrap_or_default(),
+                    ));
+                }
+                FilterOption::Slider { .. } => unreachable!(),
+            },
+            Hit::Block(index) => {
+                let Some(Popup::Blocks {
+                    filter,
+                    option,
+                    choices,
+                }) = self.popup.take()
+                else {
+                    unreachable!()
+                };
+                self.set_block(filter, option, choices[index].clone(), world);
+                self.tooltips.clear();
+            }
+        }
+    }
+
     pub fn input(
         &mut self,
         event: UiInput,
@@ -539,468 +1019,62 @@ impl MapGenerateDialog {
         let mut commands = Vec::new();
         match event {
             UiInput::PointerMoved { x, y } => {
+                if self.scroll_drag.is_some() {
+                    self.drag_scroll(x, y);
+                }
                 self.pointer = [x, y];
-                if let Some(index) = self.slider {
-                    self.drag_slider(index, world);
+                if let Some((index, option, bounds)) = self.slider {
+                    self.drag_slider(index, option, bounds);
                 }
                 if let Some(index) = self.dragging_mirror {
-                    self.drag_mirror(index, world);
+                    self.drag_mirror(index, world, false);
                 }
             }
             UiInput::Scroll { amount } => {
-                self.scroll = (self.scroll + amount * 40.0 * self.scale).max(0.0)
-            }
-            UiInput::KeyEscape => {
-                if self.adding || self.picker.is_some() {
-                    self.adding = false;
-                    self.picker = None;
-                } else if !self.applied {
-                    commands.push(GenerateCommand::Store);
-                } else {
-                    self.shown = false;
+                let (pane, max, offset) = self.scroll_metrics();
+                if self.over(pane) {
+                    let step = pane.height.min((pane.height * 0.9 / 4.0).max(max * 0.1));
+                    self.set_scroll(offset + amount * step, max);
                 }
             }
-            UiInput::PointerDown => {
-                self.pressed = self.hit(world);
-                if self.pressed.is_none() {
-                    self.dragging_mirror = self.hit_mirror();
-                    if let Some(index) = self.dragging_mirror {
-                        self.drag_mirror(index, world);
-                    }
+            UiInput::KeyEscape => self.back(&mut commands),
+            UiInput::PointerDown => self.down(world),
+            UiInput::PointerMiddleDown => {
+                if let Some((index, option)) = self.block_at() {
+                    let FilterOption::Block { value, .. } = &self.filters[index].options()[option]
+                    else {
+                        unreachable!()
+                    };
+                    commands.push(GenerateCommand::CopyBlock(
+                        world.resolve_block(value).name.clone(),
+                    ));
                 }
-                if let Some(Hit::Option(index)) = self.pressed {
-                    if matches!(self.options()[index], FilterOption::Slider { .. }) {
-                        self.slider = Some(index);
-                        self.drag_slider(index, world);
+            }
+            UiInput::PointerRightDown => self.right_pressed = self.block_at(),
+            UiInput::PointerRightUp => {
+                if let Some((index, option)) = self.right_pressed.take() {
+                    if self.block_at() == Some((index, option)) {
+                        commands.push(GenerateCommand::PasteBlock(index, option));
                     }
                 }
             }
             UiInput::PointerUp => {
-                self.slider = None;
-                if let Some(index) = self.dragging_mirror.take() {
-                    self.drag_mirror(index, world);
-                }
+                self.scroll_drag = None;
                 let pressed = self.pressed.take();
-                if pressed != self.hit(world) {
-                    return commands;
-                }
-                match pressed {
-                    Some(Hit::Back) => {
-                        if self.adding || self.picker.is_some() {
-                            self.adding = false;
-                            self.picker = None;
-                        } else if !self.applied {
-                            commands.push(GenerateCommand::Store);
-                        } else {
-                            self.shown = false;
-                        }
+                if let Some((index, option, bounds)) = self.slider.take() {
+                    self.drag_slider(index, option, bounds);
+                    self.update_preview(world);
+                } else if let Some(index) = self.dragging_mirror.take() {
+                    self.drag_mirror(index, world, true);
+                } else if let Some(hit) = pressed {
+                    if self.hit() == Some(hit) {
+                        self.clicked(hit, world, registry, &mut commands);
                     }
-                    Some(Hit::Apply) => commands.push(GenerateCommand::Apply),
-                    Some(Hit::Edit) => {
-                        self.edit_shown = true;
-                        self.edit_pressed = None;
-                        self.edit_scroll = 0.0;
-                    }
-                    Some(Hit::Randomize) => {
-                        for filter in &mut self.filters {
-                            filter.randomize(&mut world.rng);
-                        }
-                        self.update_preview(world);
-                    }
-                    Some(Hit::Add) => {
-                        self.adding = !self.adding;
-                        self.picker = None;
-                    }
-                    Some(Hit::Type(index)) => {
-                        let mut filter = Filter::default_type(self.types()[index], registry);
-                        filter.randomize(&mut world.rng);
-                        self.filters.push(filter);
-                        self.selected = Some(self.filters.len() - 1);
-                        self.adding = false;
-                        self.update_preview(world);
-                    }
-                    Some(Hit::Select(index)) => self.selected = Some(index),
-                    Some(Hit::Remove(index)) => {
-                        self.filters.remove(index);
-                        self.selected = None;
-                        self.update_preview(world);
-                    }
-                    Some(Hit::Up(index)) => {
-                        self.filters.swap(index, index - 1);
-                        self.selected = Some(index - 1);
-                        self.update_preview(world);
-                    }
-                    Some(Hit::Down(index)) => {
-                        self.filters.swap(index, index + 1);
-                        self.selected = Some(index + 1);
-                        self.update_preview(world);
-                    }
-                    Some(Hit::Option(index)) => {
-                        match self.options().into_iter().nth(index).unwrap() {
-                            FilterOption::Block { selection, .. } => {
-                                self.picker = Some((index, selection));
-                                self.scroll = 0.0;
-                            }
-                            FilterOption::Toggle { name, value } => {
-                                self.filters[self.selected.unwrap()].set_option(
-                                    name,
-                                    FilterOption::Toggle {
-                                        name,
-                                        value: !value,
-                                    },
-                                );
-                                self.update_preview(world);
-                            }
-                            FilterOption::Slider { .. } => {}
-                        }
-                    }
-                    Some(Hit::Block(value)) => {
-                        let (index, selection) = self.picker.take().unwrap();
-                        let name = self.options()[index].name();
-                        self.filters[self.selected.unwrap()].set_option(
-                            name,
-                            FilterOption::Block {
-                                name,
-                                value,
-                                selection,
-                            },
-                        );
-                        self.scroll = 0.0;
-                        self.update_preview(world);
-                    }
-                    None => {}
                 }
             }
             _ => {}
         }
         commands
-    }
-    pub fn draw(&self, list: &mut DrawList, world: &World, bundle: &Bundle, styles: &Styles) {
-        styles
-            .get("defaultDialog")
-            .drawable("stageBackground")
-            .unwrap()
-            .draw(
-                list,
-                Bounds::new(0.0, 0.0, self.width, self.height),
-                self.scale,
-                1.0,
-            );
-        list.color = rgba(0xffd37fff);
-        list.text(
-            bundle.resolve("@editor.generate"),
-            [self.width / 2.0, self.height - 30.0 * self.scale],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Default,
-        );
-        if !self.adding && self.picker.is_none() {
-            if let Some(tiles) = &self.preview {
-                let bounds = self.preview_bounds().unwrap();
-                let unit = bounds.width / tiles.width as f32;
-                let air = world.block_ref(Blocks::AIR);
-                for tile in tiles {
-                    let block = if tile.block != air {
-                        &tile.block
-                    } else if tile.overlay != air {
-                        &tile.overlay
-                    } else {
-                        &tile.floor
-                    };
-                    list.color = world
-                        .environment
-                        .minimap_color(tile, block)
-                        .map_or(world.resolve_block(block).map_color, |color| {
-                            rgba(color as u32)
-                        });
-                    list.rect(
-                        bounds.x + tile.x as f32 * unit,
-                        bounds.y + tile.y as f32 * unit,
-                        unit,
-                        unit,
-                    );
-                }
-                for filter in &self.filters {
-                    let FilterKind::Mirror(mirror) = &filter.kind else {
-                        continue;
-                    };
-                    let px = bounds.x + mirror.axis_x.clamp(0.0, 1.0) * bounds.width;
-                    let py = bounds.y + mirror.axis_y.clamp(0.0, 1.0) * bounds.height;
-                    let mut forward = Vec2::ZERO;
-                    forward.trns_exact(mirror.angle as f32 - 90.0, 99_999.0);
-                    let mut backward = Vec2::new(-forward.x, -forward.y);
-                    MirrorFilter::clip_half_line(
-                        &mut forward,
-                        bounds.x - px,
-                        bounds.y - py,
-                        bounds.x + bounds.width - px,
-                        bounds.y + bounds.height - py,
-                    );
-                    MirrorFilter::clip_half_line(
-                        &mut backward,
-                        bounds.x - px,
-                        bounds.y - py,
-                        bounds.x + bounds.width - px,
-                        bounds.y + bounds.height - py,
-                    );
-                    list.stroke = 8.0 * self.scale;
-                    list.color = rgba(0x454545ff);
-                    list.line(
-                        [px + forward.x, py + forward.y],
-                        [px + backward.x, py + backward.y],
-                    );
-                    list.stroke = 3.0 * self.scale;
-                    list.color = rgba(0xffd37fff);
-                    list.line(
-                        [px + forward.x, py + forward.y],
-                        [px + backward.x, py + backward.y],
-                    );
-                }
-            }
-        }
-        for (hit, bounds, label) in self.controls(world) {
-            let selected = matches!(hit, Hit::Select(index) if self.selected == Some(index));
-            if matches!(
-                hit,
-                Hit::Back | Hit::Apply | Hit::Randomize | Hit::Edit | Hit::Add
-            ) {
-                let state = if !self.edit_shown && self.pressed.as_ref() == Some(&hit) {
-                    "down"
-                } else if !self.edit_shown && bounds.contains(self.pointer[0], self.pointer[1]) {
-                    "over"
-                } else {
-                    "up"
-                };
-                styles
-                    .get("defaultt")
-                    .drawable(state)
-                    .unwrap()
-                    .draw(list, bounds, self.scale, 1.0);
-            } else {
-                button(
-                    list,
-                    styles,
-                    bounds,
-                    self.scale,
-                    !self.edit_shown && self.pressed.as_ref() == Some(&hit),
-                    selected,
-                    !self.edit_shown && bounds.contains(self.pointer[0], self.pointer[1]),
-                );
-            }
-            list.color = WHITE;
-            match hit {
-                Hit::Back | Hit::Apply | Hit::Randomize | Hit::Edit | Hit::Add => {
-                    let icon = match hit {
-                        Hit::Back => "left",
-                        Hit::Apply => "ok",
-                        Hit::Randomize => "refresh",
-                        Hit::Edit => "edit",
-                        Hit::Add => "add",
-                        _ => unreachable!(),
-                    };
-                    crate::ui::icon_draw::centered_font(
-                        list,
-                        icon_code(icon).unwrap(),
-                        crate::ui::fonts::icon_font(icon),
-                        [bounds.x + 24.0 * self.scale, bounds.y + bounds.height / 2.0],
-                    );
-                    list.text(
-                        bundle.resolve(&label),
-                        [
-                            bounds.x + bounds.width / 2.0 + 12.0 * self.scale,
-                            bounds.y + bounds.height / 2.0,
-                        ],
-                        self.scale,
-                        0.0,
-                        align::CENTER,
-                        FontKind::Default,
-                    );
-                }
-                Hit::Remove(_) | Hit::Up(_) | Hit::Down(_) => {
-                    let icon = match hit {
-                        Hit::Remove(_) => "cancel",
-                        Hit::Up(_) => "up",
-                        Hit::Down(_) => "down",
-                        _ => unreachable!(),
-                    };
-                    crate::ui::icon_draw::centered(
-                        list,
-                        icon_code(icon).unwrap(),
-                        [
-                            bounds.x + bounds.width / 2.0,
-                            bounds.y + bounds.height / 2.0,
-                        ],
-                    );
-                }
-                Hit::Block(block) => {
-                    if let Some(icon) = &world.resolve_block(&block).content.full_icon {
-                        list.sprite(
-                            &icon.name,
-                            bounds.x + bounds.width / 2.0,
-                            bounds.y + bounds.height / 2.0,
-                            32.0 * self.scale,
-                            32.0 * self.scale,
-                            0.0,
-                        );
-                    }
-                }
-                Hit::Option(index) => {
-                    list.text(
-                        bundle.resolve(&label),
-                        [bounds.x + 8.0 * self.scale, bounds.y + bounds.height / 2.0],
-                        self.scale,
-                        0.0,
-                        align::LEFT,
-                        FontKind::Default,
-                    );
-                    match self.options().into_iter().nth(index).unwrap() {
-                        FilterOption::Slider {
-                            value, min, max, ..
-                        } => {
-                            list.color = rgba(0x454545ff);
-                            list.rect(
-                                bounds.x + 145.0 * self.scale,
-                                bounds.y + 9.0 * self.scale,
-                                bounds.width - 155.0 * self.scale,
-                                5.0 * self.scale,
-                            );
-                            list.color = rgba(0xffd37fff);
-                            list.rect(
-                                bounds.x
-                                    + 145.0 * self.scale
-                                    + (value - min) / (max - min)
-                                        * (bounds.width - 155.0 * self.scale),
-                                bounds.y + 6.0 * self.scale,
-                                4.0 * self.scale,
-                                11.0 * self.scale,
-                            );
-                            list.text(
-                                format!("{value:.2}"),
-                                [
-                                    bounds.x + bounds.width - 8.0 * self.scale,
-                                    bounds.y + 27.0 * self.scale,
-                                ],
-                                self.scale * 0.8,
-                                0.0,
-                                align::RIGHT,
-                                FontKind::Default,
-                            );
-                        }
-                        FilterOption::Block { value, .. } => {
-                            if let Some(icon) = &world.resolve_block(&value).content.full_icon {
-                                list.sprite(
-                                    &icon.name,
-                                    bounds.x + bounds.width - 24.0 * self.scale,
-                                    bounds.y + bounds.height / 2.0,
-                                    30.0 * self.scale,
-                                    30.0 * self.scale,
-                                    0.0,
-                                );
-                            }
-                        }
-                        FilterOption::Toggle { value, .. } => {
-                            crate::ui::icon_draw::centered(
-                                list,
-                                icon_code(if value { "ok" } else { "cancel" }).unwrap(),
-                                [
-                                    bounds.x + bounds.width - 24.0 * self.scale,
-                                    bounds.y + bounds.height / 2.0,
-                                ],
-                            );
-                        }
-                    }
-                }
-                _ => list.text(
-                    bundle.resolve(&label),
-                    [
-                        bounds.x + bounds.width / 2.0,
-                        bounds.y + bounds.height / 2.0,
-                    ],
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Default,
-                ),
-            }
-        }
-        if self.edit_shown {
-            self.draw_edit(list, bundle, styles);
-        }
-        list.reset();
-    }
-
-    fn draw_edit(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
-        let s = self.scale;
-        let bounds = Bounds::new(0.0, 0.0, self.width, self.height);
-        let dialog = styles.get("defaultDialog");
-        dialog
-            .drawable("stageBackground")
-            .unwrap()
-            .draw(list, bounds, s, 1.0);
-        dialog
-            .drawable("background")
-            .unwrap()
-            .draw(list, bounds, s, 1.0);
-        list.color = rgba(0xffd37fff);
-        list.text(
-            bundle.resolve("@editor.export"),
-            [self.width / 2.0, self.height - 30.0 * s],
-            s,
-            0.0,
-            align::CENTER,
-            FontKind::Default,
-        );
-        list.rect(
-            20.0 * s,
-            self.height - 54.0 * s,
-            self.width - 40.0 * s,
-            3.0 * s,
-        );
-        list.push_clip(self.edit_pane().rect());
-        crate::ui::styles::Drawable::Atlas("button").draw(list, self.edit_panel(), s, 1.0);
-        list.pop_clip();
-        for (hit, bounds, label, icon) in self.edit_controls() {
-            let back = hit == EditHit::Back;
-            if !back {
-                list.push_clip(self.edit_pane().rect());
-            }
-            let enabled = hit != EditHit::Paste || self.clipboard_available;
-            let state = if enabled && self.edit_pressed == Some(hit) {
-                "down"
-            } else if enabled && bounds.contains(self.pointer[0], self.pointer[1]) {
-                "over"
-            } else {
-                "up"
-            };
-            styles
-                .get(if back { "defaultt" } else { "flatt" })
-                .drawable(state)
-                .unwrap()
-                .draw(list, bounds, s, 1.0);
-            list.color = if enabled {
-                WHITE
-            } else {
-                crate::arc::graphics::Color::GRAY
-            };
-            crate::ui::icon_draw::centered_font(
-                list,
-                icon_code(icon).unwrap(),
-                crate::ui::fonts::icon_font(icon),
-                [bounds.x + 28.0 * s, bounds.y + bounds.height / 2.0],
-            );
-            list.text(
-                bundle.resolve(label),
-                [bounds.x + 52.0 * s, bounds.y + bounds.height / 2.0],
-                s,
-                0.0,
-                align::LEFT,
-                FontKind::Default,
-            );
-            if !back {
-                list.pop_clip();
-            }
-        }
     }
 }
 

@@ -37,11 +37,9 @@ pub use prebuild_ai::PrebuildAI;
 pub use repair_ai::RepairAI;
 pub use suicide_ai::SuicideAI;
 
-use super::{
-    ControlPathGrid, ControlPathfinder, PathCost, UnitGroup, WorldPathAdapter, WorldPathfinder,
-};
+use super::{ControlPathGrid, ControlPathfinder, PathCost, UnitGroupRef, WorldPathfinder};
 use crate::{
-    ContentId, EntityId, TeamId,
+    EntityId, TeamId,
     arc::math::{Mathf, Vec2},
     asyncs::avoidance_process::{AvoidanceProcess, AvoidanceRequest},
     core::World,
@@ -277,7 +275,8 @@ pub struct AiRuntime {
     pub queued_commands: HashMap<EntityHandle, Rc<RefCell<QueuedCommand>>>,
     pub avoidance: AvoidanceProcess,
     pub control_pathfinder: ControlPathfinder,
-    pub groups: Vec<UnitGroup>,
+    /// Only active formation tasks retain a group here. Commands own the published result.
+    pub groups: Vec<UnitGroupRef>,
     pub errors: Vec<(EntityId, command_ai::CommandError)>,
 }
 impl Default for AiRuntime {

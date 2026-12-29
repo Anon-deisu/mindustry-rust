@@ -6,7 +6,7 @@ use crate::{
     ContentId,
     arc::graphics::Color,
     content::ContentRegistry,
-    ctype::{ContentKey, ContentRef, ContentType, UnlockableContent},
+    ctype::{ContentKey, ContentRef, ContentType, ContentValue, UnlockableContent},
     entities::effect::{
         Effect, EffectContainer, ExplosionEffect, NoiseEffect, ParticleEffect, SeqEffect,
         TriangleEffect, WaveEffect,
@@ -24,7 +24,12 @@ use crate::{
         consumers::{ConsumerRef, RequirementArray, RequirementRef},
     },
 };
-use super::patch_draw::{DrawField, DrawSnapshot};
+use super::{
+    patch_campaign::{CampaignField, CampaignSnapshot},
+    patch_draw::{DrawField, DrawSnapshot},
+    patch_meta::{MetaField, MetaSnapshot},
+    patch_plans::{PlanField, PlanSnapshot},
+};
 use std::{
     collections::{BTreeMap, HashSet},
     sync::atomic::{AtomicU64, Ordering},
@@ -145,10 +150,13 @@ pub(crate) enum Field<'a> {
     OptionalColor(&'a mut Option<Color>),
     Block(&'a mut ContentRef),
     OptionalBlock(&'a mut Option<ContentRef>),
+    Floor(&'a mut Option<ContentRef>),
+    Blocks(&'a mut Vec<ContentRef>),
     Content(&'a mut ContentId, ContentType),
     MassDriverBoltRef(&'a mut ContentId),
     OptionalContent(&'a mut Option<ContentId>, ContentType),
     ContentSet(&'a mut HashSet<ContentId>, ContentType),
+    UnlockableSet(&'a mut HashSet<ContentValue>),
     ContentVec(&'a mut Vec<ContentId>, ContentType),
     OptionalContentVec(&'a mut Option<Vec<ContentId>>, ContentType),
     ContentMap(
@@ -201,7 +209,10 @@ pub(crate) enum Field<'a> {
     Attributes(&'a mut Attributes),
     Attribute(&'a mut Attributes, usize),
     Object(&'a mut dyn PatchObject),
+    Campaign(CampaignField<'a>),
     Draw(DrawField<'a>),
+    Meta(MetaField<'a>),
+    Plans(PlanField<'a>),
     Consumers(&'a mut crate::core::World, ContentRef),
     Consumer(&'a mut Option<ConsumerRef>, &'static str),
     TurretCoolant(&'a mut Option<TurretCoolant>),
@@ -233,9 +244,11 @@ pub(crate) enum Stored {
     OptionalColor(Option<Color>),
     Block(ContentRef),
     OptionalBlock(Option<ContentRef>),
+    Blocks(Vec<ContentRef>),
     Content(ContentId),
     OptionalContent(Option<ContentId>),
     ContentSet(HashSet<ContentId>),
+    UnlockableSet(HashSet<ContentValue>),
     ContentVec(Vec<ContentId>),
     OptionalContentVec(Option<Vec<ContentId>>),
     ContentMap(Vec<(ContentId, ContentId)>),
@@ -282,7 +295,10 @@ pub(crate) enum Stored {
     Engines(Vec<UnitEngine>),
     Attributes(Attributes),
     Consumers(super::patch_consumers::Snapshot),
+    Campaign(CampaignSnapshot),
     Draw(DrawSnapshot),
+    Meta(MetaSnapshot),
+    Plans(PlanSnapshot),
     Consumer(Option<ConsumerRef>),
     TurretCoolant(Option<TurretCoolant>),
 }
@@ -300,7 +316,6 @@ pub(crate) enum RequirementMember {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub(crate) struct RequirementFieldIdentity {
     allocation: usize,
-    liquid: bool,
     member: RequirementMember,
 }
 
@@ -319,6 +334,7 @@ impl Stored {
             Self::RequiredItemAmount(stack, previous) => stack.borrow_mut().amount = *previous,
             Self::RequiredLiquidContent(stack, previous) => stack.borrow_mut().liquid = *previous,
             Self::RequiredLiquidAmount(stack, previous) => stack.borrow_mut().amount = *previous,
+            Self::Plans(previous) => return previous.restore_payload_receiver(),
             _ => return false,
         }
         true
@@ -338,12 +354,14 @@ impl<'a> Field<'a> {
         match self {
             Self::RequiredItemField(stack, member) => Some(RequirementFieldIdentity {
                 allocation: stack.allocation_id(),
-                liquid: false,
                 member: *member,
             }),
             Self::RequiredLiquidField(stack, member) => Some(RequirementFieldIdentity {
                 allocation: stack.allocation_id(),
-                liquid: true,
+                member: *member,
+            }),
+            Self::Plans(PlanField::PayloadField(stack, member)) => Some(RequirementFieldIdentity {
+                allocation: stack.allocation_id(),
                 member: *member,
             }),
             _ => None,
@@ -352,7 +370,9 @@ impl<'a> Field<'a> {
     pub(crate) fn requirement_entry(&self) -> bool {
         matches!(
             self,
-            Self::RequiredItemEntry(..) | Self::RequiredLiquidEntry(..)
+            Self::RequiredItemEntry(..)
+                | Self::RequiredLiquidEntry(..)
+                | Self::Plans(PlanField::PayloadEntry(..))
         )
     }
     /// DataPatcher.modifiedField(parent, field, copyArray(array)): a new array
@@ -365,6 +385,7 @@ impl<'a> Field<'a> {
             Self::RequiredLiquids(array) => Some(Stored::RequiredLiquids(
                 RequirementArray::from_refs(array.borrow().iter().cloned().collect()),
             )),
+            Self::Plans(field) => field.requirement_parent_snapshot(),
             _ => None,
         }
     }
@@ -472,7 +493,7 @@ impl<'a> Field<'a> {
             let mut warnings = Vec::new();
             target.extend(read_weapons(values, registry, combat, &mut warnings)?);
             for warning in warnings {
-                eprintln!("{warning}");
+                crate::arc::util::log::warn!("{warning}");
             }
             Ok(())
         } else if let Self::ContentVec(target, ContentType::Bullet) = self {
@@ -490,7 +511,7 @@ impl<'a> Field<'a> {
                     .collect::<Result<Vec<_>, _>>()?,
             );
             for warning in warnings {
-                eprintln!("{warning}");
+                crate::arc::util::log::warn!("{warning}");
             }
             Ok(())
         } else {
@@ -499,14 +520,20 @@ impl<'a> Field<'a> {
     }
     pub fn content_target(&self) -> Option<super::data_patcher::PatchTarget> {
         use super::data_patcher::PatchTarget;
+        if let Self::Campaign(field) = self {
+            return field.content_target();
+        }
         if let Self::OutputMember(fields) = self {
             return fields.0.content_target();
         }
         if let Self::Block(reference) = self {
             return Some(PatchTarget::Block((**reference).clone()));
         }
-        if let Self::OptionalBlock(Some(reference)) = self {
+        if let Self::OptionalBlock(Some(reference)) | Self::Floor(Some(reference)) = self {
             return Some(PatchTarget::Block(reference.clone()));
+        }
+        if let Self::Plans(field) = self {
+            return field.content_target();
         }
         let key = match self {
             Self::RequiredItemField(stack, RequirementMember::Content) => Some(ContentKey {
@@ -550,7 +577,10 @@ impl<'a> Field<'a> {
     pub fn child(self, name: &str, registry: &ContentRegistry) -> Result<Field<'a>, String> {
         match self {
             Self::Object(object) => object.field(name),
+            Self::Campaign(field) => field.child(name, registry),
             Self::Draw(draw) => draw.child(name, registry),
+            Self::Meta(field) => field.child(name),
+            Self::Plans(field) => field.child(name, registry),
             Self::ItemStack(stack) => stack.field(name),
             Self::LiquidStack(stack) => stack.field(name),
             Self::OutputSlot(linked, fields) => {
@@ -667,6 +697,10 @@ impl<'a> Field<'a> {
                 };
                 Ok(Self::RequiredLiquidField(stack, field))
             }
+            Self::Blocks(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::Block(&mut values[index]))
+            }
             Self::ContentVec(values, kind) => {
                 let index = index(name, values.len())?;
                 Ok(Self::Content(&mut values[index], kind))
@@ -730,8 +764,17 @@ impl<'a> Field<'a> {
         }
     }
     pub fn nested(&self) -> bool {
+        if let Self::Campaign(field) = self {
+            return field.nested();
+        }
         if let Self::Draw(draw) = self {
             return draw.nested();
+        }
+        if let Self::Meta(field) = self {
+            return field.nested();
+        }
+        if let Self::Plans(field) = self {
+            return field.nested();
         }
         if let Self::OutputSlot(_, fields) = self {
             return fields.0.nested();
@@ -763,6 +806,9 @@ impl<'a> Field<'a> {
                 | Self::RequiredLiquids(_)
                 | Self::RequiredItemEntry(..)
                 | Self::RequiredLiquidEntry(..)
+                | Self::Blocks(_)
+                | Self::ContentSet(..)
+                | Self::UnlockableSet(_)
                 | Self::ContentVec(_, _)
                 | Self::OptionalContentVec(Some(_), _)
                 | Self::ContentMap(_, _, _)
@@ -780,7 +826,10 @@ impl<'a> Field<'a> {
     }
     pub fn snapshot(&self) -> Result<Stored, String> {
         Ok(match self {
+            Self::Campaign(field) => Stored::Campaign(field.snapshot()),
             Self::Draw(draw) => Stored::Draw(draw.snapshot()),
+            Self::Meta(field) => Stored::Meta(field.snapshot()),
+            Self::Plans(field) => field.snapshot(),
             Self::F32(v) => Stored::F32(**v),
             Self::Interp(v) => Stored::Interp(**v),
             Self::InterpValue(v) => Stored::InterpValue(**v),
@@ -811,11 +860,13 @@ impl<'a> Field<'a> {
             Self::Colors(v) => Stored::Colors((**v).clone()),
             Self::OptionalColor(v) => Stored::OptionalColor(**v),
             Self::Block(v) => Stored::Block((**v).clone()),
-            Self::OptionalBlock(v) => Stored::OptionalBlock((**v).clone()),
+            Self::OptionalBlock(v) | Self::Floor(v) => Stored::OptionalBlock((**v).clone()),
+            Self::Blocks(v) => Stored::Blocks((**v).clone()),
             Self::Content(v, _) => Stored::Content(**v),
             Self::MassDriverBoltRef(v) => Stored::Content(**v),
             Self::OptionalContent(v, _) => Stored::OptionalContent(**v),
             Self::ContentSet(v, _) => Stored::ContentSet((**v).clone()),
+            Self::UnlockableSet(v) => Stored::UnlockableSet((**v).clone()),
             Self::ContentVec(v, _) => Stored::ContentVec((**v).clone()),
             Self::OptionalContentVec(v, _) => Stored::OptionalContentVec((**v).clone()),
             Self::ContentMap(v, _, _) | Self::ContentMapEntry(v, _, _) => {
@@ -894,7 +945,10 @@ impl<'a> Field<'a> {
             return Ok(());
         }
         match (self, previous) {
+            (Self::Campaign(field), Stored::Campaign(previous)) => field.restore(previous)?,
             (Self::Draw(draw), Stored::Draw(previous)) => draw.restore(previous)?,
+            (Self::Meta(field), Stored::Meta(previous)) => field.restore(previous)?,
+            (Self::Plans(field), previous) => field.restore(previous)?,
             (Self::F32(v), Stored::F32(p)) => *v = p,
             (Self::Interp(v), Stored::Interp(p)) => *v = p,
             (Self::InterpValue(v), Stored::InterpValue(p)) => *v = p,
@@ -928,11 +982,13 @@ impl<'a> Field<'a> {
             (Self::Colors(v), Stored::Colors(p)) => *v = p,
             (Self::OptionalColor(v), Stored::OptionalColor(p)) => *v = p,
             (Self::Block(v), Stored::Block(p)) => *v = p,
-            (Self::OptionalBlock(v), Stored::OptionalBlock(p)) => *v = p,
+            (Self::OptionalBlock(v) | Self::Floor(v), Stored::OptionalBlock(p)) => *v = p,
+            (Self::Blocks(v), Stored::Blocks(p)) => *v = p,
             (Self::Content(v, _), Stored::Content(p)) => *v = p,
             (Self::MassDriverBoltRef(v), Stored::Content(p)) => *v = p,
             (Self::OptionalContent(v, _), Stored::OptionalContent(p)) => *v = p,
             (Self::ContentSet(v, _), Stored::ContentSet(p)) => *v = p,
+            (Self::UnlockableSet(v), Stored::UnlockableSet(p)) => *v = p,
             (Self::ContentVec(v, _), Stored::ContentVec(p)) => *v = p,
             (Self::OptionalContentVec(v, _), Stored::OptionalContentVec(p)) => *v = p,
             (Self::ContentMap(v, _, _) | Self::ContentMapEntry(v, _, _), Stored::ContentMap(p)) => {
@@ -997,11 +1053,14 @@ impl<'a> Field<'a> {
     }
     pub fn assign(self, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
         match self {
+            Self::Campaign(field) => field.assign(value, registry)?,
             Self::Draw(draw) => draw.assign(value, registry, &mut Vec::new())?,
-            Self::F32(v) => *v = number(value)? as f32,
+            Self::Meta(field) => field.assign(value, registry)?,
+            Self::Plans(field) => field.assign(value, registry)?,
+            Self::F32(v) => *v = super::block_content_fields::declared_float(value)?,
             Self::Interp(v) => *v = interpolation(value)?,
             Self::InterpValue(v) => *v = interpolation_value(value)?,
-            Self::F32Cell(v) => v.set(number(value)? as f32),
+            Self::F32Cell(v) => v.set(super::block_content_fields::declared_float(value)?),
             Self::F64(v) => *v = number(value)?,
             Self::I32(v) => *v = integer(value)?,
             Self::PackedInt(v) => *v = integer(value)? as u32,
@@ -1068,24 +1127,24 @@ impl<'a> Field<'a> {
             Self::Controller(v) => *v = ControllerSelection::Always(controller(value)?),
             Self::AiController(v) => *v = Some(controller(value)?),
             Self::Text(v) => *v = string(value)?,
-            Self::EffectName(v) => *v = effect_name(value, Some(registry))?,
+            Self::EffectName(v) => *v = read_effect(value, registry)?,
             Self::OptionalEffectName(v) => {
                 *v = if matches!(value, Jval::Null) {
                     None
                 } else {
-                    Some(effect_name(value, Some(registry))?)
+                    Some(read_effect(value, registry)?)
                 };
             }
             Self::SoundName(v) => {
                 if let Some(warning) = assign_sound(v, value, registry, registry.patch_audio())? {
-                    eprintln!("{warning}");
+                    crate::arc::util::log::warn!("{warning}");
                 }
             }
             Self::SoundChoices(choices, scalar) => {
                 if let Some(warning) =
                     assign_sound_choices(choices, scalar, value, registry, registry.patch_audio())?
                 {
-                    eprintln!("{warning}");
+                    crate::arc::util::log::warn!("{warning}");
                 }
             }
             Self::OptionalText(v) => {
@@ -1107,6 +1166,10 @@ impl<'a> Field<'a> {
             Self::Block(v) => {
                 *v = registry.block_reference(content(value, ContentType::Block, registry)?);
             }
+            // ContentParser maps Block.class, but not its Floor subclasses.
+            // An existing floor can still be the receiver of a nested patch.
+            Self::Floor(_) => return Err("No content type for class: Floor".into()),
+            Self::Blocks(v) => *v = block_sequence(array(value)?, registry)?,
             Self::OptionalBlock(v) => {
                 *v = if matches!(value, Jval::Null) {
                     None
@@ -1129,6 +1192,7 @@ impl<'a> Field<'a> {
                     .map(|value| content(value, kind, registry))
                     .collect::<Result<_, _>>()?
             }
+            Self::UnlockableSet(v) => *v = unlockable_set(array(value)?, registry)?,
             Self::ContentVec(v, kind) => {
                 *v = array(value)?
                     .iter()
@@ -1387,7 +1451,12 @@ impl<'a> Field<'a> {
             value => std::slice::from_ref(value),
         };
         match self {
+            Self::Campaign(field) => field.append(values, registry)?,
             Self::Draw(draw) => draw.append(values, registry, &mut Vec::new())?,
+            Self::Meta(field) => field.append(values)?,
+            Self::Plans(field) => field.append(value, values, registry)?,
+            Self::Blocks(target) => target.extend(block_sequence(values, registry)?),
+            Self::UnlockableSet(target) => target.extend(unlockable_set(values, registry)?),
             Self::ContentSet(target, kind) => target.extend(
                 values
                     .iter()
@@ -1515,6 +1584,28 @@ impl<'a> Field<'a> {
     }
 }
 
+// Seq<Block> retains each concrete block, including duplicates and retired
+// patch objects whose ordinal has since been reused.
+fn block_sequence(values: &[Jval], registry: &ContentRegistry) -> Result<Vec<ContentRef>, String> {
+    values
+        .iter()
+        .map(|value| Ok(registry.block_reference(content(value, ContentType::Block, registry)?)))
+        .collect()
+}
+
+pub(super) fn unlockable_value(name: &str, registry: &ContentRegistry) -> Result<ContentValue, String> {
+    let key = unlockable(name, registry)?;
+    Ok(if key.content_type == ContentType::Block {
+        ContentValue::Block(registry.block_reference(key.id))
+    } else {
+        ContentValue::Other(key)
+    })
+}
+
+fn unlockable_set(values: &[Jval], registry: &ContentRegistry) -> Result<HashSet<ContentValue>, String> {
+    values.iter().map(|v| unlockable_value(&string(v)?, registry)).collect()
+}
+
 pub(super) fn index(name: &str, length: usize) -> Result<usize, String> {
     let index = name
         .parse::<i32>()
@@ -1535,8 +1626,16 @@ pub(crate) fn number(value: &Jval) -> Result<f64, String> {
         _ => Err("Expected number".into()),
     }
 }
-fn integer(value: &Jval) -> Result<i32, String> {
+pub(super) fn integer(value: &Jval) -> Result<i32, String> {
     match value {
+        // ContentParser.internalRead interprets any int array literal as
+        // the bitwise union of the named public fields of Env.
+        Jval::Array(values) => values.iter().try_fold(0, |mask, value| {
+            let Jval::String(name) = value else {
+                return Err("Integer bitfield values must all be strings".into());
+            };
+            Ok(mask | super::block_content_fields::env_bits(name)?)
+        }),
         Jval::Number(value) => Ok(value.as_i64().map_or_else(
             || number(&Jval::Number(value.clone())).map(|n| n as i32),
             |n| Ok(n as i32),
@@ -1637,8 +1736,8 @@ fn inline_effects() -> &'static std::sync::Mutex<BTreeMap<String, Jval>> {
 }
 
 /// A parsed constructor keeps the Java Effect class-parser branches that have a
-/// corresponding renderer/runtime representation. Composite children are
-/// references so the EffectSystem can register them before their parent.
+/// corresponding renderer/runtime representation. A JSON object constructs
+/// its parent first, while the array form constructs children first.
 pub(crate) enum InlineEffect {
     Basic(Effect),
     Particle(ParticleEffect),
@@ -1647,13 +1746,15 @@ pub(crate) enum InlineEffect {
     Explosion(ExplosionEffect),
     Noise { effect: NoiseEffect, base: Effect },
     Seq { children: Vec<String>, base: Effect },
-    Multi(Vec<String>),
+    Multi { children: Vec<String>, base: Effect },
     Wrap {
+        base: Effect,
         effect: String,
         color: Color,
         rotation: f32,
     },
     Radial {
+        base: Effect,
         effect: String,
         amount: i32,
         spacing: f32,
@@ -1681,12 +1782,10 @@ pub(crate) fn parse_inline_effect(value: &Jval) -> Result<InlineEffect, String> 
     use crate::entities::effect::EffectRenderer;
 
     if let Jval::Array(children) = value {
-        return Ok(InlineEffect::Multi(
-            children
-                .iter()
-                .map(effect_reference)
-                .collect::<Result<_, _>>()?,
-        ));
+        return Ok(InlineEffect::Multi {
+            base: Effect::new("", 50.0, 0.0, inline_empty_renderer),
+            children: children.iter().map(effect_reference).collect::<Result<_, _>>()?,
+        });
     }
     let Jval::Object(fields) = value else {
         return Err("Effect constructor requires an object or array".into());
@@ -1718,12 +1817,14 @@ pub(crate) fn parse_inline_effect(value: &Jval) -> Result<InlineEffect, String> 
             .map(|(_, value)| array(value))
             .transpose()?
             .unwrap_or(&[]);
-        return Ok(InlineEffect::Multi(
-            children
-                .iter()
-                .map(effect_reference)
-                .collect::<Result<_, _>>()?,
-        ));
+        let mut base = Effect::new("", 50.0, 0.0, inline_empty_renderer);
+        for (name, value) in object_fields.drain(..) {
+            assign_effect_base(&mut base, name, value)?;
+        }
+        return Ok(InlineEffect::Multi {
+            base,
+            children: children.iter().map(effect_reference).collect::<Result<_, _>>()?,
+        });
     }
 
     // ContentParser.resolve falls back to ParticleEffect for an unknown simple
@@ -1864,6 +1965,7 @@ pub(crate) fn parse_inline_effect(value: &Jval) -> Result<InlineEffect, String> 
         None
     };
     let mut radial = if class == "RadialEffect" {
+        base.clip = 100.0;
         Some(("none".to_owned(), 4, 90.0, 0.0, 0.0, 0.0))
     } else {
         None
@@ -1951,6 +2053,7 @@ pub(crate) fn parse_inline_effect(value: &Jval) -> Result<InlineEffect, String> 
     }
     if let Some((effect, color, rotation)) = wrap {
         return Ok(InlineEffect::Wrap {
+            base,
             effect,
             color,
             rotation,
@@ -1960,6 +2063,7 @@ pub(crate) fn parse_inline_effect(value: &Jval) -> Result<InlineEffect, String> 
         radial
     {
         return Ok(InlineEffect::Radial {
+            base,
             effect,
             amount,
             spacing,
@@ -2141,6 +2245,14 @@ fn color_value(value: &Jval) -> Result<Color, String> {
     Color::from_hex(&string(value)?).map_err(|error| format!("Invalid color: {error}"))
 }
 
+fn read_effect(value: &Jval, registry: &ContentRegistry) -> Result<String, String> {
+    let name = effect_name(value, Some(registry))?;
+    if !matches!(value, Jval::String(_)) {
+        registry.inline_effects.borrow_mut().push(name.clone());
+    }
+    Ok(name)
+}
+
 fn effect_reference(value: &Jval) -> Result<String, String> {
     effect_name(value, None)
 }
@@ -2187,8 +2299,7 @@ fn effect_name(value: &Jval, registry: Option<&ContentRegistry>) -> Result<Strin
                             .collect(),
                     );
                 } else if name == "sound" && sound_effect && let Some(registry) = registry {
-                    // The renderer registers the effect lazily. Its sounds
-                    // must be requested now, during the mod asset pass.
+                    // Sound assets are requested during the mod field pass.
                     let mut sound = String::new();
                     Field::SoundName(&mut sound).assign(value, registry)?;
                     *value = Jval::String(sound);
@@ -2406,27 +2517,7 @@ pub(super) fn array(value: &Jval) -> Result<&[Jval], String> {
     }
 }
 fn block_flag(value: &Jval) -> Result<BlockFlag, String> {
-    Ok(match string(value)?.as_str() {
-        "core" => BlockFlag::Core,
-        "storage" => BlockFlag::Storage,
-        "generator" => BlockFlag::Generator,
-        "turret" => BlockFlag::Turret,
-        "factory" => BlockFlag::Factory,
-        "repair" => BlockFlag::Repair,
-        "battery" => BlockFlag::Battery,
-        "reactor" => BlockFlag::Reactor,
-        "extinguisher" => BlockFlag::Extinguisher,
-        "drill" => BlockFlag::Drill,
-        "shield" => BlockFlag::Shield,
-        "launchPad" => BlockFlag::LaunchPad,
-        "unitCargoUnloadPoint" => BlockFlag::UnitCargoUnloadPoint,
-        "unitAssembler" => BlockFlag::UnitAssembler,
-        "hasFogRadius" => BlockFlag::HasFogRadius,
-        "steamVent" => BlockFlag::SteamVent,
-        "blockRepair" => BlockFlag::BlockRepair,
-        "synced" => BlockFlag::Synced,
-        name => return Err(format!("Unknown BlockFlag: '{name}'")),
-    })
+    super::block_content_fields::flag(&string(value)?)
 }
 fn rect(value: &Jval) -> Result<crate::arc::math::geom::Rect, String> {
     match value {
@@ -2677,6 +2768,7 @@ pub(crate) fn unlockable_field<'a>(
         "fullOverride" => Field::Text(&mut content.full_override),
         "allDatabaseTabs" => Field::Bool(&mut content.all_database_tabs),
         "shownPlanets" => Field::ContentSet(&mut content.shown_planets, ContentType::Planet),
+        "databaseTabs" => Field::UnlockableSet(&mut content.database_tabs),
         "databaseCategory" => Field::OptionalText(&mut content.database_category),
         "databaseTag" => Field::OptionalText(&mut content.database_tag),
         _ => return Err(format!("Unknown or not-yet-mapped typed field '{name}'")),

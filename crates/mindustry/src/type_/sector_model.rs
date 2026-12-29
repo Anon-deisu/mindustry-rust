@@ -10,7 +10,10 @@ use crate::{
     content::{Blocks, ContentRegistry, Liquids},
     ctype::{ContentKey, ContentRef, ContentType, ContentValue},
     game::{GameState, SectorInfo},
-    graphics::g3d::planet_grid::{PlanetGrid, Ptile},
+    graphics::{
+        draw::{RegionSource, TextureRegion},
+        g3d::planet_grid::{PlanetGrid, Ptile},
+    },
     world::{BlockStore, modules::ItemModule},
 };
 use std::io;
@@ -209,6 +212,33 @@ impl Sector {
             .name
             .clone()
             .unwrap_or_else(|| self.id.to_string())
+    }
+    pub fn icon(
+        &self,
+        preset: Option<&SectorPreset>,
+        atlas: &impl RegionSource,
+        unlocked: impl FnOnce(&SectorPreset) -> bool,
+        content_icon: impl FnOnce(&ContentValue) -> Option<TextureRegion>,
+        large_icon: impl FnOnce(&str) -> TextureRegion,
+    ) -> Option<TextureRegion> {
+        if let Some(content) = &self.info.content_icon {
+            return content_icon(content);
+        }
+        if let Some(name) = &self.info.icon {
+            return Some(large_icon(name));
+        }
+        let preset = preset?;
+        if preset.require_unlock && unlocked(preset) {
+            preset.ui_icon.as_ref().filter(|icon| atlas.is_found(icon)).cloned()
+        } else {
+            None
+        }
+    }
+    pub fn icon_char(&self, emoji: impl FnOnce(&ContentValue) -> String) -> Option<String> {
+        if let Some(content) = &self.info.content_icon {
+            return Some(emoji(content));
+        }
+        self.info.icon.as_deref().map(|name| crate::ui::fonts::icon_code(name).unwrap().to_string())
     }
     pub fn display_threat(
         &self,

@@ -15,7 +15,7 @@ pub fn format_icons(text: &str, icons: &super::fonts::ContentIcons) -> String {
     }
     for token in tokens {
         if check_icon {
-            if let Some(character) = super::fonts::icon_code(token) {
+            if let Some(character) = super::fonts::iconc_code(token) {
                 output.push(character);
                 changed = true;
                 check_icon = false;

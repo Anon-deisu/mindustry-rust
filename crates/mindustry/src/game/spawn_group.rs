@@ -4,6 +4,7 @@
 use crate::{
     ContentId, TeamId, TilePosition, content::ContentRegistry, ctype::ContentType, type_::ItemStack,
 };
+use crate::io::json_value::{as_float, as_int, field, float_json};
 use serde_json::{Map, Value};
 
 #[derive(Clone, Debug)]
@@ -91,57 +92,107 @@ impl SpawnGroup {
             &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
         ) -> std::io::Result<()>,
     ) -> std::io::Result<crate::EntityId> {
-        create_from(
-            GroupSource::Independent(self),
-            units,
+        use crate::{
+            arc::graphics::Color,
+            entities::unit_creation::DetachedUnit,
+            entities::units::weapon_mount::WeaponEvent,
+            type_::UnitEntityKind,
+            world::blocks::payloads::{Payload, UnitPayload},
+        };
+        let unit_type = self.unit_type;
+        let mut reference = None;
+        units.spawn_with(
+            unit_type,
             team,
             x,
             y,
             rotation,
-            wave,
             context,
-            customize,
-        )
-    }
-    /// Wave callbacks may modify canonical Rules; fields after spawn are read after those callbacks.
-    pub fn create_registered_unit(
-        index: usize,
-        units: &mut crate::entities::UnitWorld,
-        team: TeamId,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        wave: i32,
-        context: &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
-        customize: &mut dyn FnMut(
-            &mut crate::entities::UnitWorld,
-            &crate::entities::UnitRef,
-            &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
-        ) -> std::io::Result<()>,
-    ) -> std::io::Result<crate::EntityId> {
-        // Keep the object that the Java enhanced-for loop was holding while
-        // `UnitType.spawn` callbacks run.  A callback may remove or replace
-        // entries in `Rules.spawns`; in that case the old group still supplies
-        // the post-spawn effect/item/shield values for this unit.
-        let fallback = context
-            .frame
-            .state
-            .rules
-            .spawns
-            .get(index)
-            .cloned()
-            .unwrap_or_default();
-        create_from(
-            GroupSource::Registered { index, fallback },
-            units,
-            team,
-            x,
-            y,
-            rotation,
-            wave,
-            context,
-            customize,
-        )
+            &mut |units, unit, context| {
+                if reference.is_none() {
+                    reference = Some(unit.clone());
+                }
+                customize(units, unit, context)
+            },
+        )?;
+        let reference = reference.unwrap();
+        if let Some(effect) = self.effect {
+            let wave_team = context.frame.state.rules.wave_team;
+            units.apply_status_ref(
+                context.world,
+                &reference,
+                effect,
+                999999.0,
+                wave_team,
+                None,
+                context.frame,
+            );
+        }
+        if let Some(items) = self.items {
+            let def = units.unit_type_ref(units.resolve_ref(context.world, &reference, None).type_id);
+            units
+                .resolve_ref_mut(context.world, &reference, None)
+                .add_item(items.item, items.amount, &def);
+        }
+        units
+            .resolve_ref_mut(context.world, &reference, None)
+            .shield_comp
+            .shield = self.get_shield(wave);
+        let is_payload = matches!(
+            units
+                .resolve_ref(context.world, &reference, None)
+                .entity_kind,
+            UnitEntityKind::Payload | UnitEntityKind::BuildingTetherPayload
+        );
+        if is_payload {
+            for &payload in self.payloads.iter().flatten() {
+                let team = units.resolve_ref(context.world, &reference, None).team;
+                let DetachedUnit { unit, controller } =
+                    units.create_detached(payload, team, &context.frame.state.rules, context.world)?;
+                let child = unit.unit_ref();
+                let (id, x, y) = (unit.id, unit.x, unit.y);
+                let mut payload = UnitPayload::new(unit);
+                payload.controller_state = Some(Box::new(controller));
+                units
+                    .resolve_ref_mut(context.world, &reference, None)
+                    .payloads
+                    .push(Payload::Unit(payload));
+                context.frame.emit_plain_effect(
+                    &context.world.timers,
+                    "unitPickup",
+                    x,
+                    y,
+                    0.0,
+                    Color::WHITE,
+                );
+                if context.frame.services.net.client() {
+                    context
+                        .frame
+                        .services
+                        .net_client
+                        .as_deref_mut()
+                        .unwrap()
+                        .clear_removed_entity(id);
+                }
+                let carrier = units.resolve_ref(context.world, &reference, None);
+                let (x, y) = (carrier.x, carrier.y);
+                units.weapon_events.push(WeaponEvent::Sound {
+                    name: "payloadPickup".into(),
+                    x,
+                    y,
+                    pitch: context.world.rng.random(0.9, 1.1),
+                    volume: 1.0,
+                });
+                context.frame.fire_event(
+                    context.world,
+                    units,
+                    &mut super::event_type::PickupEvent::new(reference.clone(), Some(child), None),
+                    None,
+                    None,
+                )?;
+            }
+        }
+        Ok(reference.id())
     }
     pub fn to_json(&self, registry: &ContentRegistry) -> Result<Value, String> {
         let mut out = Map::new();
@@ -167,16 +218,7 @@ impl SpawnGroup {
             ("shieldScaling", self.shield_scaling, 0.0),
         ] {
             if value != default {
-                // serde_json converts non-finite floats to null. Arc accepts
-                // their Java spelling as a string on the next getFloat call.
-                let encoded = if value.is_finite() {
-                    Value::from(value)
-                } else {
-                    Value::String(crate::arc::util::floating_decimal::float_to_java_string(
-                        value,
-                    ))
-                };
-                out.insert(name.into(), encoded);
+                out.insert(name.into(), float_json(value));
             }
         }
         if let Some(effect) = self.effect {
@@ -218,12 +260,7 @@ impl SpawnGroup {
         mut resolve_unit: impl FnMut(&str) -> Option<ContentId>,
     ) -> Result<Self, String> {
         let object = value.as_object().ok_or("SpawnGroup must be an object")?;
-        // JsonValue.get(String) visits fields in order, ignoring case.
-        let field = |name: &str| {
-            object
-                .iter()
-                .find_map(|(key, value)| key.eq_ignore_ascii_case(name).then_some(value))
-        };
+        let field = |name: &str| field(object, name);
         let mut out = Self::default();
         let unit_name = match field("type").and_then(Value::as_str).unwrap_or("dagger") {
             "titan" => "mace",
@@ -300,150 +337,6 @@ impl SpawnGroup {
     }
 }
 
-enum GroupSource<'a> {
-    Independent(&'a SpawnGroup),
-    Registered { index: usize, fallback: SpawnGroup },
-}
-impl GroupSource<'_> {
-    fn get<'a>(&'a self, _state: &'a super::GameState) -> &'a SpawnGroup {
-        match self {
-            Self::Independent(group) => group,
-            // The Java `for(SpawnGroup group : rules.spawns)` variable keeps
-            // the original object even if a callback replaces/removes the
-            // sequence entry while spawning.
-            Self::Registered { fallback, .. } => fallback,
-        }
-    }
-}
-fn create_from(
-    source: GroupSource<'_>,
-    units: &mut crate::entities::UnitWorld,
-    team: TeamId,
-    x: f32,
-    y: f32,
-    rotation: f32,
-    wave: i32,
-    context: &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
-    customize: &mut dyn FnMut(
-        &mut crate::entities::UnitWorld,
-        &crate::entities::UnitRef,
-        &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
-    ) -> std::io::Result<()>,
-) -> std::io::Result<crate::EntityId> {
-    use crate::{
-        arc::graphics::Color,
-        entities::unit_creation::DetachedUnit,
-        entities::units::weapon_mount::WeaponEvent,
-        type_::UnitEntityKind,
-        world::blocks::payloads::{Payload, UnitPayload},
-    };
-    let unit_type = source.get(context.frame.state).unit_type;
-    let mut reference = None;
-    units.spawn_with(
-        unit_type,
-        team,
-        x,
-        y,
-        rotation,
-        context,
-        &mut |units, unit, context| {
-            if reference.is_none() {
-                reference = Some(unit.clone());
-            }
-            customize(units, unit, context)
-        },
-    )?;
-    let reference = reference.unwrap();
-    if let Some(effect) = source.get(context.frame.state).effect {
-        let wave_team = context.frame.state.rules.wave_team;
-        units.apply_status_ref(
-            context.world,
-            &reference,
-            effect,
-            999999.0,
-            wave_team,
-            None,
-            context.frame,
-        );
-    }
-    if let Some(items) = source.get(context.frame.state).items {
-        let def = units.unit_type_ref(units.resolve_ref(context.world, &reference, None).type_id);
-        units
-            .resolve_ref_mut(context.world, &reference, None)
-            .add_item(items.item, items.amount, &def);
-    }
-    units
-        .resolve_ref_mut(context.world, &reference, None)
-        .shield_comp
-        .shield = source.get(context.frame.state).get_shield(wave);
-    let is_payload = matches!(
-        units
-            .resolve_ref(context.world, &reference, None)
-            .entity_kind,
-        UnitEntityKind::Payload | UnitEntityKind::BuildingTetherPayload
-    );
-    if is_payload {
-        let mut index = 0;
-        loop {
-            let payload = source
-                .get(context.frame.state)
-                .payloads
-                .as_ref()
-                .and_then(|payloads| payloads.get(index))
-                .copied();
-            let Some(payload) = payload else {
-                break;
-            };
-            let team = units.resolve_ref(context.world, &reference, None).team;
-            let DetachedUnit { unit, controller } =
-                units.create_detached(payload, team, &context.frame.state.rules, context.world)?;
-            let child = unit.unit_ref();
-            let (id, x, y) = (unit.id, unit.x, unit.y);
-            let mut payload = UnitPayload::new(unit);
-            payload.controller_state = Some(Box::new(controller));
-            units
-                .resolve_ref_mut(context.world, &reference, None)
-                .payloads
-                .push(Payload::Unit(payload));
-            context.frame.emit_plain_effect(
-                &context.world.timers,
-                "unitPickup",
-                x,
-                y,
-                0.0,
-                Color::WHITE,
-            );
-            if context.frame.services.net.client() {
-                context
-                    .frame
-                    .services
-                    .net_client
-                    .as_deref_mut()
-                    .unwrap()
-                    .clear_removed_entity(id);
-            }
-            let carrier = units.resolve_ref(context.world, &reference, None);
-            let (x, y) = (carrier.x, carrier.y);
-            units.weapon_events.push(WeaponEvent::Sound {
-                name: "payloadPickup".into(),
-                x,
-                y,
-                pitch: context.world.rng.random(0.9, 1.1),
-                volume: 1.0,
-            });
-            context.frame.fire_event(
-                context.world,
-                units,
-                &mut super::event_type::PickupEvent::new(reference.clone(), Some(child), None),
-                None,
-                None,
-            )?;
-            index += 1;
-        }
-    }
-    Ok(reference.id())
-}
-
 fn content_name(
     registry: &ContentRegistry,
     kind: ContentType,
@@ -453,28 +346,12 @@ fn content_name(
         .name(kind, id)
         .ok_or_else(|| format!("Unknown {kind:?} content ID {id}"))
 }
-fn as_int(value: &Value, name: &str) -> Result<i32, String> {
-    match value {
-        Value::String(text) => text.parse().map_err(|error| format!("SpawnGroup.{name}: {error}")),
-        Value::Bool(value) => Ok(i32::from(*value)),
-        Value::Number(number) => Ok(match number.as_i64() {
-            Some(long) => long as i32,
-            None => number.as_f64().unwrap() as i32,
-        }),
-        _ => Err(format!("SpawnGroup.{name} is not an integer")),
-    }
-}
 // Arc JsonValue.getFloat/asFloat also parses strings, including the
 // unquoted Infinity found in Serpulo sector wave definitions.
 fn read_float(value: Option<&Value>, name: &str, default: f32) -> Result<f32, String> {
     match value {
-        Some(Value::String(text)) => text
-            .trim()
-            .parse::<f32>()
-            .map_err(|error| format!("SpawnGroup.{name}: {error}")),
-        Some(Value::Bool(value)) => Ok(if *value { 1.0 } else { 0.0 }),
-        Some(Value::Number(value)) => Ok(value.as_f64().unwrap() as f32),
-        _ => Ok(default),
+        None | Some(Value::Null | Value::Array(_) | Value::Object(_)) => Ok(default),
+        Some(value) => as_float(value, name),
     }
 }
 fn float_equal(a: f32, b: f32) -> bool {

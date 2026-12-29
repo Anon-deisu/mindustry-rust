@@ -29,8 +29,7 @@ impl BasicGenerator {
             combat,
             access,
             frame,
-            random,
-            |world, random, x, y, output, _, _, _| {
+            |world, x, y, output, _, _, _| {
                 action(world, random, x, y, output);
                 Ok(())
             },
@@ -42,10 +41,8 @@ impl BasicGenerator {
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
-        random: &mut Rand,
         mut action: impl FnMut(
             &mut World,
-            &mut Rand,
             i32,
             i32,
             &mut TileGen,
@@ -63,8 +60,8 @@ impl BasicGenerator {
                 block: tile.block.clone(),
                 overlay: tile.overlay.clone(),
             };
-            action(world, random, x, y, &mut output, combat, access, frame)?;
-            world.set_floor_on_tile_with_context(&original_tile, output.floor, access, frame);
+            action(world, x, y, &mut output, combat, access, frame)?;
+            world.set_floor_on_tile_with_context(&original_tile, output.floor, access, frame)?;
             if output.block != world.resolve_tile(&original_tile).block {
                 world.set_block_on_tile(
                     &original_tile,
@@ -77,7 +74,12 @@ impl BasicGenerator {
                     None,
                 )?;
             }
-            world.set_overlay_on_tile_with_context(&original_tile, output.overlay, access, frame);
+            world.set_overlay_on_tile_with_context(
+                &original_tile,
+                output.overlay,
+                access,
+                frame,
+            )?;
         }
         Ok(())
     }
@@ -125,97 +127,93 @@ impl BasicGenerator {
                 blocks[(x + y * width) as usize] = neighbors_block[block_index];
             }
         }
-        for index in 0..world.tiles.array.len() {
-            let tile = world.tiles.geti(index);
-            if target_floor.is_some_and(|floor| &tile.floor != floor) {
-                continue;
-            }
-            let original_tile = tile.object_ref();
-            let overlay = tile.overlay.clone();
-            // The source intentionally stores short IDs in this median buffer.
-            // Bind the selected content at its original pass boundary.
-            let block = world.block_ref(blocks[index]);
-            let floor = world.block_ref(floors[index]);
-            world.set_floor_on_tile_with_context(&original_tile, floor, access, frame);
-            if world.resolve_tile(&original_tile).block != block {
-                world.set_block_on_tile(
-                    &original_tile,
-                    block,
-                    crate::game::team::DERELICT,
-                    0,
-                    combat,
-                    access,
-                    frame,
-                    None,
-                )?;
-            }
-            world.set_overlay_on_tile_with_context(&original_tile, overlay, access, frame);
-        }
-        Ok(())
+        Self::pass_with_context(
+            world,
+            combat,
+            access,
+            frame,
+            |world, x, y, tile, _, _, _| {
+                if target_floor.is_none_or(|floor| &tile.floor == floor) {
+                    let index = (x + y * width) as usize;
+                    tile.block = world.block_ref(blocks[index]);
+                    tile.floor = world.block_ref(floors[index]);
+                }
+                Ok(())
+            },
+        )
     }
 
     pub fn ores(
         world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
         ores: &[ContentRef],
         noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32,
-    ) {
-        for index in 0..world.tiles.array.len() {
-            let tile = world.tiles.geti(index);
-            if !world
-                .floor(&tile.floor)
-                .unwrap()
-                .has_surface(world.resolve_block(&tile.floor))
-            {
-                continue;
-            }
-            let (x, y) = (tile.x as i32, tile.y as i32);
-            let (ox, oy) = (x - 4, y + 23);
-            for (i, ore) in ores.iter().enumerate().rev() {
-                let i = i as i32;
-                if (0.5
-                    - noise(
-                        ox as f32,
-                        (oy + i * 999) as f32,
-                        2.0,
-                        0.7,
-                        (40 + i * 2) as f64,
-                        1.0,
-                    ))
-                .abs()
-                    > 0.26
-                    && (0.5
+    ) -> io::Result<()> {
+        Self::pass_with_context(
+            world,
+            combat,
+            access,
+            frame,
+            |world, x, y, tile, _, _, _| {
+                if !world
+                    .floor(&tile.floor)
+                    .unwrap()
+                    .has_surface(world.resolve_block(&tile.floor))
+                {
+                    return Ok(());
+                }
+                let (ox, oy) = (x - 4, y + 23);
+                for (i, ore) in ores.iter().enumerate().rev() {
+                    let i = i as i32;
+                    if (0.5
                         - noise(
                             ox as f32,
-                            (oy - i * 999) as f32,
-                            1.0,
-                            1.0,
-                            (30 + i * 4) as f64,
+                            (oy + i * 999) as f32,
+                            2.0,
+                            0.7,
+                            (40 + i * 2) as f64,
                             1.0,
                         ))
                     .abs()
-                        > 0.37
-                {
-                    world.set_overlay_ref(x, y, ore.clone());
-                    break;
+                        > 0.26
+                        && (0.5
+                            - noise(
+                                ox as f32,
+                                (oy - i * 999) as f32,
+                                1.0,
+                                1.0,
+                                (30 + i * 4) as f64,
+                                1.0,
+                            ))
+                        .abs()
+                            > 0.37
+                    {
+                        tile.overlay = ore.clone();
+                        break;
+                    }
                 }
-            }
-        }
+                Ok(())
+            },
+        )
     }
 
     pub fn ore(
         world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
         destination: &ContentRef,
         source: &ContentRef,
         i: f32,
         threshold: f32,
         noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32,
-    ) {
-        for index in 0..world.tiles.array.len() {
-            let tile = world.tiles.geti(index);
+    ) -> io::Result<()> {
+        Self::pass_with_context(world, combat, access, frame, |_, x, y, tile, _, _, _| {
             if &tile.floor != source {
-                continue;
+                return Ok(());
             }
-            let (x, y) = (tile.x as i32, tile.y as i32);
             if (0.5
                 - noise(
                     x as f32,
@@ -239,20 +237,23 @@ impl BasicGenerator {
                 .abs()
                     > 0.37 * threshold
             {
-                world.set_overlay_ref(x, y, destination.clone());
+                tile.overlay = destination.clone();
             }
-        }
+            Ok(())
+        })
     }
 
     pub fn ore_around(
         world: &mut World,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
         ore: &ContentRef,
         wall: &ContentRef,
         radius: i32,
         scale: f32,
         threshold: f32,
         noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32,
-    ) {
+    ) -> io::Result<()> {
         for index in 0..world.tiles.array.len() {
             let tile = world.tiles.geti(index);
             let (x, y) = (tile.x as i32, tile.y as i32);
@@ -289,9 +290,10 @@ impl BasicGenerator {
                 }
             }
             if found {
-                world.set_overlay_ref(x, y, ore.clone());
+                world.set_overlay_ref_with_context(x, y, ore.clone(), access, frame)?;
             }
         }
+        Ok(())
     }
 
     pub fn wall_ore(
@@ -306,36 +308,40 @@ impl BasicGenerator {
         noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32,
     ) -> io::Result<()> {
         let overlay = world.resolve_block(destination).is_overlay();
-        for index in 0..world.tiles.array.len() {
-            let tile = world.tiles.geti(index);
-            let (x, y) = (tile.x as i32, tile.y as i32);
-            if tile.block == world.block_ref(Blocks::AIR) {
-                continue;
-            }
-            let empty = Geometry::D8.iter().any(|offset| {
-                world
-                    .tile(x + offset.x, y + offset.y)
-                    .is_some_and(|other| other.block == world.block_ref(Blocks::AIR))
-            });
-            if empty
-                && noise(
-                    (x + 78) as f32,
-                    y as f32,
-                    4.0,
-                    0.7f32 as f64,
-                    scale as f64,
-                    1.0,
-                ) > threshold
-                && &tile.block == source
-            {
-                if overlay {
-                    world.set_overlay_ref(x, y, destination.clone());
-                } else {
-                    world.set_block_static(x, y, destination.clone(), combat, access, frame)?;
+        Self::pass_with_context(
+            world,
+            combat,
+            access,
+            frame,
+            |world, x, y, tile, _, _, _| {
+                if tile.block == world.block_ref(Blocks::AIR) {
+                    return Ok(());
                 }
-            }
-        }
-        Ok(())
+                let empty = Geometry::D8.iter().any(|offset| {
+                    world
+                        .tile(x + offset.x, y + offset.y)
+                        .is_some_and(|other| other.block == world.block_ref(Blocks::AIR))
+                });
+                if empty
+                    && noise(
+                        (x + 78) as f32,
+                        y as f32,
+                        4.0,
+                        0.7f32 as f64,
+                        scale as f64,
+                        1.0,
+                    ) > threshold
+                    && &tile.block == source
+                {
+                    if overlay {
+                        tile.overlay = destination.clone();
+                    } else {
+                        tile.block = destination.clone();
+                    }
+                }
+                Ok(())
+            },
+        )
     }
 
     pub fn cliffs(
@@ -403,9 +409,7 @@ impl BasicGenerator {
         noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32,
     ) -> io::Result<()> {
         let (width, height) = (world.width(), world.height());
-        for index in 0..world.tiles.array.len() {
-            let tile = world.tiles.geti(index);
-            let (x, y) = (tile.x as i32, tile.y as i32);
+        Self::pass_with_context(world, combat, access, frame, |_, x, y, tile, _, _, _| {
             let mut rocks = (noise(x as f32, y as f32, 5.0, 0.5, scale as f64, 1.0) * magnitude
                 + Mathf::dst(x as f32 / width as f32, y as f32 / height as f32, 0.5, 0.5)
                     * circle_magnitude) as f64;
@@ -417,10 +421,10 @@ impl BasicGenerator {
                 rocks += (5.0 - edge) / 5.0 / 1.5;
             }
             if rocks > 0.9 {
-                world.set_block_static(x, y, destination.clone(), combat, access, frame)?;
+                tile.block = destination.clone();
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     pub fn noise_fill(
@@ -436,31 +440,38 @@ impl BasicGenerator {
         threshold: f32,
         noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32,
     ) -> io::Result<()> {
-        for index in 0..world.tiles.array.len() {
-            let tile = world.tiles.geti(index);
-            let (x, y) = (tile.x as i32, tile.y as i32);
-            // Preserve the source's unusual overload argument order.
-            if noise(
-                octaves as f32,
-                falloff,
-                scale as f64,
-                x as f64,
-                y as f64,
-                1.0,
-            ) > threshold
-            {
-                let solid = world.resolve_block(&tile.block).solid;
-                world.set_floor_ref(x, y, floor.clone());
-                if solid {
-                    world.set_block_static(x, y, block.clone(), combat, access, frame)?;
+        Self::pass_with_context(
+            world,
+            combat,
+            access,
+            frame,
+            |world, x, y, tile, _, _, _| {
+                // Preserve the source's unusual overload argument order.
+                if noise(
+                    octaves as f32,
+                    falloff,
+                    scale as f64,
+                    x as f64,
+                    y as f64,
+                    1.0,
+                ) > threshold
+                {
+                    let solid = world.resolve_block(&tile.block).solid;
+                    tile.floor = floor.clone();
+                    if solid {
+                        tile.block = block.clone();
+                    }
                 }
-            }
-        }
-        Ok(())
+                Ok(())
+            },
+        )
     }
 
     pub fn overlay(
         world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
         random: &mut Rand,
         floor: &ContentRef,
         block: &ContentRef,
@@ -470,10 +481,8 @@ impl BasicGenerator {
         scale: f32,
         threshold: f32,
         noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32,
-    ) {
-        for index in 0..world.tiles.array.len() {
-            let tile = world.tiles.geti(index);
-            let (x, y) = (tile.x as i32, tile.y as i32);
+    ) -> io::Result<()> {
+        Self::pass_with_context(world, combat, access, frame, |_, x, y, tile, _, _, _| {
             if noise(
                 x as f32,
                 y as f32,
@@ -485,9 +494,10 @@ impl BasicGenerator {
                 && random.chance(chance as f64)
                 && &tile.floor == floor
             {
-                world.set_overlay_ref(x, y, block.clone());
+                tile.overlay = block.clone();
             }
-        }
+            Ok(())
+        })
     }
 
     pub fn tech(
@@ -587,7 +597,7 @@ impl BasicGenerator {
                 world.block_ref(floors[index]),
                 access,
                 frame,
-            );
+            )?;
             world.set_block_on_tile(
                 &original_tile,
                 world.block_ref(blocks[index]),
@@ -786,9 +796,16 @@ impl BasicGenerator {
         )?;
         Ok(())
     }
-    pub fn blend(world: &mut World, floor: &ContentRef, around: &ContentRef, radius: f32) {
+    pub fn blend(
+        world: &mut World,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        floor: &ContentRef,
+        around: &ContentRef,
+        radius: f32,
+    ) -> io::Result<()> {
         let r2 = radius * radius;
-        let cap = radius.ceil() as i32;
+        let cap = Mathf::ceil(radius);
         for index in 0..world.tiles.array.len() {
             let tile = world.tiles.geti(index);
             if &tile.floor != floor && &tile.block != floor {
@@ -802,11 +819,18 @@ impl BasicGenerator {
                             .tile(x + cx, y + cy)
                             .is_some_and(|other| &other.floor != floor)
                     {
-                        world.set_floor_ref(x + cx, y + cy, around.clone());
+                        world.set_floor_ref_with_context(
+                            x + cx,
+                            y + cy,
+                            around.clone(),
+                            access,
+                            frame,
+                        )?;
                     }
                 }
             }
         }
+        Ok(())
     }
     pub fn brush(
         world: &mut World,

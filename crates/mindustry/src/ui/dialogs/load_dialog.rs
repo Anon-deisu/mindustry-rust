@@ -1,27 +1,202 @@
 // Source: core/src/mindustry/ui/dialogs/LoadDialog.java
+// Source: core/src/mindustry/ui/dialogs/SaveDialog.java
+// Source: core/src/mindustry/ui/BorderImage.java (fitted preview border)
+// Source: Arc/arc-core/src/arc/scene/ui/layout/Collapser.java (missing asset list)
 //! Slot selection borrows the single Saves store. Runtime load/save and native file chooser commands
 //! must be executed by the application's real SaveBackend before operation completion is reported.
+use super::{
+    network_widgets::{DialogFields, DialogTooltips},
+    settings_menu_dialog::SettingsScroll,
+};
 use crate::ui::{
-    Bundle, Styles, UiInput,
-    element::{Bounds, WHITE, rgba},
+    Bundle, Styles, UiAction, UiInput,
+    element::{Bounds, TextMetrics, WHITE},
     fonts::icon_code,
+    fragments::menu_fragment::MenuPlatform,
+    menu_builder::MenuAssetSource,
+    menus::{MenuCommand, Menus},
+    notifications::{MessageDialogs, MessageKind},
 };
 use crate::{
+    arc::scene::ui::tooltip::TooltipTarget,
     arc::settings::Settings,
     arc::util::strings::strip_colors,
     game::{Gamemode, SaveSlot, Saves},
-    graphics::draw::{DrawList, FontKind, TextureRegion, align},
+    graphics::{
+        Pal,
+        draw::{DrawList, FontKind, TextureRegion, align},
+    },
 };
+
+/// The slot list closes before loading. This BaseDialog lives on the modal
+/// stack instead, so the world is already playing while the warning is open.
+#[derive(Default)]
+pub(in crate::ui) struct MissingAssets {
+    rows: Vec<String>,
+    pub button: Bounds,
+    pub expanded: bool,
+    animation: f32,
+    pane: Bounds,
+    content_height: f32,
+    max_x: f32,
+    offset_x: f32,
+    pan_x: Option<f32>,
+    scale: f32,
+    scroll: SettingsScroll,
+}
+
+impl MissingAssets {
+    pub fn new(rows: Vec<String>) -> Self {
+        Self {
+            rows,
+            ..Self::default()
+        }
+    }
+
+    pub fn update(&mut self, delta_seconds: f32) {
+        // Arc Collapser advances linearly, including when reversed mid-transition.
+        let step = delta_seconds / 0.4;
+        self.animation = if self.expanded {
+            (self.animation + step).min(1.0)
+        } else {
+            (self.animation - step).max(0.0)
+        };
+    }
+
+    pub fn input(&mut self, event: &UiInput, pointer: [f32; 2]) {
+        if !self.expanded {
+            return;
+        }
+        let pane = self.pane;
+        let height = self.content_height;
+        match *event {
+            UiInput::PointerDown => {
+                let bar = self.scroll.press(pointer, pane, height, self.scale);
+                self.pan_x = (!bar && pane.contains(pointer[0], pointer[1])).then_some(pointer[0]);
+            }
+            UiInput::PointerMoved { x, y } => {
+                let dragging = self.scroll.drag(pointer, [x, y], pane, height, self.scale);
+                if let Some(start) = self.pan_x {
+                    if dragging || (x - start).abs() >= 20.0 {
+                        self.offset_x = (self.offset_x + pointer[0] - x).clamp(0.0, self.max_x);
+                    }
+                }
+            }
+            UiInput::PointerUp => {
+                self.scroll.release();
+                self.pan_x = None;
+            }
+            UiInput::Scroll { amount } if pane.contains(pointer[0], pointer[1]) => {
+                self.scroll.wheel(amount, pane, height);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        content: Bounds,
+        s: f32,
+        info: &str,
+    ) -> Bounds {
+        self.scale = s;
+        let font = FontKind::Default;
+        let line = metrics.line_height(font, s);
+        let cx = content.x + content.width / 2.0;
+        let top = content.y + content.height;
+        list.color = Pal::ACCENT;
+        list.text(
+            bundle.resolve("@save.assets.missing"),
+            [cx, top - line / 2.0],
+            s,
+            0.0,
+            align::CENTER,
+            font,
+        );
+        list.rect(
+            content.x + 4.0 * s,
+            top - line - 7.0 * s,
+            content.width - 8.0 * s,
+            3.0 * s,
+        );
+        let width = content.width - 12.0 * s;
+        let info_height = metrics.wrapped_height(info, font, s, width);
+        let body_height = content.height - line - 11.0 * s;
+        let fixed = info_height + 66.0 * s;
+        let mut pane_width = 0.0;
+        let mut visible = 0.0;
+        if self.animation > 0.0 {
+            self.content_height = line * self.rows.len() as f32 + 28.0 * s;
+            visible = (self.content_height * self.animation).min((body_height - fixed).max(0.0));
+            let bar = if visible < self.content_height {
+                SettingsScroll::WIDTH * s
+            } else {
+                0.0
+            };
+            let preferred = self
+                .rows
+                .iter()
+                .map(|row| metrics.width(row, font, s))
+                .fold(0.0, f32::max)
+                + 28.0 * s
+                + bar;
+            pane_width = preferred.min(width);
+            self.max_x = preferred - pane_width;
+            self.offset_x = self.offset_x.min(self.max_x);
+        }
+        let bottom = content.y + (body_height - fixed - visible) / 2.0;
+        let button_y = bottom + visible + 7.0 * s;
+        list.color = WHITE;
+        list.text_wrapped(
+            info,
+            [cx, button_y + 56.0 * s + info_height / 2.0],
+            width,
+            s,
+            align::CENTER,
+            font,
+        );
+        self.button = Bounds::new(cx - 183.0 * s, button_y, 180.0 * s, 50.0 * s);
+        self.pane = Bounds::new(cx - pane_width / 2.0, bottom + 2.0 * s, pane_width, visible);
+        if visible > 1.0 {
+            let pane = self.pane;
+            let viewport = Bounds {
+                width: SettingsScroll::content_width(pane, self.content_height, s),
+                ..pane
+            };
+            list.push_clip(viewport.rect());
+            let mut y = pane.y + visible - 14.0 * s + self.scroll.offset(pane, self.content_height);
+            for row in &self.rows {
+                list.text(
+                    row,
+                    [pane.x + 14.0 * s - self.offset_x, y],
+                    s,
+                    0.0,
+                    align::LEFT | align::TOP,
+                    font,
+                );
+                y -= line;
+            }
+            list.pop_clip();
+            self.scroll.draw(list, styles, pane, self.content_height, s);
+        }
+        Bounds::new(cx + 3.0 * s, button_y, 110.0 * s, 50.0 * s)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SaveDialogCommand {
+    CautiousLoad(i32),
     Load(i32),
     Save(i32),
     Add(String),
     Delete(i32),
     Import,
     Export(i32),
-    PersistSettings,
+    Rename(i32, String),
 }
 impl SaveDialogCommand {
     /// SaveDialog.save uses its own five-tick delay; loadAnd uses seven.
@@ -49,22 +224,6 @@ enum Hit {
     Export(i32),
     Mode(Gamemode),
     Search,
-    Accept,
-    Cancel,
-    Name,
-}
-enum Popup {
-    Confirm {
-        title: String,
-        message: String,
-        command: SaveDialogCommand,
-    },
-    Name {
-        slot: Option<i32>,
-        value: String,
-        max_length: usize,
-    },
-    Info(String),
 }
 
 pub struct LoadDialog {
@@ -72,15 +231,18 @@ pub struct LoadDialog {
     pub kind: SaveDialogKind,
     pub search_string: String,
     pub hidden: Vec<Gamemode>,
-    pub installed_mods: Vec<String>,
     width: f32,
     height: f32,
     scale: f32,
-    scroll: f32,
+    scroll: SettingsScroll,
+    content: Bounds,
+    pane: Bounds,
+    content_height: f32,
+    cards: Vec<(i32, Bounds, f32)>,
+    field: DialogFields<1>,
+    tooltips: DialogTooltips,
     pointer: [f32; 2],
     pressed: Option<Hit>,
-    focused: bool,
-    popup: Option<Popup>,
     busy: Option<SaveDialogCommand>,
 }
 impl Default for LoadDialog {
@@ -95,33 +257,41 @@ impl LoadDialog {
             kind,
             search_string: String::new(),
             hidden: Vec::new(),
-            installed_mods: Vec::new(),
             width: 0.0,
             height: 0.0,
             scale: 1.0,
-            scroll: 0.0,
+            scroll: SettingsScroll::default(),
+            content: Bounds::default(),
+            pane: Bounds::default(),
+            content_height: 0.0,
+            cards: Vec::new(),
+            field: DialogFields::new([50]),
+            tooltips: DialogTooltips::default(),
             pointer: [0.0, 0.0],
             pressed: None,
-            focused: true,
-            popup: None,
             busy: None,
         }
     }
-    pub fn show(&mut self) {
+    pub fn show(&mut self, mobile: bool) {
         self.shown = true;
         self.search_string.clear();
         self.setup();
+        self.field.fields[0].set_focused(!mobile);
     }
     pub fn setup(&mut self) {
         self.hidden.clear();
-        self.scroll = 0.0;
-        self.focused = true;
+        self.scroll = SettingsScroll::default();
+        self.field = DialogFields::new([50]);
+        self.cards.clear();
+        self.pressed = None;
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
         self.height = height;
         self.scale = scale;
-        self.setup();
+        if self.shown {
+            self.setup();
+        }
     }
     pub fn title(&self) -> &'static str {
         if self.kind == SaveDialogKind::Save {
@@ -142,7 +312,7 @@ impl LoadDialog {
                     && (self.search_string.is_empty()
                         || strip_colors(slot.name(settings))
                             .to_lowercase()
-                            .contains(&self.search_string.to_lowercase()))
+                            .contains(&self.search_string))
                     && !self.hidden.contains(&slot.mode())
             })
             .collect();
@@ -152,168 +322,101 @@ impl LoadDialog {
     fn columns(&self) -> usize {
         ((self.width / (470.0 * self.scale)) as usize).max(1)
     }
-    fn pane(&self) -> Bounds {
-        Bounds::new(
-            20.0 * self.scale,
-            82.0 * self.scale,
-            self.width - 44.0 * self.scale,
-            self.height - 212.0 * self.scale,
-        )
-    }
-    fn card(&self, index: usize) -> Bounds {
-        let pane = self.pane();
-        let columns = self.columns();
-        let stride = 470.0 * self.scale;
-        Bounds::new(
-            pane.x
-                + (pane.width - columns as f32 * stride) / 2.0
-                + (index % columns) as f32 * stride,
-            pane.y + pane.height + self.scroll - (index / columns + 1) as f32 * 236.0 * self.scale,
-            450.0 * self.scale,
-            224.0 * self.scale,
-        )
-    }
-    fn child_button(&self, card: Bounds, index: usize) -> Bounds {
+    fn child_button(&self, card: Bounds, index: usize, title_height: f32) -> Bounds {
         Bounds::new(
             card.x + card.width - (4 - index) as f32 * 40.0 * self.scale,
-            card.y + card.height - 46.0 * self.scale,
+            card.y + card.height - 30.0 * self.scale - title_height / 2.0,
             40.0 * self.scale,
             40.0 * self.scale,
         )
     }
-    fn modes(&self) -> Vec<(Gamemode, &'static str)> {
-        Gamemode::ALL
-            .into_iter()
-            .filter_map(|mode| {
-                let icon = match mode {
-                    Gamemode::Survival => "modeSurvival",
-                    Gamemode::Sandbox => "terrain",
-                    Gamemode::Attack => "modeAttack",
-                    Gamemode::Pvp => "modePvp",
-                    Gamemode::Editor => "modeEditor",
-                };
-                (mode == Gamemode::Sandbox || icon_code(icon).is_some()).then_some((mode, icon))
-            })
-            .collect()
-    }
-    fn search(&self) -> Bounds {
-        Bounds::new(
-            60.0 * self.scale,
-            self.height - 119.0 * self.scale,
-            self.width - 100.0 * self.scale - self.modes().len() as f32 * 48.0 * self.scale,
-            50.0 * self.scale,
-        )
+    fn modes() -> impl DoubleEndedIterator<Item = (Gamemode, &'static str)> {
+        Gamemode::ALL.into_iter().filter_map(|mode| {
+            let icon = match mode {
+                Gamemode::Survival => "modeSurvival",
+                Gamemode::Sandbox => "terrain",
+                Gamemode::Attack => "modeAttack",
+                Gamemode::Pvp => "modePvp",
+                Gamemode::Editor => "modeEditor",
+            };
+            (mode == Gamemode::Sandbox || icon_code(icon).is_some()).then_some((mode, icon))
+        })
     }
     fn mode_button(&self, index: usize) -> Bounds {
-        let search = self.search();
+        let search = self.field.fields[0].bounds;
         Bounds::new(
-            search.x + search.width + index as f32 * 48.0 * self.scale,
+            search.x + search.width + (index as f32 * 48.0 - 12.0) * self.scale,
             search.y - 5.0 * self.scale,
             60.0 * self.scale,
             60.0 * self.scale,
         )
     }
-    fn back(&self) -> Bounds {
+    pub fn tooltip_targets(&mut self, bundle: &Bundle) -> Vec<TooltipTarget> {
+        Self::modes()
+            .enumerate()
+            .map(|(index, (mode, _))| {
+                let bounds = self.mode_button(index);
+                self.tooltips
+                    .target(index, bounds, bundle.get(&mode.name_key()).unwrap())
+            })
+            .collect()
+    }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        self.field.focus_id(if self.shown { &[0] } else { &[] })
+    }
+    pub fn cancel_native_repeat(&mut self, field: u64) {
+        self.field.cancel_native_repeat(field);
+    }
+    fn footer(&self, extra: bool) -> Bounds {
+        let width = (210.0 * self.scale).min((self.width - 18.0 * self.scale) / 2.0);
+        let left = self.content.x
+            + self.content.width / 2.0
+            + if extra {
+                3.0 * self.scale
+            } else {
+                -width - 3.0 * self.scale
+            };
         Bounds::new(
-            self.width / 2.0 - 215.0 * self.scale,
-            8.0 * self.scale,
-            210.0 * self.scale,
+            left,
+            self.content.y + 6.0 * self.scale,
+            width,
             64.0 * self.scale,
         )
     }
-    fn extra(&self) -> Bounds {
-        Bounds::new(
-            self.width / 2.0 + 5.0 * self.scale,
-            8.0 * self.scale,
-            210.0 * self.scale,
-            64.0 * self.scale,
-        )
-    }
-    fn popup_button(&self, accept: bool) -> Bounds {
-        let offset = if accept && matches!(self.popup, Some(Popup::Info(_))) {
-            -60.0
-        } else if accept {
-            4.0
-        } else {
-            -124.0
-        };
-        Bounds::new(
-            self.width / 2.0 + offset * self.scale,
-            self.height / 2.0 - 90.0 * self.scale,
-            120.0 * self.scale,
-            54.0 * self.scale,
-        )
-    }
-    fn name_field(&self) -> Bounds {
-        Bounds::new(
-            self.width / 2.0 - 200.0 * self.scale,
-            self.height / 2.0 - 20.0 * self.scale,
-            400.0 * self.scale,
-            50.0 * self.scale,
-        )
-    }
-    fn hit(&self, saves: &Saves, settings: &Settings) -> Option<Hit> {
-        if self.is_busy() {
-            return None;
-        }
-        if let Some(popup) = &self.popup {
-            if !matches!(popup, Popup::Info(_))
-                && self
-                    .popup_button(false)
-                    .contains(self.pointer[0], self.pointer[1])
-            {
-                return Some(Hit::Cancel);
-            }
-            let allow_accept = !matches!(popup,Popup::Name{value,..}if value.is_empty());
-            if allow_accept
-                && self
-                    .popup_button(true)
-                    .contains(self.pointer[0], self.pointer[1])
-            {
-                return Some(Hit::Accept);
-            }
-            if matches!(popup, Popup::Name { .. })
-                && self.name_field().contains(self.pointer[0], self.pointer[1])
-            {
-                return Some(Hit::Name);
-            }
-            return None;
-        }
-        if self.back().contains(self.pointer[0], self.pointer[1]) {
+    fn hit(&self) -> Option<Hit> {
+        let [x, y] = self.pointer;
+        if self.footer(false).contains(x, y) {
             return Some(Hit::Back);
         }
-        if self.extra().contains(self.pointer[0], self.pointer[1]) {
+        if self.footer(true).contains(x, y) {
             return Some(Hit::Extra);
         }
-        if self.search().contains(self.pointer[0], self.pointer[1]) {
-            return Some(Hit::Search);
-        }
-        for (index, (mode, _)) in self.modes().into_iter().enumerate() {
-            if self
-                .mode_button(index)
-                .contains(self.pointer[0], self.pointer[1])
-            {
-                return Some(Hit::Mode(mode));
+        let mut mode_hit = None;
+        for (index, (mode, _)) in Self::modes().enumerate() {
+            if self.mode_button(index).contains(x, y) {
+                mode_hit = Some(Hit::Mode(mode));
             }
         }
-        if self.pane().contains(self.pointer[0], self.pointer[1]) {
-            for (index, id) in self.visible_slots(saves, settings).into_iter().enumerate() {
-                let card = self.card(index);
-                if !card.contains(self.pointer[0], self.pointer[1]) {
+        if mode_hit.is_some() {
+            return mode_hit;
+        }
+        if self.field.fields[0].bounds.contains(x, y) {
+            return Some(Hit::Search);
+        }
+        if self.viewport().contains(x, y) {
+            for &(id, card, title_height) in &self.cards {
+                if !card.contains(x, y) {
                     continue;
                 }
-                for i in 0..4 {
-                    if self
-                        .child_button(card, i)
-                        .contains(self.pointer[0], self.pointer[1])
-                    {
-                        return Some(match i {
-                            0 => Hit::Autosave(id),
-                            1 => Hit::Delete(id),
-                            2 => Hit::Rename(id),
-                            3 => Hit::Export(id),
-                            _ => unreachable!(),
-                        });
+                let buttons = [
+                    Hit::Autosave(id),
+                    Hit::Delete(id),
+                    Hit::Rename(id),
+                    Hit::Export(id),
+                ];
+                for (i, hit) in buttons.into_iter().enumerate() {
+                    if self.child_button(card, i, title_height).contains(x, y) {
+                        return Some(hit);
                     }
                 }
                 return Some(Hit::Slot(id));
@@ -321,94 +424,72 @@ impl LoadDialog {
         }
         None
     }
-    fn begin(&mut self, command: SaveDialogCommand) -> Vec<SaveDialogCommand> {
-        if command.delay_ticks().is_some() {
-            self.busy = Some(command.clone());
-        }
-        vec![command]
-    }
-    pub fn loading_label(&self) -> Option<&'static str> {
-        self.busy.as_ref().map(|command| {
-            if matches!(
-                command,
-                SaveDialogCommand::Save(_) | SaveDialogCommand::Add(_)
-            ) {
-                "@saving"
-            } else {
-                "@loading"
-            }
-        })
-    }
-    fn confirm(&mut self, saves: &Saves, settings: &mut Settings) -> Vec<SaveDialogCommand> {
-        let Some(popup) = self.popup.take() else {
-            return Vec::new();
-        };
-        match popup {
-            Popup::Confirm { command, .. } => self.begin(command),
-            Popup::Name {
-                slot: Some(id),
-                value,
-                ..
-            } => {
-                saves.slot(id).set_name(value, settings);
-                vec![SaveDialogCommand::PersistSettings]
-            }
-            Popup::Name {
-                slot: None, value, ..
-            } => self.begin(SaveDialogCommand::Add(value)),
-            Popup::Info(_) => Vec::new(),
+    fn viewport(&self) -> Bounds {
+        Bounds {
+            width: SettingsScroll::content_width(self.pane, self.content_height, self.scale),
+            ..self.pane
         }
     }
-    /// Called for the native Enter key while the original text/confirm dialog has keyboard focus.
-    pub fn enter(&mut self, saves: &Saves, settings: &mut Settings) -> Vec<SaveDialogCommand> {
-        if matches!(&self.popup, Some(Popup::Confirm { .. }))
-            || matches!(&self.popup,Some(Popup::Name{value,..})if !value.is_empty())
-        {
-            self.confirm(saves, settings)
-        } else {
-            Vec::new()
-        }
+    pub fn begin(&mut self, command: &SaveDialogCommand) {
+        self.busy = Some(command.clone());
     }
     pub fn input(
         &mut self,
         event: UiInput,
         saves: &Saves,
         settings: &mut Settings,
-        bundle: &Bundle,
-    ) -> Vec<SaveDialogCommand> {
+        menus: &mut Menus,
+        messages: &mut MessageDialogs,
+        metrics: &impl TextMetrics,
+    ) -> std::io::Result<(Vec<UiAction>, Option<SaveDialogCommand>)> {
+        let target = (self.hit() == Some(Hit::Search)).then_some(0);
+        let changes = self
+            .field
+            .input(&[0], target, self.pointer, &event, metrics)?;
+        if let Some((_, text)) = changes.changed {
+            self.search_string = text.to_lowercase();
+            self.pressed = None;
+        }
+        let mut command = None;
         match event {
-            UiInput::KeyEnter => return self.enter(saves, settings),
-            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
-            UiInput::KeyEscape => {
-                if self.popup.is_some() {
-                    self.popup = None;
-                } else {
-                    self.shown = false;
+            UiInput::PointerMoved { x, y } => {
+                if self.scroll.drag(
+                    self.pointer,
+                    [x, y],
+                    self.pane,
+                    self.content_height,
+                    self.scale,
+                ) {
+                    self.pressed = None;
                 }
+                self.pointer = [x, y];
             }
+            UiInput::KeyEscape => {
+                self.scroll.release();
+                self.shown = false;
+            }
+            UiInput::Scroll { amount } => self.scroll.wheel(amount, self.pane, self.content_height),
             UiInput::PointerDown => {
-                self.pressed = self.hit(saves, settings);
-                self.focused = matches!(self.pressed, Some(Hit::Search | Hit::Name));
+                self.pressed =
+                    if self
+                        .scroll
+                        .press(self.pointer, self.pane, self.content_height, self.scale)
+                    {
+                        None
+                    } else {
+                        self.hit()
+                    };
             }
             UiInput::PointerUp => {
+                self.scroll.release();
                 let pressed = self.pressed.take();
-                if pressed == self.hit(saves, settings) {
+                if pressed == self.hit() {
                     match pressed {
                         Some(Hit::Back) => self.shown = false,
-                        Some(Hit::Cancel) => self.popup = None,
-                        Some(Hit::Accept) => return self.confirm(saves, settings),
-                        Some(Hit::Extra) => {
-                            if self.kind == SaveDialogKind::Save {
-                                self.popup = Some(Popup::Name {
-                                    slot: None,
-                                    value: String::new(),
-                                    max_length: 30,
-                                });
-                                self.focused = true;
-                            } else {
-                                return vec![SaveDialogCommand::Import];
-                            }
+                        Some(Hit::Extra) if self.kind == SaveDialogKind::Save => {
+                            menus.save_name(self.kind, None, String::new());
                         }
+                        Some(Hit::Extra) => command = Some(SaveDialogCommand::Import),
                         Some(Hit::Mode(mode)) => {
                             if let Some(index) =
                                 self.hidden.iter().position(|hidden| *hidden == mode)
@@ -417,93 +498,45 @@ impl LoadDialog {
                             } else {
                                 self.hidden.push(mode);
                             }
-                            self.scroll = 0.0;
                         }
                         Some(Hit::Autosave(id)) => {
                             let slot = saves.slot(id);
                             slot.set_autosave(!slot.is_autosave(settings), settings);
-                            return vec![SaveDialogCommand::PersistSettings];
                         }
                         Some(Hit::Rename(id)) => {
-                            self.popup = Some(Popup::Name {
-                                slot: Some(id),
-                                value: saves.slot(id).name(settings).to_owned(),
-                                max_length: 32,
-                            });
-                            self.focused = true;
+                            menus.save_name(
+                                self.kind,
+                                Some(id),
+                                saves.slot(id).name(settings).to_owned(),
+                            );
                         }
-                        Some(Hit::Delete(id)) => {
-                            self.popup = Some(Popup::Confirm {
-                                title: "@confirm".into(),
-                                message: "@save.delete.confirm".into(),
-                                command: SaveDialogCommand::Delete(id),
-                            })
-                        }
+                        Some(Hit::Delete(id)) => menus.confirm(
+                            "@confirm",
+                            "@save.delete.confirm",
+                            MenuCommand::SaveDialog(self.kind, SaveDialogCommand::Delete(id)),
+                        ),
                         Some(Hit::Export(id)) => {
-                            let slot = saves.slot(id);
-                            if slot.has_external_assets()
+                            if saves.slot(id).has_external_assets()
                                 && saves.get_current().is_none_or(|current| current.id != id)
                             {
-                                self.popup = Some(Popup::Info("@save.export.needsload".into()));
+                                messages.show("@save.export.needsload".into(), MessageKind::Info);
                             } else {
-                                return vec![SaveDialogCommand::Export(id)];
+                                command = Some(SaveDialogCommand::Export(id));
                             }
                         }
-                        Some(Hit::Slot(id)) => {
-                            if self.kind == SaveDialogKind::Save {
-                                self.popup = Some(Popup::Confirm {
-                                    title: "@overwrite".into(),
-                                    message: "@save.overwrite".into(),
-                                    command: SaveDialogCommand::Save(id),
-                                });
-                            } else {
-                                let missing = saves.slot(id).missing_mods(&self.installed_mods);
-                                if missing.is_empty() {
-                                    return self.begin(SaveDialogCommand::Load(id));
-                                }
-                                self.popup = Some(Popup::Confirm {
-                                    title: "@warning".into(),
-                                    message: bundle.format("mod.missing", &[&missing.join("\n")]),
-                                    command: SaveDialogCommand::Load(id),
-                                });
-                            }
-                        }
-                        _ => {}
+                        Some(Hit::Slot(id)) if self.kind == SaveDialogKind::Save => menus.confirm(
+                            "@overwrite",
+                            "@save.overwrite",
+                            MenuCommand::SaveDialog(self.kind, SaveDialogCommand::Save(id)),
+                        ),
+                        Some(Hit::Slot(id)) => command = Some(SaveDialogCommand::CautiousLoad(id)),
+                        Some(Hit::Search) | None => {}
                     }
-                }
-            }
-            UiInput::Scroll { amount } if self.popup.is_none() => {
-                let height = self
-                    .visible_slots(saves, settings)
-                    .len()
-                    .div_ceil(self.columns()) as f32
-                    * 236.0
-                    * self.scale;
-                self.scroll = (self.scroll + amount * 40.0 * self.scale)
-                    .clamp(0.0, (height - self.pane().height).max(0.0));
-            }
-            UiInput::Text(text) if self.focused => {
-                if let Some(Popup::Name {
-                    value, max_length, ..
-                }) = &mut self.popup
-                {
-                    append_text(value, &text, *max_length);
-                } else if self.popup.is_none() {
-                    append_text(&mut self.search_string, &text, 50);
-                    self.scroll = 0.0;
-                }
-            }
-            UiInput::KeyBackspace if self.focused => {
-                if let Some(Popup::Name { value, .. }) = &mut self.popup {
-                    value.pop();
-                } else if self.popup.is_none() {
-                    self.search_string.pop();
-                    self.scroll = 0.0;
                 }
             }
             _ => {}
         }
-        Vec::new()
+        Ok((changes.actions, command))
     }
     pub fn update(&mut self, is_menu: bool) {
         if self.kind == SaveDialogKind::Save && is_menu {
@@ -522,26 +555,36 @@ impl LoadDialog {
     /// The application calls this only after its real backend returned success.
     pub fn completed(&mut self) {
         self.busy = None;
+        self.cards.clear();
     }
     /// No failure is consumed here; the caller displays the original exception/error dialog.
     pub fn failed(&mut self) {
         self.busy = None;
     }
-    fn draw_button(
+    fn draw_footer(
         &self,
         list: &mut DrawList,
         styles: &Styles,
         bundle: &Bundle,
-        bounds: Bounds,
-        text: &str,
-        hit: Hit,
-        enabled: bool,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+        extra: bool,
     ) {
-        let state = if !enabled {
-            "disabled"
-        } else if self.pressed == Some(hit) {
+        let (hit, icon, key) = if extra {
+            let key = if self.kind == SaveDialogKind::Save {
+                "@save.new"
+            } else {
+                "@save.import"
+            };
+            (Hit::Extra, "add", key)
+        } else {
+            (Hit::Back, "left", "@back")
+        };
+        let bounds = self.footer(extra);
+        let over = bounds.contains(self.pointer[0], self.pointer[1]);
+        let state = if over && self.pressed == Some(hit) {
             "down"
-        } else if bounds.contains(self.pointer[0], self.pointer[1]) {
+        } else if over {
             "over"
         } else {
             "up"
@@ -551,17 +594,17 @@ impl LoadDialog {
             .drawable(state)
             .unwrap()
             .draw(list, bounds, self.scale, 1.0);
-        list.color = if enabled {
-            WHITE
-        } else {
-            crate::arc::graphics::Color::GRAY
-        };
+        let label = bundle.resolve(key);
+        let glyph = icon_code(icon).unwrap();
+        let x = bounds.x + bounds.width / 2.0;
+        let y = bounds.y + bounds.height / 2.0;
+        let width = metrics.width(label, FontKind::Default, self.scale);
+        let icon_width = assets.glyph_min_size(glyph, FontKind::Icon);
+        list.color = WHITE;
+        crate::ui::icon_draw::centered(list, glyph, [x - width / 2.0 - 2.0 * self.scale, y]);
         list.text(
-            bundle.resolve(text),
-            [
-                bounds.x + bounds.width / 2.0,
-                bounds.y + bounds.height / 2.0,
-            ],
+            label,
+            [x + icon_width / 2.0 + 2.0 * self.scale, y],
             self.scale,
             0.0,
             align::CENTER,
@@ -569,160 +612,72 @@ impl LoadDialog {
         );
     }
     pub fn draw(
-        &self,
+        &mut self,
         list: &mut DrawList,
         saves: &Saves,
         settings: &Settings,
         bundle: &Bundle,
         styles: &Styles,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+        platform: MenuPlatform,
         mut preview: impl FnMut(&SaveSlot) -> Option<TextureRegion>,
         mut date: impl FnMut(i64) -> String,
     ) {
+        let s = self.scale;
+        let font = FontKind::Default;
+        let screen = Bounds::new(0.0, 0.0, self.width, self.height);
+        let scene = Bounds::new(
+            platform.margin_left,
+            platform.margin_bottom,
+            self.width - platform.margin_left - platform.margin_right,
+            self.height - platform.margin_top - platform.margin_bottom,
+        );
         list.z = crate::graphics::Layer::MAX + 1.0;
-        styles
-            .get("defaultDialog")
+        let style = styles.get("defaultDialog");
+        style
             .drawable("stageBackground")
             .unwrap()
-            .draw(
-                list,
-                Bounds::new(0.0, 0.0, self.width, self.height),
-                self.scale,
-                1.0,
-            );
-        list.color = rgba(0xffd37fff);
-        list.text(
-            bundle.resolve(self.title()),
-            [self.width / 2.0, self.height - 30.0 * self.scale],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Default,
-        );
-        list.rect(
-            20.0 * self.scale,
-            self.height - 54.0 * self.scale,
-            self.width - 40.0 * self.scale,
-            3.0 * self.scale,
-        );
-        let search = self.search();
-        styles
-            .get("defaultField")
+            .draw(list, screen, s, 1.0);
+        style
             .drawable("background")
             .unwrap()
-            .draw(list, search, self.scale, 1.0);
-        list.color = WHITE;
-        crate::ui::icon_draw::centered(
-            list,
-            icon_code("zoom").unwrap(),
-            [search.x - 25.0 * self.scale, search.y + 25.0 * self.scale],
+            .draw(list, scene, s, 1.0);
+        let [left, right, top, bottom] = assets.drawable_padding("window-empty").map(|pad| pad * s);
+        self.content = Bounds::new(
+            scene.x + left,
+            scene.y + bottom,
+            scene.width - left - right,
+            scene.height - top - bottom,
         );
-        list.color = if self.search_string.is_empty() {
-            crate::arc::graphics::Color::GRAY
-        } else {
-            WHITE
-        };
+        let content = self.content;
+        let cx = content.x + content.width / 2.0;
+        let top = content.y + content.height;
+        let title_line = metrics.line_height(font, s);
+        list.color = Pal::ACCENT;
         list.text(
-            if self.search_string.is_empty() {
-                bundle.resolve("@save.search")
-            } else {
-                &self.search_string
-            },
-            [search.x + 4.0 * self.scale, search.y + 25.0 * self.scale],
-            self.scale,
+            bundle.resolve(self.title()),
+            [cx, top - title_line / 2.0],
+            s,
             0.0,
-            align::LEFT,
-            FontKind::Default,
+            align::CENTER,
+            font,
         );
-        for (index, (mode, icon)) in self.modes().into_iter().enumerate() {
-            let bounds = self.mode_button(index);
-            list.color = if self.hidden.contains(&mode) {
-                crate::arc::graphics::Color::GRAY
-            } else {
-                WHITE
-            };
-            crate::ui::icon_draw::centered(
-                list,
-                icon_code(icon).unwrap(),
-                [bounds.x + 30.0 * self.scale, bounds.y + 30.0 * self.scale],
-            );
-        }
-        list.push_clip(self.pane().rect());
+        list.rect(
+            content.x + 4.0 * s,
+            top - title_line - 7.0 * s,
+            content.width - 8.0 * s,
+            3.0 * s,
+        );
+
+        // Table.rows() packs a row to its tallest card. Titles and metadata can wrap
+        // independently; retain those same bounds for the next pointer dispatch.
         let slots = self.visible_slots(saves, settings);
-        for (index, id) in slots.iter().copied().enumerate() {
+        let columns = self.columns();
+        let mut heights = vec![0.0f32; slots.len().div_ceil(columns)];
+        let mut cards = Vec::with_capacity(slots.len());
+        for (index, &id) in slots.iter().enumerate() {
             let slot = saves.slot(id);
-            let card = self.card(index);
-            let state = if self.pressed == Some(Hit::Slot(id)) {
-                "down"
-            } else if card.contains(self.pointer[0], self.pointer[1]) {
-                "over"
-            } else {
-                "up"
-            };
-            styles
-                .get("grayt")
-                .drawable(state)
-                .unwrap()
-                .draw(list, card, self.scale, 1.0);
-            list.color = rgba(0xffd37fff);
-            list.text_wrapped(
-                slot.name(settings),
-                [
-                    card.x + 10.0 * self.scale,
-                    card.y + card.height - 8.0 * self.scale,
-                ],
-                230.0 * self.scale,
-                self.scale,
-                align::LEFT | align::TOP,
-                FontKind::Default,
-            );
-            for (i, icon) in ["save", "trash", "pencil", "export"]
-                .into_iter()
-                .enumerate()
-            {
-                let bounds = self.child_button(card, i);
-                list.color = if i == 0 && !slot.is_autosave(settings) {
-                    crate::arc::graphics::Color::GRAY
-                } else {
-                    WHITE
-                };
-                crate::ui::icon_draw::centered(
-                    list,
-                    icon_code(icon).unwrap(),
-                    [bounds.x + 20.0 * self.scale, bounds.y + 20.0 * self.scale],
-                );
-            }
-            let image = Bounds::new(
-                card.x + 10.0 * self.scale,
-                card.y + 12.0 * self.scale,
-                160.0 * self.scale,
-                160.0 * self.scale,
-            );
-            let region = preview(slot);
-            let (name, width, height) = region
-                .as_ref()
-                .map(|region| (region.name.as_str(), region.width, region.height))
-                .unwrap_or(("nomap", 1.0, 1.0));
-            let fit = (image.width / width).min(image.height / height);
-            list.color = WHITE;
-            list.sprite(
-                name,
-                image.x + image.width / 2.0,
-                image.y + image.height / 2.0,
-                width * fit,
-                height * fit,
-                0.0,
-            );
-            list.color = rgba(0x454545ff);
-            list.push(crate::graphics::draw::Primitive::Polyline {
-                points: vec![
-                    [image.x, image.y],
-                    [image.x + image.width, image.y],
-                    [image.x + image.width, image.y + image.height],
-                    [image.x, image.y + image.height],
-                ],
-                stroke: 4.0 * self.scale,
-                closed: true,
-            });
             let map = slot
                 .map()
                 .map_or_else(|| bundle.get("unknown").unwrap(), |map| map.name());
@@ -756,131 +711,197 @@ impl LoadDialog {
                 ),
                 format!("[lightgray]{}", date(slot.timestamp())),
             ];
+            let title_height = metrics
+                .wrapped_height(slot.name(settings), font, s, 230.0 * s)
+                .max(40.0 * s);
+            let line_heights = lines
+                .each_ref()
+                .map(|text| metrics.wrapped_height(text, font, s, 280.0 * s) - 2.0 * s);
+            let body_height = line_heights.iter().sum::<f32>().max(160.0 * s);
+            let height = title_height + body_height + 20.0 * s;
+            let row = &mut heights[index / columns];
+            *row = (*row).max(height);
+            cards.push((id, title_height, body_height, lines, line_heights));
+        }
+        let occupied = slots.len().min(columns);
+        let search_y = top - title_line - 47.0 * s;
+        let bottom = content.y + 82.0 * s;
+        let pane_height = (search_y - 36.0 * s - bottom).max(0.0);
+        self.content_height = heights.iter().sum::<f32>() + (heights.len() + 1) as f32 * 4.0 * s;
+        let bar = if self.content_height > pane_height {
+            SettingsScroll::WIDTH * s
+        } else {
+            0.0
+        };
+        // The slot table has 20 / 24 side margins; each 446-wide button has 4 / 8 cell padding.
+        let table_width = if slots.is_empty() {
+            metrics.width(bundle.resolve("@save.none"), font, s) + 44.0 * s
+        } else {
+            (occupied as f32 * 454.0 + 48.0) * s
+        };
+        let pane_width = (table_width + bar).min(content.width - 12.0 * s);
+        self.pane = Bounds::new(cx - pane_width / 2.0, bottom, pane_width, pane_height);
+        let viewport = self.viewport();
+
+        let zoom = icon_code("zoom").unwrap();
+        let zoom_width = assets.glyph_min_size(zoom, FontKind::Icon);
+        let modes_width = Self::modes().count() as f32 * 48.0 * s;
+        let search_width = pane_width
+            .max(zoom_width + 150.0 * s + modes_width)
+            .min(content.width - 12.0 * s);
+        let search_bounds = Bounds::new(
+            cx - search_width / 2.0 + zoom_width,
+            search_y - 25.0 * s,
+            search_width - zoom_width - modes_width,
+            50.0 * s,
+        );
+        {
+            let field = &mut self.field.fields[0];
+            field.scale = s;
+            field.mobile = platform.mobile;
+            field.message_text = Some(bundle.resolve("@save.search").to_owned());
+            field.set_bounds(search_bounds, metrics);
+        }
+        list.color = WHITE;
+        crate::ui::icon_draw::centered(list, zoom, [search_bounds.x - zoom_width / 2.0, search_y]);
+        self.field.draw(0, list, styles, metrics, assets);
+        for (index, (mode, icon)) in Self::modes().enumerate() {
+            let bounds = self.mode_button(index);
+            let property = if self.pressed == Some(Hit::Mode(mode)) {
+                "imageDownColor"
+            } else if self.hidden.contains(&mode) {
+                "imageUpColor"
+            } else {
+                "imageCheckedColor"
+            };
+            list.color = styles.get("emptyTogglei").color(property).unwrap();
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code(icon).unwrap(),
+                [bounds.x + 30.0 * s, search_y],
+            );
+        }
+        self.cards.clear();
+        list.push_clip(viewport.rect());
+        let mut row_top = viewport.y + viewport.height
+            - (viewport.height - self.content_height).max(0.0) / 2.0
+            + self.scroll.offset(self.pane, self.content_height)
+            - 4.0 * s;
+        for (index, (id, title_height, body_height, lines, line_heights)) in
+            cards.into_iter().enumerate()
+        {
+            let row_index = index / columns;
+            if index > 0 && index % columns == 0 {
+                row_top -= heights[row_index - 1] + 4.0 * s;
+            }
+            let slot = saves.slot(id);
+            let height = title_height + body_height + 20.0 * s;
+            let card = Bounds::new(
+                viewport.x
+                    + (viewport.width - occupied as f32 * 454.0 * s) / 2.0
+                    + (index % columns) as f32 * 454.0 * s,
+                row_top - (heights[row_index] + height) / 2.0,
+                446.0 * s,
+                height,
+            );
+            self.cards.push((id, card, title_height));
+            let over = viewport.contains(self.pointer[0], self.pointer[1])
+                && card.contains(self.pointer[0], self.pointer[1]);
+            let state = if over && self.pressed == Some(Hit::Slot(id)) {
+                "down"
+            } else if over {
+                "over"
+            } else {
+                "up"
+            };
+            styles
+                .get("grayt")
+                .drawable(state)
+                .unwrap()
+                .draw(list, card, s, 1.0);
+            list.color = Pal::ACCENT;
+            list.text_wrapped(
+                slot.name(settings),
+                [
+                    card.x + 10.0 * s,
+                    card.y + card.height - 10.0 * s - title_height / 2.0,
+                ],
+                230.0 * s,
+                s,
+                align::LEFT,
+                font,
+            );
+            let buttons = [
+                ("save", Hit::Autosave(id)),
+                ("trash", Hit::Delete(id)),
+                ("pencil", Hit::Rename(id)),
+                ("export", Hit::Export(id)),
+            ];
+            for (i, (icon, hit)) in buttons.into_iter().enumerate() {
+                let bounds = self.child_button(card, i, title_height);
+                let property = if self.pressed == Some(hit) {
+                    "imageDownColor"
+                } else if i == 0 && slot.is_autosave(settings) {
+                    "imageCheckedColor"
+                } else if i != 0 && over && bounds.contains(self.pointer[0], self.pointer[1]) {
+                    "imageOverColor"
+                } else {
+                    "imageUpColor"
+                };
+                let style = if i == 0 { "emptyTogglei" } else { "emptyi" };
+                list.color = styles.get(style).color(property).unwrap();
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code(icon).unwrap(),
+                    [bounds.x + 20.0 * s, bounds.y + 20.0 * s],
+                );
+            }
+            // BorderImage.draw follows the scaled image rather than its square allocation.
+            let region = preview(slot).unwrap_or_else(|| assets.region("nomap"));
+            let fit = 160.0 * s / region.width.max(region.height);
+            let center = [card.x + 90.0 * s, card.y + 10.0 * s + body_height / 2.0];
+            let w = region.width * fit;
+            let h = region.height * fit;
             list.color = WHITE;
-            for (line, text) in lines.into_iter().enumerate() {
+            list.sprite(region.name, center[0], center[1], w, h, 0.0);
+            list.color = Pal::GRAY;
+            let x = center[0] - w / 2.0;
+            let y = center[1] - h / 2.0;
+            list.push(crate::graphics::draw::Primitive::Polyline {
+                points: vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]],
+                stroke: 4.0 * s,
+                closed: true,
+            });
+            list.color = WHITE;
+            let mut y = card.y + 10.0 * s + (body_height + line_heights.iter().sum::<f32>()) / 2.0;
+            for (text, height) in lines.into_iter().zip(line_heights) {
                 list.text_wrapped(
                     text,
-                    [
-                        card.x + 176.0 * self.scale,
-                        card.y + 168.0 * self.scale - line as f32 * 28.0 * self.scale,
-                    ],
-                    260.0 * self.scale,
-                    self.scale,
+                    [card.x + 176.0 * s, y],
+                    280.0 * s,
+                    s,
                     align::LEFT | align::TOP,
-                    FontKind::Default,
+                    font,
                 );
+                y -= height;
             }
         }
         if slots.is_empty() {
             list.color = WHITE;
             list.text(
                 bundle.resolve("@save.none"),
-                [self.width / 2.0, self.height / 2.0],
-                self.scale,
+                [cx, viewport.y + viewport.height / 2.0],
+                s,
                 0.0,
                 align::CENTER,
-                FontKind::Default,
+                font,
             );
         }
         list.pop_clip();
-        self.draw_button(list, styles, bundle, self.back(), "@back", Hit::Back, true);
-        self.draw_button(
-            list,
-            styles,
-            bundle,
-            self.extra(),
-            if self.kind == SaveDialogKind::Save {
-                "@save.new"
-            } else {
-                "@save.import"
-            },
-            Hit::Extra,
-            true,
-        );
-        if let Some(popup) = &self.popup {
-            list.color = rgba(0x000000e6);
-            list.rect(0.0, 0.0, self.width, self.height);
-            let (title, message) = match popup {
-                Popup::Confirm { title, message, .. } => (title.as_str(), message.as_str()),
-                Popup::Name { slot, .. } => {
-                    if slot.is_some() {
-                        ("@save.rename", "@save.rename.text")
-                    } else {
-                        ("@save", "@save.newslot")
-                    }
-                }
-                Popup::Info(message) => ("", message.as_str()),
-            };
-            list.color = rgba(0xffd37fff);
-            list.text(
-                bundle.resolve(title),
-                [self.width / 2.0, self.height / 2.0 + 104.0 * self.scale],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Default,
-            );
-            list.rect(
-                self.width / 2.0 - 200.0 * self.scale,
-                self.height / 2.0 + 78.0 * self.scale,
-                400.0 * self.scale,
-                4.0 * self.scale,
-            );
-            list.color = WHITE;
-            list.text_wrapped(
-                bundle.resolve(message),
-                [self.width / 2.0, self.height / 2.0 + 57.0 * self.scale],
-                400.0 * self.scale,
-                self.scale,
-                align::CENTER | align::TOP,
-                FontKind::Default,
-            );
-            if let Popup::Name { value, .. } = popup {
-                let field = self.name_field();
-                styles
-                    .get("defaultField")
-                    .drawable("background")
-                    .unwrap()
-                    .draw(list, field, self.scale, 1.0);
-                list.color = WHITE;
-                list.text(
-                    value,
-                    [field.x + 4.0 * self.scale, field.y + 25.0 * self.scale],
-                    self.scale,
-                    0.0,
-                    align::LEFT,
-                    FontKind::Default,
-                );
-            }
-            if !matches!(popup, Popup::Info(_)) {
-                self.draw_button(
-                    list,
-                    styles,
-                    bundle,
-                    self.popup_button(false),
-                    "@cancel",
-                    Hit::Cancel,
-                    true,
-                );
-            }
-            self.draw_button(
-                list,
-                styles,
-                bundle,
-                self.popup_button(true),
-                "@ok",
-                Hit::Accept,
-                !matches!(popup,Popup::Name{value,..}if value.is_empty()),
-            );
-        }
+        self.scroll
+            .draw(list, styles, self.pane, self.content_height, s);
+        self.draw_footer(list, styles, bundle, metrics, assets, false);
+        self.draw_footer(list, styles, bundle, metrics, assets, true);
         list.reset();
-    }
-}
-fn append_text(value: &mut String, text: &str, max_length: usize) {
-    for character in text.chars().filter(|character| !character.is_control()) {
-        if value.encode_utf16().count() + character.len_utf16() > max_length {
-            break;
-        }
-        value.push(character);
     }
 }

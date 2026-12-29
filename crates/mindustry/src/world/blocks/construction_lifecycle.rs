@@ -118,7 +118,7 @@ pub(crate) fn update_last_access(
     use crate::entities::units::UnitControllerKind;
     let Some(builder) = builder else { return };
     let name = match &access.resolve_ref(world, builder, detached.as_deref()).controller {
-        UnitControllerKind::Player(player) => Some(frame.players.player(*player).colored_name()),
+        UnitControllerKind::Player(player) => Some(frame.players.resolve_handle(player).colored_name()),
         UnitControllerKind::Logic(Some(controller)) => {
             resolve_building(world, access, controller, detached.as_deref(), None)
                 .last_accessed
@@ -191,12 +191,14 @@ pub(crate) fn repair(
         power.links.clear();
         // powerGraphRemoved splits the connected branches, but the repaired
         // building itself remains present and retains its original graph.
-        let id = power.graph;
-        let mut graph = world.logistics.graphs.remove(&id).unwrap();
-        for branch in graph.remove(world, receiver, combat.environment.delta) {
-            world.logistics.graphs.insert(branch.id(), branch);
-        }
-        world.logistics.graphs.insert(id, graph);
+        world.remove_power_graph_ref(
+            receiver,
+            access,
+            frame.state,
+            combat.environment.delta,
+            detached.as_deref_mut(),
+            None,
+        );
     }
     check_allow_update(world, access, frame, receiver, detached.as_deref_mut(), None);
     world.update_building_proximity_ref(receiver, combat, access, frame)?;
@@ -204,7 +206,7 @@ pub(crate) fn repair(
     let building = resolve_building(world, access, receiver, detached.as_deref(), None);
     let block = world.resolve_block(&building.block);
     if block.flags.contains(&crate::world::meta::BlockFlag::HasFogRadius) {
-        frame.force_fog_update(building, world.fog_radius(building.id));
+        frame.force_fog_update(building, world.fog_radius(building.id, combat, &frame.state.rules));
     }
     world.tile_changes = world.tile_changes.wrapping_add(1);
     Ok(())

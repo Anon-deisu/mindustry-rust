@@ -1,10 +1,23 @@
 // Source: Arc/arc-core/src/arc/scene/ui/Tooltip.java (7445105cd2)
 //! A listener identity owned by its target actor, not by the hovered content ID.
-use crate::ui::element::Bounds;
-use std::{cell::Cell, rc::Rc};
+use crate::{
+    graphics::draw::FontKind,
+    ui::{element::Bounds, styles::Drawable},
+};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+pub(super) struct LabelStyle {
+    pub font: FontKind,
+    pub background: Option<Drawable>,
+    pub margin: f32,
+}
 
 pub(super) struct TooltipData {
-    pub text: String,
+    pub text: RefCell<String>,
+    pub label: Option<LabelStyle>,
     pub instant: Cell<bool>,
     pub always: Cell<bool>,
     pub allow_mobile: Cell<bool>,
@@ -16,8 +29,21 @@ pub struct Tooltip(pub(super) Rc<TooltipData>);
 
 impl Tooltip {
     pub fn new(text: impl Into<String>) -> Self {
+        Self::create(text.into(), None)
+    }
+    /// A listener constructed with a table builder instead of Tooltip.textProvider.
+    pub fn label(
+        text: impl Into<String>,
+        font: FontKind,
+        background: Option<Drawable>,
+        margin: f32,
+    ) -> Self {
+        Self::create(text.into(), Some(LabelStyle { font, background, margin }))
+    }
+    fn create(text: String, label: Option<LabelStyle>) -> Self {
         Self(Rc::new(TooltipData {
-            text: text.into(),
+            text: RefCell::new(text),
+            label,
             instant: Cell::new(true),
             always: Cell::new(false),
             allow_mobile: Cell::new(false),
@@ -38,8 +64,12 @@ impl Tooltip {
     pub fn set_attached(&self, attached: bool) {
         self.0.attached.set(attached);
     }
-    pub fn text(&self) -> &str {
-        &self.0.text
+    pub fn text(&self) -> String {
+        self.0.text.borrow().clone()
+    }
+    /// Update a provider-backed label without replacing its actor/listener.
+    pub fn set_text(&self, text: impl Into<String>) {
+        *self.0.text.borrow_mut() = text.into();
     }
     pub fn same_listener(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)

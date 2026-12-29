@@ -55,8 +55,7 @@ impl super::Application {
                     filter.randomize(&mut self.logic.world.rng);
                 }
                 self.ui.editor.info_generate.filters = filters;
-                self.ui.editor.info_generate.selected = None;
-                self.ui.editor.info_generate.show(&self.logic.world);
+                self.ui.editor.info_generate.show(&self.logic.world, self.ui.editor.mobile);
                 self.ui.editor.info.hide();
             }
             MapInfoCommand::Locales => {
@@ -93,7 +92,13 @@ impl super::Application {
             );
             dialog.open_content_child_parts(&mut self.logic.state.rules, &self.logic.world.items);
             if let Some(id) = dialog.take_planet_choice() {
-                dialog.apply_planet(&mut self.logic.state.rules, &self.planets.all[id as usize]);
+                dialog
+                    .apply_planet(
+                        &mut self.logic.state.rules,
+                        &self.planets.all[id as usize],
+                        &self.content,
+                    )
+                    .map_err(io::Error::other)?;
             }
             if let Some(command) = dialog.take_clipboard_command() {
                 self.editor_info_rules_clipboard(command)?;
@@ -149,7 +154,7 @@ impl super::Application {
                         self.ui.editor.info_rules.changed = true;
                     }
                     Err(error) => {
-                        eprintln!("[Rules] {error}");
+                        crate::native_log::error!("[Rules] {error}");
                         self.ui.show_error_message("@rules.invaliddata");
                     }
                 }
@@ -165,58 +170,72 @@ impl super::Application {
                 .info_generate
                 .input(event, &mut self.logic.world, &self.content);
         for command in commands {
-            match command {
-                GenerateCommand::Store => {
-                    for filter in &mut self.ui.editor.info_generate.filters {
-                        filter.seed = 0;
-                    }
-                    let text = self
-                        .ui
-                        .editor
-                        .info_generate
-                        .copy_text(&self.content, &self.logic.world.blocks)
-                        .map_err(io::Error::other)?;
-                    self.ui.editor.editor.tags.insert("genfilters".into(), text);
-                    self.ui.editor.info_generate.shown = false;
-                    self.ui.editor.saved = false;
+            self.handle_generate_command(command)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn handle_generate_command(&mut self, command: GenerateCommand) -> io::Result<()> {
+        let clipboard = if matches!(command, GenerateCommand::Paste | GenerateCommand::PasteBlock(..)) {
+            self.clipboard_text().map_err(|error| io::Error::other(error.to_string()))?
+        } else {
+            None
+        };
+        let dialog = if self.ui.editor.info_generate.shown {
+            &mut self.ui.editor.info_generate
+        } else {
+            &mut self.ui.editor.generate
+        };
+        match command {
+            GenerateCommand::Store => {
+                dialog.hide();
+                for filter in &mut dialog.filters {
+                    filter.seed = 0;
                 }
-                GenerateCommand::Reset => {
-                    self.ui.editor.info_generate.filters =
-                        mindustry::maps::maps::read_filters("", &self.logic.world, &self.content)
-                            .map_err(io::Error::other)?;
-                    self.ui.editor.info_generate.selected = None;
-                    self.ui
-                        .editor
-                        .info_generate
-                        .update_preview(&self.logic.world);
-                }
-                GenerateCommand::Copy => {
-                    let text = self
-                        .ui
-                        .editor
-                        .info_generate
-                        .copy_text(&self.content, &self.logic.world.blocks)
-                        .map_err(io::Error::other)?;
-                    self.copy_text(&text)
-                        .map_err(|error| io::Error::other(error.to_string()))?;
-                    self.ui.show_info_fade("@copied");
-                }
-                GenerateCommand::Paste => {
-                    if let Some(text) = self
-                        .clipboard_text()
-                        .map_err(|error| io::Error::other(error.to_string()))?
-                    {
-                        self.ui
-                            .editor
-                            .info_generate
-                            .paste_text(&text, &self.content, &self.logic.world)
-                            .map_err(io::Error::other)?;
-                    }
-                }
-                GenerateCommand::Apply => unreachable!(
-                    "MapInfo generator stores filters rather than applying to the world"
-                ),
+                let text = dialog
+                    .copy_text(&self.content, &self.logic.world.blocks)
+                    .map_err(io::Error::other)?;
+                self.ui.editor.editor.tags.insert("genfilters".into(), text);
+                self.ui.editor.saved = false;
             }
+            GenerateCommand::Reset => {
+                dialog.filters = mindustry::maps::maps::read_filters(
+                    "", &self.logic.world, &self.content,
+                ).map_err(io::Error::other)?;
+                dialog.rebuild(&self.logic.world);
+            }
+            GenerateCommand::Copy => {
+                let text = dialog
+                    .copy_text(&self.content, &self.logic.world.blocks)
+                    .map_err(io::Error::other)?;
+                self.copy_text(&text).map_err(|error| io::Error::other(error.to_string()))?;
+            }
+            GenerateCommand::Paste => {
+                if let Some(text) = clipboard {
+                    if let Err(error) = dialog.paste_text(&text, &self.content, &self.logic.world) {
+                        self.ui.show_exception("", &io::Error::other(error));
+                    }
+                }
+            }
+            GenerateCommand::CopyBlock(name) => {
+                self.copy_text(&name).map_err(|error| io::Error::other(error.to_string()))?;
+                self.ui.show_info_fade("@copied");
+            }
+            GenerateCommand::PasteBlock(index, option) => {
+                if let Some(name) = clipboard {
+                    dialog.paste_block(index, option, &name, &self.content, &self.logic.world);
+                }
+            }
+            GenerateCommand::EditLogic(code) => {
+                if let Err(error) = self.ui.logic_dialog.show_script(
+                    &code, true, &self.logic.world.processors.globals,
+                ) {
+                    crate::native_log::error!("[LogicDialog] {error}");
+                }
+                self.ui.logic_dialog.in_editor = true;
+                self.refresh_logic_clipboard().map_err(|error| io::Error::other(error.to_string()))?;
+            }
+            GenerateCommand::Apply => unreachable!("Applied by the editor's world frame"),
         }
         Ok(())
     }

@@ -29,14 +29,14 @@ impl ConsumeLiquids {
         self.update_with_multiplier(build, delta, self.base.multiplier.get(build));
     }
     pub fn update_with_multiplier(&self, build: &mut Building, delta: f32, multiplier: f32) {
-        let amount = build.edelta(delta) * multiplier;
+        let edelta = build.edelta(delta);
         for stack in self.liquids.borrow().iter() {
             let stack = stack.borrow();
             build
                 .liquids
                 .as_mut()
                 .unwrap()
-                .remove(stack.liquid, stack.amount * amount);
+                .remove(stack.liquid, stack.amount * edelta * multiplier);
         }
     }
     pub fn efficiency(&self, build: &Building, delta: f32, scale: f32) -> f32 {

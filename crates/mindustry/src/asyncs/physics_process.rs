@@ -2,6 +2,7 @@
 use super::physics_quadtree::PhysicsQuadTree;
 use crate::{
     arc::math::{Mathf, Rand, Rect, Vec2},
+    core::{PerfCounter, PerfCounters},
     entities::unit_ref::UnitRef,
 };
 use std::any::Any;
@@ -293,12 +294,16 @@ impl PhysicsProcess {
         }
     }
 
-    pub fn begin(&mut self, context: &mut impl PhysicsContext) {
+    pub fn begin(&mut self, context: &mut impl PhysicsContext, perf: &mut PerfCounters) {
         if !self.initialized {
             return;
         }
         let local = !context.is_client();
+        perf.begin(PerfCounter::UnitPhysicsWait);
         self.complete();
+        perf.end(PerfCounter::UnitPhysicsWait);
+        perf.add(PerfCounter::UnitPhysicsAsync, self.max_physics_time as i64);
+        self.max_physics_time = 0;
         for object_id in self.pending_adds.drain(..) {
             let reference = self
                 .refs
@@ -368,7 +373,6 @@ impl PhysicsProcess {
             }
             index += 1;
         }
-        self.max_physics_time = 0;
         for layer in 0..LAYERS {
             let world = self.physics[layer].take().unwrap();
             self.workers[layer]

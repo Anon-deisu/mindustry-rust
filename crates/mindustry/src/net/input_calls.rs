@@ -36,7 +36,7 @@ use crate::{
         validate_exception::ValidateException,
     },
     type_::{ItemStack, LiquidStack},
-    world::{BuildingRef, command_building::CommandPositionRef},
+    world::{BuildingRef, TileRef, command_building::CommandPositionRef},
 };
 use std::{cell::RefCell, io, rc::Rc};
 
@@ -47,7 +47,7 @@ pub enum InputCall {
         value: Object,
     },
     TileTap {
-        tile: Option<TilePosition>,
+        tile: Option<TileRef>,
     },
     RotateBlock {
         build: Option<BuildingRef>,
@@ -197,16 +197,14 @@ pub fn read_input_call(
         &UnitFrameContext<'_, '_>,
     ) -> io::Result<bool>,
 ) -> io::Result<()> {
-    let (player, call) = packet.read(|input| {
+    let (player_reference, call) = packet.read(|input| {
         let player = if !has_caller(packet.id) {
             None
         } else {
             match connection {
-                Some(connection) => frame.services.net.connections.get(&connection).unwrap().player,
-                None => {
-                    let id = input.read_i32()?;
-                    frame.players.player_group.contains(id).then_some(id)
-                }
+                Some(connection) => frame.services.net.connections.get(&connection).unwrap()
+                    .player.map(|id| frame.players.player(id).reference.clone()),
+                None => super::rpc::read_player_handle(input, world)?,
             }
         };
         let call = match packet.id {
@@ -215,7 +213,7 @@ pub fn read_input_call(
                 value: read_config(input, world, units, frame, tech_node_exists)?,
             },
             RpcId::TileTap => InputCall::TileTap {
-                tile: world.tile_at(input.read_i32()?).map(|tile| tile.pos()),
+                tile: type_io::read_tile(input, &world.tiles)?,
             },
             RpcId::RotateBlock => InputCall::RotateBlock {
                 build: read_building(input, world)?,
@@ -302,7 +300,7 @@ pub fn read_input_call(
             },
             RpcId::SetItems => InputCall::SetItems {
                 build: read_building(input, world)?,
-                items: type_io::read_item_stacks(input)?,
+                items: type_io::read_item_stacks(input, world.items.len())?,
             },
             RpcId::SetTileItems => InputCall::SetTileItems {
                 item: world
@@ -325,7 +323,7 @@ pub fn read_input_call(
             },
             RpcId::SetLiquids => InputCall::SetLiquids {
                 build: read_building(input, world)?,
-                liquids: type_io::read_liquid_stacks(input)?,
+                liquids: type_io::read_liquid_stacks(input, world.liquids.len())?,
             },
             RpcId::SetTileLiquids => InputCall::SetTileLiquids {
                 liquid: world
@@ -347,8 +345,14 @@ pub fn read_input_call(
         };
         Ok((player, call))
     })?;
-    let player_reference = player.map(|player| frame.players.player(player).reference.clone());
-    input_body(frame, world, units, combat, player, &call)?;
+    input_body(
+        frame,
+        world,
+        units,
+        combat,
+        player_reference.as_ref(),
+        &call,
+    )?;
     if let Some(connection) = connection {
         if packet.schema().forward {
             let forwarded = encode_call(
@@ -438,13 +442,13 @@ fn call_input_detached(
                 world,
                 units,
                 combat,
-                player,
+                player_reference.as_ref(),
                 build.as_ref(),
                 value,
                 detached_unit.as_deref_mut(),
             )?;
         } else {
-            input_body(frame, world, units, combat, player, &call)?;
+            input_body(frame, world, units, combat, player_reference.as_ref(), &call)?;
         }
     }
     if frame.services.net.transmits(call.id()) {
@@ -712,7 +716,7 @@ fn encode_call_detached(
                         .tile
                 })
             }
-            InputCall::TileTap { tile } => output.write_i32(tile.unwrap_or(-1)),
+            InputCall::TileTap { tile } => type_io::write_tile(output, tile.as_ref()),
             InputCall::RotateBlock { build, direction } => {
                 write_building(output, world, units, build.as_ref())?;
                 output.write_bool(*direction)
@@ -834,12 +838,13 @@ fn input_body(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
-    player: Option<EntityId>,
+    player_ref: Option<&EntityHandle>,
     call: &InputCall,
 ) -> io::Result<()> {
+    let player = player_ref.map(EntityHandle::id);
     match call {
         InputCall::TileConfig { build, value } => {
-            tile_config_body(frame, world, units, combat, player, build.as_ref(), value)
+            tile_config_body(frame, world, units, combat, player_ref, build.as_ref(), value)
         }
         InputCall::TileTap { tile } => {
             if let Some(tile) = tile {
@@ -848,8 +853,8 @@ fn input_body(
                     units,
                     combat,
                     &mut TapEvent {
-                        player,
-                        tile: *tile,
+                        player: player_ref.cloned(),
+                        tile: tile.clone(),
                     },
                     None,
                     None,
@@ -863,7 +868,7 @@ fn input_body(
             world,
             units,
             combat,
-            player,
+            player_ref,
             build.as_ref(),
             *direction,
         ),
@@ -1154,7 +1159,7 @@ fn tile_config_body(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
-    player: Option<EntityId>,
+    player: Option<&EntityHandle>,
     build: Option<&BuildingRef>,
     value: &Object,
 ) -> io::Result<()> {
@@ -1166,11 +1171,12 @@ fn tile_config_body_detached(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
-    player: Option<EntityId>,
+    player_ref: Option<&EntityHandle>,
     build: Option<&BuildingRef>,
     value: &Object,
     mut detached_unit: Option<&mut crate::entities::Unit>,
 ) -> io::Result<()> {
+    let player = player_ref.map(EntityHandle::id);
     let Some(build) = build else {
         if frame.services.net.server() {
             return Err(ValidateException::io(player, "building is null"));
@@ -1234,7 +1240,7 @@ fn tile_config_body_detached(
             return Ok(());
         }
     }
-    if let Some(player) = player {
+    if let Some(player) = player_ref {
         world
             .resolve_building_ref_mut_with_detached(
                 units,
@@ -1243,10 +1249,10 @@ fn tile_config_body_detached(
                 detached_unit.as_deref_mut(),
                 None,
             )
-            .update_last_access(frame.players.player(player));
+            .update_last_access(frame.players.resolve_handle(player));
     }
-    let by = player.and_then(|player| {
-        let player = frame.players.player(player);
+    let by = player_ref.and_then(|player| {
+        let player = frame.players.resolve_handle(player);
         if player.unit.as_ref().is_none_or(|reference| {
             !units
                 .resolve_ref(world, reference, detached_unit.as_deref())
@@ -1272,8 +1278,8 @@ fn tile_config_body_detached(
         units,
         combat,
         &mut ConfigEvent {
-            tile: build.id(),
-            player,
+            tile: build.clone(),
+            player: player_ref.cloned(),
             value: value.clone(),
         },
         detached_unit,
@@ -1287,10 +1293,11 @@ fn rotate_block_body(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
-    player: Option<EntityId>,
+    player_ref: Option<&EntityHandle>,
     build: Option<&BuildingRef>,
     direction: bool,
 ) -> io::Result<()> {
+    let player = player_ref.map(EntityHandle::id);
     let Some(build) = build else {
         return Ok(());
     };
@@ -1311,8 +1318,8 @@ fn rotate_block_body(
         }
     }
     let building = world.resolve_building_ref_mut(units, build, None);
-    if let Some(player) = player {
-        building.update_last_access(frame.players.player(player));
+    if let Some(player) = player_ref {
+        building.update_last_access(frame.players.resolve_handle(player));
     }
     let previous = building.rotation;
     building.rotation = next;
@@ -1339,13 +1346,13 @@ fn rotate_block_body(
             volume: 1.0,
         });
     }
-    let unit = player.and_then(|player| frame.players.player(player).unit_id());
+    let unit = player_ref.and_then(|player| frame.players.resolve_handle(player).unit.clone());
     frame.fire_combat_event(
         world,
         units,
         combat,
         &mut BuildRotateEvent {
-            build: build.id(),
+            build: build.clone(),
             unit,
             previous,
         },
@@ -1569,7 +1576,8 @@ fn command_units_body(
     }
 
     if final_batch {
-        let mut groups = [None; crate::asyncs::physics_process::LAYERS];
+        let mut groups: [Option<crate::ai::UnitGroupRef>; crate::asyncs::physics_process::LAYERS] =
+            Default::default();
         let commanded = units.ai.queued_commands.remove(&player_reference).unwrap();
         for reference in &commanded.borrow().units {
             let Some(ControllerState::Command(ai)) = units.controller_ref(world, reference) else {
@@ -1579,25 +1587,20 @@ fn command_units_body(
                 let unit = units.resolve_ref(world, reference, None);
                 let layer = unit.collision_layer(units.unit_type(unit.type_id));
                 let layer = if layer == -1 { 0 } else { layer as usize };
-                let group = *groups[layer].get_or_insert_with(|| {
-                    let index = units.ai.groups.len();
-                    units.ai.groups.push(crate::ai::UnitGroup::default());
-                    index
-                });
-                units.ai.groups[group].units.push(reference.clone());
+                let group = groups[layer].get_or_insert_with(Default::default);
+                group.borrow_mut().units.push(reference.clone());
                 let Some(ControllerState::Command(ai)) =
                     units.controller_ref_mut(world, reference, None)
                 else {
                     unreachable!()
                 };
-                ai.group = Some(group);
+                ai.group = Some(group.clone());
             }
         }
         for (layer, group) in groups.into_iter().enumerate() {
-            if let Some(index) = group {
-                let mut group = units.ai.groups.remove(index);
-                group.calculate_formation(target_as_vec, layer as i32, world, units);
-                units.ai.groups.insert(index, group);
+            if let Some(group) = group {
+                group.borrow_mut().calculate_formation(target_as_vec, layer as i32, world, units);
+                units.ai.groups.push(group);
             }
         }
     }
@@ -1878,7 +1881,7 @@ mod tests {
         assert_eq!(units.ai.queued_commands.len(), 1);
         assert_eq!(units.ai.queued_commands[&second_handle].borrow().units, [units.units[&4].unit_ref()]);
         assert_eq!(units.ai.groups.len(), 1);
-        assert_eq!(units.ai.groups[0].units, [3, 1, 2].map(|id| units.units[&id].unit_ref()));
+        assert_eq!(units.ai.groups[0].borrow().units, [3, 1, 2].map(|id| units.units[&id].unit_ref()));
         for id in [3, 1, 2] {
             let ControllerState::Command(ai) = &units.ai.controllers[&id] else {
                 unreachable!()
@@ -1891,7 +1894,7 @@ mod tests {
         units.units.get_mut(&6).unwrap().x += 8.0;
         order(frame, world, units, second, &[5, 4], true)?;
         assert!(units.ai.queued_commands.is_empty());
-        assert_eq!(units.ai.groups[1].units, [units.units[&5].unit_ref()]);
+        assert_eq!(units.ai.groups[1].borrow().units, [units.units[&5].unit_ref()]);
         let ControllerState::Command(ai) = &units.ai.controllers[&4] else {
             unreachable!()
         };

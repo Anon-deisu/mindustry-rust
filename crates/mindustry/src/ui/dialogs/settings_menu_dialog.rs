@@ -63,7 +63,7 @@ pub struct SettingsPlatform {
     pub steam: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum ValueFormat {
     Integer,
     Percent,
@@ -73,10 +73,11 @@ pub enum ValueFormat {
     BloomPercent,
     Multiplier,
     Fps,
+    Custom(Rc<RefCell<String>>),
 }
 
 impl ValueFormat {
-    pub fn format(self, value: i32, bundle: &Bundle) -> String {
+    pub fn format(&self, value: i32, bundle: &Bundle) -> String {
         match self {
             Self::Integer => value.to_string(),
             Self::Percent => format!("{value}%"),
@@ -87,11 +88,12 @@ impl ValueFormat {
             Self::Multiplier => format!("{value}x"),
             Self::Fps if value > 240 => bundle.resolve("@setting.fpscap.none").to_owned(),
             Self::Fps => bundle.format("setting.fpscap.text", &[&value.to_string()]),
+            Self::Custom(label) => label.borrow().clone(),
         }
     }
 }
 
-fn slider_value(value: f32, min: i32, max: i32, step: i32) -> i32 {
+pub(crate) fn slider_value(value: f32, min: i32, max: i32, step: i32) -> i32 {
     let step = step as f32;
     let rounded = ((value / step) as f64 + 0.5).floor() as i32;
     (rounded as f32 * step).clamp(min as f32, max as f32) as i32
@@ -308,25 +310,25 @@ enum ScrollGesture {
 
 /// The three settings dialogs use the same non-fading Arc defaultPane.
 #[derive(Default)]
-pub(super) struct SettingsScroll {
+pub(crate) struct SettingsScroll {
     y: f32,
     gesture: Option<ScrollGesture>,
 }
 
 impl SettingsScroll {
     // Dimensions of Tex.scrollKnobVerticalBlack before applying Scl.
-    pub(super) const WIDTH: f32 = 24.0;
+    pub(crate) const WIDTH: f32 = 24.0;
 
-    pub(super) fn resize(&mut self, pane: Bounds, content: f32) {
+    pub(crate) fn resize(&mut self, pane: Bounds, content: f32) {
         self.y = self.offset(pane, content);
         self.gesture = None;
     }
 
-    pub(super) fn offset(&self, pane: Bounds, content: f32) -> f32 {
+    pub(crate) fn offset(&self, pane: Bounds, content: f32) -> f32 {
         self.y.min((content - pane.height).max(0.0))
     }
 
-    pub(super) fn content_width(pane: Bounds, content: f32, scale: f32) -> f32 {
+    pub(crate) fn content_width(pane: Bounds, content: f32, scale: f32) -> f32 {
         if content > pane.height {
             pane.width - Self::WIDTH * scale
         } else {
@@ -350,14 +352,14 @@ impl SettingsScroll {
         Some((track, knob))
     }
 
-    pub(super) fn wheel(&mut self, amount: f32, pane: Bounds, content: f32) {
+    pub(crate) fn wheel(&mut self, amount: f32, pane: Bounds, content: f32) {
         // Winit reports positive-up deltas; Arc's SdlInput negates them before scrolled().
         self.y = (self.offset(pane, content) - amount * pane.height * 0.9 / 4.0)
             .clamp(0.0, (content - pane.height).max(0.0));
     }
 
     /// A track press captures the event. Content taps remain clicks until a pan starts.
-    pub(super) fn press(&mut self, point: [f32; 2], pane: Bounds, content: f32, scale: f32) -> bool {
+    pub(crate) fn press(&mut self, point: [f32; 2], pane: Bounds, content: f32, scale: f32) -> bool {
         let Some((track, knob)) = self.bar(pane, content, scale) else {
             return false;
         };
@@ -377,7 +379,7 @@ impl SettingsScroll {
         false
     }
 
-    pub(super) fn drag(
+    pub(crate) fn drag(
         &mut self,
         previous: [f32; 2],
         point: [f32; 2],
@@ -412,11 +414,11 @@ impl SettingsScroll {
         true
     }
 
-    pub(super) fn release(&mut self) {
+    pub(crate) fn release(&mut self) {
         self.gesture = None;
     }
 
-    pub(super) fn draw(
+    pub(crate) fn draw(
         &self,
         list: &mut DrawList,
         styles: &Styles,
@@ -1106,7 +1108,9 @@ impl SettingsMenuDialog {
             let field = widget.field_mut();
             field.scale = self.scale;
             // Both original setting widgets read the preference in their update callback.
-            field.set_text(&value, metrics);
+            if field.composition.is_none() {
+                field.set_text(&value, metrics);
+            }
             field.set_bounds(bounds, metrics);
         }
     }
@@ -1458,7 +1462,7 @@ impl SettingsMenuDialog {
                             );
                         }
                         SettingKind::Slider {
-                            min, max, format, ..
+                            min, max, ref format, ..
                         } => {
                             let style = styles.get("defaultSlider");
                             style.drawable("background").unwrap().draw(list, bounds, self.scale, 1.0);
@@ -1713,8 +1717,13 @@ impl SettingsMenuDialog {
     /// as the Java file-chooser callback does after this method returns.
     pub fn import_data(&mut self, source: &Path) -> io::Result<()> {
         // Reading the archive before removing saves also supports an archive located in saves/.
-        let mut archive =
-            ZipArchive::new(Cursor::new(fs::read(source)?)).map_err(io::Error::other)?;
+        let mut archive = ZipArchive::new(Cursor::new(fs::read(source)?)).map_err(|error| {
+            if matches!(error, zip::result::ZipError::InvalidArchive(_)) {
+                io::Error::new(io::ErrorKind::InvalidData, error)
+            } else {
+                io::Error::other(error)
+            }
+        })?;
         if archive.index_for_name("settings.bin").is_none() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,

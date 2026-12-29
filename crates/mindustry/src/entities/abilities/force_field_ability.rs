@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/entities/abilities/ForceFieldAbility.java
-use super::{AbilityData, AbilityUnit, AbilityWorld, ShieldEffectData};
+use super::{Ability, AbilityData, AbilityUnit, AbilityWorld, ShieldEffectData};
 use crate::{
     arc::{
         graphics::Color,
@@ -47,6 +47,12 @@ impl Default for ForceFieldAbility {
     }
 }
 impl ForceFieldAbility {
+    fn exchange_active<W: AbilityWorld>(&mut self, unit: &mut W::Unit, world: &W) {
+        let Ability::ForceField(field) = world.active_ability(unit) else {
+            unreachable!()
+        };
+        std::mem::swap(field, self);
+    }
     pub fn new(radius: f32, regen: f32, max: f32, cooldown: f32) -> Self {
         Self {
             radius,
@@ -128,7 +134,11 @@ impl ForceFieldAbility {
                     )
                     && unit.shield() > 0.0
                 {
-                    world.absorb_bullet(unit, &handle)?;
+                    // Bullet removal may synchronously run UnitComp.destroy.
+                    self.exchange_active(unit, world);
+                    let result = world.absorb_bullet(unit, &handle);
+                    self.exchange_active(unit, world);
+                    result?;
                     let bullet = world.shield_bullet(&handle);
                     world.effect(unit, "absorb", bullet.x, bullet.y, 0.0, None);
                     let pitch = 1.0 + world.random_signed(0.1);

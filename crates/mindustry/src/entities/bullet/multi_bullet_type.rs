@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/entities/bullet/MultiBulletType.java
 use super::BulletType;
-use crate::{ContentId, EntityId, entities::BulletSpawn};
+use crate::{ContentId, entities::{BulletSpawn, entity_pool::EntityHandle}};
 use std::io;
 
 #[derive(Clone, Debug)]
@@ -50,8 +50,8 @@ impl MultiBulletType {
     pub fn create(
         &self,
         request: &BulletSpawn,
-        mut create: impl FnMut(BulletSpawn) -> io::Result<Option<EntityId>>,
-    ) -> io::Result<Option<EntityId>> {
+        mut create: impl FnMut(BulletSpawn) -> io::Result<Option<EntityHandle>>,
+    ) -> io::Result<Option<EntityHandle>> {
         let mut last = None;
         for _ in 0..self.repeat {
             for &id in &self.bullets {

@@ -218,147 +218,6 @@ impl Consumer {
             _ => self.trigger(build, content),
         }
     }
-    pub fn display(&self, stats: &mut crate::world::meta::Stats, content: ConsumerContext<'_>) {
-        use crate::world::meta::{Stat, StatUnit, StatValue, stat_values};
-        let stat = if self.base().booster {
-            Stat::BOOSTER
-        } else {
-            Stat::INPUT
-        };
-        match self {
-            Self::LandingPadLiquid(c) => c.display(stats),
-            Self::Power(c) => {
-                if c.buffered {
-                    stats.add_value(Stat::POWER_CAPACITY, c.capacity);
-                } else if c.usage > 0.0 {
-                    stats.add_number(Stat::POWER_USE, c.usage * 60.0, StatUnit::POWER_SECOND);
-                }
-            }
-            Self::PowerDynamic(c) => {
-                if c.displayed_power_usage != 0.0 {
-                    stats.add_number(
-                        Stat::POWER_USE,
-                        c.displayed_power_usage * 60.0,
-                        StatUnit::POWER_SECOND,
-                    );
-                }
-            }
-            Self::TurretItemAmmo(_)
-            | Self::TurretLiquidAmmo(_)
-            | Self::ItemDynamic(_)
-            | Self::LiquidsDynamic(_)
-            | Self::PayloadDynamic(_)
-            | Self::Payloads(_)
-            | Self::PayloadFilter(_) => {}
-            Self::Items(c) => stats.add(
-                stat,
-                stat_values::required_items(
-                    c.items.clone(),
-                    true,
-                    if stats.time_period < 0.0 {
-                        None
-                    } else {
-                        Some(stats.time_period)
-                    },
-                ),
-            ),
-            Self::Liquid(c) => stats.add_liquid(stat, c.liquid, c.amount * 60.0, true),
-            Self::Liquids(c) => stats.add(
-                stat,
-                stat_values::required_liquids(1.0, true, c.liquids.clone()),
-            ),
-            Self::ItemEfficiency(c) => c.display(stats, content.items),
-            Self::ItemExplode(c) => c.display(stats),
-            Self::ItemFlammable(c) => c.display(stats, content.items),
-            Self::ItemExplosive(c) => c.display(stats, content.items),
-            Self::ItemRadioactive(c) => c.display(stats, content.items),
-            Self::ItemFilter(_) => {
-                let stacks = content
-                    .items
-                    .iter()
-                    .filter(|item| self.accepts_item(item))
-                    .map(|item| crate::type_::ItemStack {
-                        item: item.id,
-                        amount: 1,
-                    })
-                    .collect();
-                stats.add(
-                    stat,
-                    StatValue::Items {
-                        stacks,
-                        display_name: true,
-                        time_period: (stats.time_period >= 0.0).then_some(stats.time_period),
-                    },
-                );
-            }
-            Self::ItemList(c) => stats.add(
-                stat,
-                StatValue::ItemFilter {
-                    items: content
-                        .items
-                        .iter()
-                        .filter(|item| c.consumes(item))
-                        .map(|item| item.id)
-                        .collect(),
-                    time_period: stats.time_period,
-                },
-            ),
-            Self::ItemCharged(c) => stats.add(
-                stat,
-                StatValue::ItemEfficiency {
-                    entries: content
-                        .items
-                        .iter()
-                        .filter(|item| c.consumes(item))
-                        .map(|item| {
-                            (
-                                item.id,
-                                c.item_efficiency_multiplier(item),
-                                c.item_duration_multipliers
-                                    .as_ref()
-                                    .and_then(|multipliers| multipliers.get(&item.id).copied())
-                                    .unwrap_or(1.0),
-                            )
-                        })
-                        .collect(),
-                    time_period: stats.time_period,
-                },
-            ),
-            Self::LiquidFilter(c) => stats.add(
-                stat,
-                StatValue::Sequence(
-                    content
-                        .liquids
-                        .iter()
-                        .filter(|l| c.consumes(l))
-                        .map(|l| stat_values::liquid(l.id, c.amount * 60.0, true))
-                        .collect(),
-                ),
-            ),
-            Self::LiquidFlammable(c) => stats.add(
-                stat,
-                StatValue::Sequence(
-                    content
-                        .liquids
-                        .iter()
-                        .filter(|l| c.consumes(l))
-                        .map(|l| stat_values::liquid(l.id, c.amount * 60.0, true))
-                        .collect(),
-                ),
-            ),
-            Self::Coolant(c) => stats.add(
-                stat,
-                StatValue::Sequence(
-                    content
-                        .liquids
-                        .iter()
-                        .filter(|l| c.consumes(l))
-                        .map(|l| stat_values::liquid(l.id, c.amount * 60.0, true))
-                        .collect(),
-                ),
-            ),
-        }
-    }
     pub fn base(&self) -> &Consume {
         match self {
             Self::LandingPadLiquid(c) => &c.liquid.base,
@@ -388,7 +247,11 @@ impl Consumer {
         }
     }
     pub fn ignore(&self) -> bool {
-        matches!(self, Self::Power(c) if c.buffered)
+        match self {
+            Self::Power(c) => c.ignore(),
+            Self::PowerDynamic(c) => c.power.ignore(),
+            _ => false,
+        }
     }
     pub fn base_mut(&mut self) -> &mut Consume {
         match self {
@@ -464,13 +327,15 @@ impl Consumer {
             Self::TurretItemAmmo(_) | Self::PayloadFilter(ConsumePayloadFilter { turret_ammo: true, .. }) => {
                 if state.turret_ammo_ready { 1.0 } else { 0.0 }
             }
-            // These consumers' concrete owner data is evaluated once in the
-            // shared ConsumptionInputs pass below the canonical consumer list.
+            // The owner's current plan and payload inventory are supplied by
+            // ConsumerRef::efficiency_with_inputs at this consumer's position.
             Self::ItemDynamic(_)
             | Self::LiquidsDynamic(_)
             | Self::PayloadDynamic(_)
             | Self::Payloads(_)
-            | Self::PayloadFilter(_) => 1.0,
+            | Self::PayloadFilter(_) => {
+                unreachable!("dynamic and payload consumers require their building's inputs")
+            }
             Self::ItemExplode(c) => c.efficiency(build),
             Self::Items(c) => c.efficiency(build, state.trigger_valid),
             Self::Liquid(c) => c.efficiency(build, delta, state.efficiency_scale),

@@ -1,4 +1,4 @@
-// Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/TileableLogicDisplay.java
+// Source: core/src/mindustry/world/blocks/logic/TileableLogicDisplay.java
 use super::logic_display::{LogicDisplay, LogicDisplayBuild};
 use crate::{
     arc::{graphics::Color, math::geom::Geometry},
@@ -12,6 +12,15 @@ use crate::{
 /// Identity belongs to a framebuffer, not a building. A display group can keep
 /// its former framebuffer alive while its member buildings change roots.
 pub type TileableBuffer = super::logic_display::LogicDisplayBuffer;
+
+/// TileableLogicDisplayBuild.draw chooses a callback before Draw.draw runs.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum TileableDraw {
+    DeferredTile,
+    Tile,
+    Full,
+    AlreadyDrawn,
+}
 impl TileableBuffer {
     pub fn region_name(&self) -> String {
         format!("display-buffer-{}", self.id)
@@ -212,7 +221,6 @@ impl TileableLogicDisplayBuild {
     pub fn remove(&mut self) {
         self.display.remove_buffer();
     }
-    /// `draw_full` is the root's claim_frame result for rectangular groups.
     /// The root framebuffer region has vertically flipped UVs, matching the
     /// existing LogicDisplay renderer; slices retain the six-pixel frame offset.
     pub fn draw(
@@ -221,7 +229,7 @@ impl TileableLogicDisplayBuild {
         building: &Building,
         block: &Block,
         root_buffer: Option<TileableBuffer>,
-        draw_full: bool,
+        display_draw: TileableDraw,
         draw_displays: bool,
         regions: &(impl RegionSource + ?Sized),
         draw: &mut DrawList,
@@ -252,14 +260,18 @@ impl TileableLogicDisplayBuild {
             return;
         }
         let offset = 0.001
-            + root_buffer.as_ref().map_or(0.0, |buffer| {
-                (buffer.id % 1_000_000) as f32 / 1_000_000.0 * 0.01
-            });
+            + root_buffer
+                .as_ref()
+                .filter(|_| display_draw != TileableDraw::DeferredTile)
+                .map_or(0.0, |buffer| {
+                    (buffer.id % 1_000_000) as f32 / 1_000_000.0 * 0.01
+                });
         draw.z = Layer::BLOCK + offset;
         draw.blend = BlendMode::Disabled;
         if let Some(buffer) = root_buffer {
-            if self.rectangular {
-                if draw_full {
+            match display_draw {
+                TileableDraw::AlreadyDrawn => {}
+                TileableDraw::Full => {
                     let x = building.x
                         + TILE_SIZE
                             * (self.tiles_width - 1 - 2 * (building.tile_x() - self.origin_x))
@@ -279,23 +291,26 @@ impl TileableLogicDisplayBuild {
                         0.0,
                     );
                 }
-            } else {
-                draw.sprite_slice(
-                    buffer.region_name(),
-                    [
-                        ((building.tile_x() - self.origin_x) * 32 - definition.frame_size) as f32,
-                        // SpriteSlice crops the already flipped root region
-                        // from its top-left, unlike the source raw FBO region.
-                        (buffer.height
-                            - ((building.tile_y() - self.origin_y) * 32 - definition.frame_size
-                                + 32)) as f32,
-                        32.0,
-                        32.0,
-                    ],
-                    [building.x, building.y],
-                    [TILE_SIZE, TILE_SIZE],
-                    0.0,
-                );
+                TileableDraw::Tile | TileableDraw::DeferredTile => {
+                    draw.sprite_slice(
+                        buffer.region_name(),
+                        [
+                            ((building.tile_x() - self.origin_x) * 32 - definition.frame_size)
+                                as f32,
+                            // SpriteSlice crops the already flipped root region
+                            // from its top-left, unlike the source raw FBO region.
+                            (buffer.height
+                                - ((building.tile_y() - self.origin_y) * 32
+                                    - definition.frame_size
+                                    + 32)) as f32,
+                            32.0,
+                            32.0,
+                        ],
+                        [building.x, building.y],
+                        [TILE_SIZE, TILE_SIZE],
+                        0.0,
+                    );
+                }
             }
         } else {
             draw.sprite(

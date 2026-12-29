@@ -296,6 +296,12 @@ pub enum TurretEvent {
         pitch: f32,
         volume: f32,
     },
+    Ambient {
+        name: String,
+        x: f32,
+        y: f32,
+        volume: f32,
+    },
     Loop {
         building: EntityId,
         name: String,
@@ -460,9 +466,29 @@ impl TurretBuild {
     pub fn charging(&self, config: &Turret) -> bool {
         self.queued_bullets > 0 && config.shoot.base().first_shot_delay > 0.0
     }
-    /// updateTile samples hasAmmo and peekAmmo immediately before the fog update.
-    pub fn fog_radius(&self, config: &TurretDefinition) -> f32 {
-        (config.range + self.last_range_change) / 8.0 * config.fog_radius_multiplier
+    pub(super) fn fog_range_change(
+        &self,
+        config: &TurretDefinition,
+        building: &Building,
+        combat: &crate::entities::CombatWorld,
+        cheating: bool,
+    ) -> f32 {
+        if self.has_ammo(config, building, combat, cheating) {
+            combat.bullet_types[self.peek_ammo(config, building).unwrap() as usize].range_change
+        } else {
+            0.0
+        }
+    }
+    /// lastRangeChange detects transitions; loading and drawing sample the current ammo.
+    pub fn fog_radius(
+        &self,
+        config: &TurretDefinition,
+        building: &Building,
+        combat: &crate::entities::CombatWorld,
+        cheating: bool,
+    ) -> f32 {
+        (config.range + self.fog_range_change(config, building, combat, cheating)) / 8.0
+            * config.fog_radius_multiplier
     }
     pub fn logic_controlled(&self) -> bool {
         self.logic_control_time > 0.0

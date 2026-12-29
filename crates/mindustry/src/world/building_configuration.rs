@@ -575,10 +575,11 @@ fn configured_base_parts_detached(
     mut detached: Option<&mut crate::entities::Unit>,
 ) -> io::Result<()> {
     if let Some(builder) = builder {
-        if let crate::entities::units::unit_controller::UnitControllerKind::Player(player) = units
+        if let crate::entities::units::unit_controller::UnitControllerKind::Player(player) = &units
             .resolve_ref(world, builder, detached.as_deref())
             .controller
         {
+            let player = frame.players.resolve_handle(player);
             world
                 .resolve_building_ref_mut_with_detached(
                     units,
@@ -587,7 +588,7 @@ fn configured_base_parts_detached(
                     detached.as_deref_mut(),
                     None,
                 )
-                .update_last_access(frame.players.player(player));
+                .update_last_access(player);
         }
     }
     let block = world
@@ -709,6 +710,7 @@ fn configured_base_parts_detached(
                         reference,
                         *link,
                         &mut access,
+                        frame.state,
                         combat.environment.delta,
                         detached.as_deref_mut(),
                         None,
@@ -720,6 +722,7 @@ fn configured_base_parts_detached(
                         reference,
                         &offsets,
                         &mut access,
+                        frame.state,
                         combat.environment.delta,
                         detached.as_deref_mut(),
                         None,

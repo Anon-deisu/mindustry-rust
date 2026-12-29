@@ -1708,10 +1708,10 @@ impl TurretBuild {
             &mut crate::entities::UnitCombatAccess::new(context.units),
         );
         let proxy = &context.units.block_units[&id].unit;
-        self.player_control = match proxy.controller {
+        self.player_control = match &proxy.controller {
             crate::entities::units::unit_controller::UnitControllerKind::Player(player) => {
                 Some(super::turret::TurretPlayerControl {
-                    player,
+                    player: player.id(),
                     aim: Vec2::new(proxy.aim_x, proxy.aim_y),
                     shooting: proxy.is_shooting,
                 })
@@ -2088,23 +2088,14 @@ impl TurretBuild {
             }
         }
         if context.frame.state.rules.fog {
-            let change = if self.has_ammo(
-                &definition.borrow(),
-                building,
-                context.combat,
-                context.cheating,
-            ) {
-                context.combat.bullet_types
-                    [self.peek_ammo(&definition.borrow(), building).unwrap() as usize]
-                    .range_change
-            } else {
-                0.0
-            };
+            let config = definition.borrow();
+            let change = self.fog_range_change(&config, building, context.combat, context.cheating);
             if change != self.last_range_change {
                 self.last_range_change = change;
-                context
-                    .frame
-                    .force_fog_update(building, self.fog_radius(&definition.borrow()));
+                context.frame.force_fog_update(
+                    building,
+                    (config.range + change) / 8.0 * config.fog_radius_multiplier,
+                );
             }
         }
         if self.activation_timer > 0.0 {
@@ -2419,16 +2410,9 @@ impl TurretBuild {
             base_life
         };
         let mut spawn = BulletSpawn::new(bullet, building.team, x, y, angle);
-        spawn.owner = Some(building.id);
-        spawn.owner_building = Some(building.object_ref());
-        let proxy = self.sync_control_unit(
-            building,
-            world,
-            &mut crate::entities::UnitCombatAccess::new(units),
-        );
-        spawn.shooter = Some(proxy);
-        spawn.shooter_unit = Some(units.block_units[&proxy].unit.unit_ref());
-        spawn.damage_multiplier = frame.state.rules.block_damage(building.team);
+        // BulletType.create(owner, team, ...) keeps the building as shooter.
+        // Only a spawned MissileAI resolves a ControlBlock to its unit.
+        spawn.set_owner(Some(building.object_ref().into()));
         spawn.velocity_scale = 1.0 - config.velocity_rnd
             + world.rng.random_max(config.velocity_rnd)
             + config.extra_velocity;
@@ -2473,7 +2457,7 @@ impl TurretBuild {
                 angle - rotation,
             ),
             (TurretSpecialState::Laser(state), TurretDefinition::Laser(config)) => {
-                state.handle_bullet(config, combat, created, shot.x, shot.y, angle - rotation)
+                state.handle_bullet(config, created, shot.x, shot.y, angle - rotation)
             }
             _ => {}
         }
@@ -2600,7 +2584,7 @@ mod tests {
         let mut turret = TurretBuild::default();
         let proxy_id = turret.control_unit_id;
         let mut proxy = BlockUnitComp::new(proxy_id, &UnitType::new(UnitTypes::BLOCK, "block"), 1);
-        proxy.unit.controller = UnitControllerKind::Player(7);
+        proxy.unit.controller = UnitControllerKind::Player(crate::entities::entity_pool::EntityHandle::new(7));
         logic.units.block_units.insert(proxy_id, proxy);
         turret.control_shoot(&logic.units, 1.0, 2.0, 1.0);
         assert!(!turret.logic_controlled());

@@ -1,13 +1,12 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/LaserTurret.java
 use super::{PowerTurret, TurretCoolant, TurretDefinition, turret::BulletEntry};
 use crate::{
-    EntityId,
     arc::{
         graphics::Color,
         math::{Angles, Mathf},
     },
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, bullet::BulletDefinition},
+    entities::{CombatWorld, bullet::BulletDefinition, entity_pool::EntityHandle},
     world::{Building, Definition},
 };
 
@@ -65,15 +64,14 @@ impl LaserState {
     pub fn handle_bullet(
         &mut self,
         config: &LaserTurret,
-        combat: &CombatWorld,
-        bullet: Option<EntityId>,
+        bullet: Option<EntityHandle>,
         offset_x: f32,
         offset_y: f32,
         angle_offset: f32,
     ) {
-        if let Some(id) = bullet {
+        if let Some(bullet) = bullet {
             self.bullets.push(BulletEntry {
-                bullet: combat.bullet_ref(id).identity.clone(),
+                bullet,
                 x: offset_x,
                 y: offset_y,
                 rotation: angle_offset,
@@ -94,7 +92,7 @@ impl LaserState {
             bullet.added
                 && bullet.type_id >= 0
                 && entry.life > 0.0
-                && bullet.owner_building.as_ref() == Some(&building.reference)
+                && bullet.owner_building() == Some(&building.reference)
         });
         for entry in &mut self.bullets {
             let type_id = combat.captured_bullet_ref(&entry.bullet).type_id;

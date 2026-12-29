@@ -1,7 +1,9 @@
 // Source: core/src/mindustry/editor/MapEditorDialog.java
 // Source: core/src/mindustry/ui/dialogs/SchematicsDialog.java
+// Source: core/src/mindustry/ClientLauncher.java (fileDropped and handleFileImport)
 // Source: core/src/mindustry/ui/dialogs/JoinDialog.java
 // Source: core/src/mindustry/ui/dialogs/HostDialog.java
+// Source: core/src/mindustry/ui/dialogs/PausedDialog.java
 // Source: core/src/mindustry/ui/dialogs/SettingsMenuDialog.java
 // Source: core/src/mindustry/ui/dialogs/ModsDialog.java
 // Source: core/src/mindustry/ui/fragments/PlayerListFragment.java
@@ -14,6 +16,7 @@
 use mindustry::{
     arc::settings::SettingValue,
     game::{Schematic, SchematicBlockKind, SchematicHandle, SchematicLibraryContext, Schematics},
+    modding::script_host::ScriptUiRequest,
     net::{
         Host,
         arc_net_provider::{self, DiscoveryEvent},
@@ -24,7 +27,8 @@ use mindustry::{
         dialogs::{
             admins_dialog::AdministrationCommand,
             campaign_complete_dialog::CampaignCompleteCommand, controls_dialog::ControlsCommand,
-            game_data_dialog::GameDataCommand, host_dialog::HostCommand, join_dialog::JoinCommand,
+            game_data_dialog::GameDataCommand, host_dialog::HostCommand,
+            join_dialog::{JoinCommand, JoinDialog},
             map_editor_dialog::EditorCommand, mods_dialog::ModsCommand,
             paused_dialog::PauseCommand, restart_dialog::RestartCommand,
             schematic_tags::SchematicTagCommand, schematics_dialog::SchematicCommand,
@@ -52,12 +56,11 @@ pub enum NativeUiFileRequest {
     EditorImport,
     EditorImageImport,
     EditorExport,
+    EditorImageExport,
     SchematicImport,
     ConsoleScript,
-    SchematicExport {
-        schematic: SchematicHandle,
-        index: usize,
-    },
+    UiPreview,
+    SchematicExport(SchematicHandle),
     ModsImport,
     DataExport,
     DataImport,
@@ -78,8 +81,15 @@ enum PingTarget {
 }
 
 struct CommunityFetch {
-    generation: u64,
-    result: Receiver<Result<Vec<ServerGroup>, String>>,
+    text: String,
+    groups: Vec<ServerGroup>,
+}
+
+#[derive(Default)]
+struct CommunityCatalog {
+    cached: Option<Vec<ServerGroup>>,
+    fetched: bool,
+    pending: Option<Receiver<Result<CommunityFetch, String>>>,
 }
 
 pub(super) enum EditorLoadTask {
@@ -107,7 +117,7 @@ pub struct NativeUiState {
     pub map_processors: crate::map_processors_editor::MapProcessorsNative,
     discovery: Option<(u64, Receiver<DiscoveryEvent>)>,
     pings: Vec<ServerPing>,
-    community: Option<CommunityFetch>,
+    community: CommunityCatalog,
     pub editor_playtest: Option<PathBuf>,
     pub exit_requested: bool,
 }
@@ -119,7 +129,10 @@ impl super::Application {
         workshop_schematics: &[PathBuf],
     ) -> io::Result<()> {
         self.bindings.load(&self.ui.settings.settings)?;
-        self.ui.join.load(&self.ui.settings.settings, &self.version);
+        self.ui
+            .join
+            .load(&mut self.ui.settings.settings, &self.version)?;
+        self.fetch_community_catalog()?;
         self.ui.host.load(&self.ui.settings.settings);
         self.ui.mods.capabilities.github = true;
         self.ui.mods.capabilities.browser = true;
@@ -156,7 +169,7 @@ impl super::Application {
             |reference| SchematicBlockKind::for_block(blocks.resolve(reference)),
         )?;
         for (path, error) in report.failures {
-            eprintln!("[Schematics] {}: {error}", path.display());
+            crate::native_log::error!("[Schematics] {}: {error}", path.display());
         }
         for schematic in self.schematics.all() {
             for tag in &schematic.borrow().labels {
@@ -189,7 +202,7 @@ impl super::Application {
                                 &self.logic.units,
                                 self.native.as_ref().unwrap().renderer.font_metrics(),
                             ) {
-                                eprintln!("[Waves] {error}");
+                                crate::native_log::error!("[Waves] {error}");
                                 self.ui.show_error_message("@waves.invalid");
                             }
                         }
@@ -216,7 +229,9 @@ impl super::Application {
                 self.sync_native_modal_pause()?;
             }
             UiAction::JoinGame => {
-                self.ui.join.load(&self.ui.settings.settings, &self.version);
+                self.ui
+                    .join
+                    .load(&mut self.ui.settings.settings, &self.version)?;
                 self.ui.join.network_active = self.net.active();
                 self.ui.join.show();
                 self.ui.join.show_info_once(&mut self.ui.settings.settings);
@@ -233,15 +248,37 @@ impl super::Application {
                 self.ui.host.show_info_once(&mut self.ui.settings.settings);
             }
             UiAction::PauseCommand(PauseCommand::SavePlanetStats) => {
-                self.planets.all[self.logic.state.get_planet() as usize].save_stats(
+                let sector = self.logic.state.get_sector().unwrap();
+                let planet = &self.planets.all[sector.planet as usize];
+                self.ui.paused_dialog.objective_description = planet
+                    .get_sector(sector.id)
+                    .preset
+                    .and_then(|id| self.sector_presets.all[id as usize].description.clone());
+                planet.save_stats(
                     &self.planets.all,
                     &mut self.ui.settings.settings,
                     &self.content,
                     &self.logic.world.blocks,
                 )?;
             }
-            UiAction::PauseCommand(PauseCommand::DisconnectQuietly) => {
-                self.cancel_native_connect()?
+            UiAction::PauseCommand(PauseCommand::Objective) => {
+                self.ui.full_text.show(
+                    "@objective",
+                    self.ui.paused_dialog.objective_description.as_deref().unwrap(),
+                );
+            }
+            UiAction::PauseCommand(PauseCommand::PlanetMap) => self.show_campaign()?,
+            UiAction::PauseCommand(PauseCommand::Research) => {
+                self.ui.research_dialog.show(
+                    &mindustry::ui::dialogs::research_dialog::CampaignView {
+                        logic: &self.logic,
+                        planets: &self.planets,
+                        presets: &self.sector_presets,
+                        tree: &self.tech_tree,
+                        bundle: &self.ui.bundle,
+                    },
+                    None,
+                );
             }
             UiAction::PauseCommand(PauseCommand::SetFriendsOnly(value)) => {
                 self.ui
@@ -280,19 +317,15 @@ impl super::Application {
                     && self.ui_actions.editor_playtest.as_ref() == Some(&path) =>
             {
                 let testing = self.ui.custom.play.last_map.as_ref().unwrap().clone();
-                self.play_map(&path, mode)?;
-                self.logic.state.playtesting_map = Some(testing);
-                self.ui.editor.hide_completed();
+                let edited_rules = self.ui.custom.play.rules().cloned();
+                self.hide_editor_dialog();
+                self.play_map_with_rules(&path, mode, edited_rules, Some(testing))?;
             }
             UiAction::PauseCommand(PauseCommand::CustomizeRules) => self.ui.show_game_rules(
                 &self.logic.state,
                 &self.content,
                 &self.logic.world.blocks,
             )?,
-            UiAction::PauseCommand(PauseCommand::ResumeEditing) => self.run_exit_save(false)?,
-            UiAction::PauseCommand(PauseCommand::ResumeAfterPlaytest) => {
-                self.resume_editor_playtest()?;
-            }
             UiAction::MapAssetsCommand(
                 mindustry::editor::map_assets_dialog::MapAssetsCommand::Guide,
             ) => {
@@ -323,7 +356,10 @@ impl super::Application {
                 self.run_exit_save(true)?
             }
             UiAction::GameDataCommand(command) => self.game_data_command(command)?,
-            UiAction::RulesPlanet(id) => self.ui.apply_rules_planet(id, &self.planets),
+            UiAction::RulesPlanet(id) => self
+                .ui
+                .apply_rules_planet(id, &self.planets, &self.content)
+                .map_err(io::Error::other)?,
             UiAction::ControlsCommand(command) => self.controls_command(command)?,
             UiAction::SettingsCommand(command) => match command {
                 SettingsCommand::Controls => self.ui.controls.show(),
@@ -390,9 +426,11 @@ impl super::Application {
                 let selected =
                     mindustry::type_::MapLocales::current_locale(configured, system_language)
                         .to_owned();
-                let names = self.ui.language.locales.iter().map(|name| (
-                    name.clone(), mindustry::ui::dialogs::language_dialog::LanguageDialog::get_display_name(name),
-                )).collect();
+                let names = mindustry::editor::map_locales_dialog::MapLocalesDialog::display_names(
+                    self.ui.bundle.locale(),
+                    &self.ui.language.locales,
+                );
+                self.ui.editor.locales.mobile = self.ui.menu.platform.mobile;
                 let raw_locale = configured.to_owned();
                 let renderer = &self.native.as_ref().unwrap().renderer;
                 let visibility = super::visibility(&self.logic);
@@ -404,52 +442,11 @@ impl super::Application {
                     visibility: &visibility,
                     advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
                 };
-                let mut icons: Vec<(String, String)> = mindustry::editor::map_locale_icons::CODES
-                    .iter()
-                    .map(|(name, code)| ((*name).to_owned(), code.to_string()))
-                    .collect();
-                let mut regions = std::collections::HashMap::new();
-                for kind in [
-                    mindustry::ctype::ContentType::Item,
-                    mindustry::ctype::ContentType::Block,
-                    mindustry::ctype::ContentType::Liquid,
-                    mindustry::ctype::ContentType::Status,
-                    mindustry::ctype::ContentType::Unit,
-                ] {
-                    for key in context
-                        .keys()
-                        .into_iter()
-                        .filter(|key| key.content_type == kind)
-                    {
-                        let content = context.content(key);
-                        if let Some(region) = &content.ui_icon {
-                            if mindustry::graphics::draw::RegionSource::is_found(renderer, region) {
-                                let value = renderer
-                                    .content_icons()
-                                    .unicode(&content.name)
-                                    .map_or('\0', |c| c)
-                                    .to_string();
-                                regions.insert(value.clone(), region.clone());
-                                icons.push((content.localized_name.clone(), value));
-                            }
-                        }
-                    }
-                }
-                for team in mindustry::game::Team::base_teams() {
-                    let name = format!("team-{}", team.name);
-                    if mindustry::graphics::draw::RegionSource::has_region(renderer, &name) {
-                        let value = team.emoji().to_string();
-                        regions.insert(
-                            value.clone(),
-                            mindustry::graphics::draw::RegionSource::region(renderer, &name),
-                        );
-                        icons.push((team.localized(&self.ui.bundle).to_owned(), value));
-                    }
-                }
                 self.ui.editor.locales.show(locales, selected, names);
                 self.ui.editor.locales.set_configured_locale(raw_locale);
-                self.ui.editor.locales.set_icons(icons);
-                self.ui.editor.locales.set_icon_regions(regions);
+                self.ui.editor.locales.icons.load(
+                    &context, renderer, renderer.content_icons(), &self.ui.bundle,
+                );
                 self.ui.editor.menu_shown = false;
                 if let Some(error) = error {
                     self.ui.show_error_message(error);
@@ -480,26 +477,29 @@ impl super::Application {
             EditorCommand::ImportMap => {
                 self.prepare_editor_map_previews()?;
                 self.ui.editor.map_load.show();
-                self.ui.editor.map_load.import_shown = false;
                 self.ui.editor.menu_shown = false;
             }
             EditorCommand::ImportFile => {
                 let request = FileChooser::open(["msav"]).submit(&self.ui.bundle)?;
                 self.queue_native_ui_file(request, NativeUiFileRequest::EditorImport)?;
-                self.ui.editor.map_load.import_shown = false;
                 self.ui.editor.menu_shown = false;
             }
             EditorCommand::ImportImage => {
                 let request = FileChooser::open(["png"]).submit(&self.ui.bundle)?;
                 self.queue_native_ui_file(request, NativeUiFileRequest::EditorImageImport)?;
-                self.ui.editor.map_load.import_shown = false;
                 self.ui.editor.menu_shown = false;
             }
             EditorCommand::LoadMap(index) => {
                 self.schedule_editor_load(EditorLoadTask::Catalog(index));
                 self.ui.editor.map_load.hide();
             }
-            EditorCommand::Export => {
+            EditorCommand::Export => self.ui.editor.map_load.show_export(),
+            EditorCommand::ExportMap | EditorCommand::ExportImage => {
+                let (extension, target) = if matches!(command, EditorCommand::ExportImage) {
+                    ("png", NativeUiFileRequest::EditorImageExport)
+                } else {
+                    ("msav", NativeUiFileRequest::EditorExport)
+                };
                 let name = self
                     .ui
                     .editor
@@ -507,42 +507,41 @@ impl super::Application {
                     .tags
                     .get("name")
                     .map_or("unknown", String::as_str);
-                let request = FileChooser::export_request(name, "msav", &self.ui.bundle)?;
-                self.queue_native_ui_file(request, NativeUiFileRequest::EditorExport)?;
+                let request = FileChooser::export_request(name, extension, &self.ui.bundle)?;
+                self.queue_native_ui_file(request, target)?;
+                self.ui.editor.menu_shown = false;
             }
             EditorCommand::Playtest => {
+                use mindustry::{game::Gamemode, input::Key};
+                self.ui.editor.menu_shown = false;
                 let map = self.save_editor_map()?;
                 self.ui_actions.editor_playtest = Some(map.file.clone());
+                if self.input.pressed(Key::ShiftLeft) || self.input.pressed(Key::ShiftRight) {
+                    let mode = if Gamemode::Survival.valid(map.spawns, map.teams.len()) {
+                        Gamemode::Survival
+                    } else if Gamemode::Attack.valid(map.spawns, map.teams.len()) {
+                        Gamemode::Attack
+                    } else {
+                        Gamemode::Sandbox
+                    };
+                    self.hide_editor_dialog();
+                    return self.play_map_with_rules(&map.file.clone(), mode, None, Some(map));
+                }
                 let high_score = self
                     .ui
                     .settings
                     .settings
                     .get_int_or(&map.high_score_key(), 0);
-                self.ui.custom.play.show(map, None, high_score);
-                self.ui.editor.menu_shown = false;
+                let preview = self.ui.custom.list.previews.get(&map.reference()).cloned();
+                self.ui.custom.play.show(map, preview, high_score);
             }
             EditorCommand::Exit => {
                 self.reset_logic()?;
-                self.ui.editor.hide_completed();
+                self.hide_editor_dialog();
                 self.ui_actions.editor_playtest = None;
                 self.map_render_dirty = true;
             }
-            EditorCommand::CopyFilters => {
-                let text = self
-                    .ui
-                    .editor
-                    .generate
-                    .copy_text(&self.content, &self.logic.world.blocks)?;
-                self.copy_text(&text)?;
-                self.ui.show_info_fade("@copied");
-            }
-            EditorCommand::PasteFilters => {
-                let text = self.clipboard_text()?.ok_or("@filters.invalid")?;
-                self.ui
-                    .editor
-                    .generate
-                    .paste_text(&text, &self.content, &self.logic.world)?;
-            }
+            EditorCommand::Generate(command) => self.handle_generate_command(command)?,
         }
         Ok(())
     }
@@ -605,6 +604,9 @@ impl super::Application {
                 );
             }
             if let Err(message) = self.ui.editor.validate_save(&self.ui.custom.list.maps) {
+                if message == "@editor.save.noname" {
+                    self.show_editor_map_info()?;
+                }
                 validation_failed = true;
                 self.ui.editor.menu_shown = false;
                 self.ui.editor.saved = true;
@@ -769,7 +771,59 @@ impl super::Application {
                 &mut frame,
             )
         })?;
+        self.editor_presence_shown();
         self.map_render_dirty = true;
+        Ok(())
+    }
+
+    pub(super) fn file_dropped(&self, file: PathBuf) {
+        if file.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("msav") || ext.eq_ignore_ascii_case("msch")
+        }) {
+            self.post_native(move |app| {
+                if let Err(error) = app.handle_file_import(file) {
+                    crate::native_log::error!("Failed to import file: {error}");
+                    app.ui.show_exception("@save.import.invalid", error.as_ref());
+                }
+                Ok(())
+            });
+        }
+    }
+
+    fn handle_file_import(&mut self, file: PathBuf) -> Result<(), Box<dyn Error>> {
+        // The extension selects files to handle; the header determines the importer.
+        if Schematics::is_schematic(&file) {
+            self.ui.schematics.show();
+            self.import_schematic_files([file]);
+            return Ok(());
+        }
+        let meta = mindustry::io::save_io::get_meta_file(
+            &file,
+            &self.content,
+            Some(&self.ui.custom.list.maps),
+        )?;
+        if meta.is_map() {
+            if !self.ui.editor_maps.shown() {
+                self.show_editor_maps()?;
+            }
+            if let Err(error) = self.try_import_editor_catalog_map(&file, true) {
+                self.show_editor_map_error(error.as_ref());
+            }
+        } else if meta.rules.sector.is_some() {
+            self.ui.show_error_message("@save.nocampaign");
+        } else {
+            self.hide_editor_dialog();
+            if self.ui.editor_maps.shown() {
+                self.ui.editor_maps.hide();
+            }
+            let slot = self.saves.import_save(
+                &file,
+                &mut self.ui.settings.settings,
+                &self.content,
+                Some(&self.ui.custom.list.maps),
+            )?;
+            self.run_load_save(slot)?;
+        }
         Ok(())
     }
 
@@ -820,9 +874,16 @@ impl super::Application {
                             .build_at(position)
                             .map(mindustry::world::Building::object_ref)
                     },
-                )?;
-                let schematic = self.add_imported_schematic(schematic);
-                self.schematic_imported(&schematic);
+                );
+                match schematic {
+                    Ok(schematic) => {
+                        let schematic = self.add_imported_schematic(schematic);
+                        self.ui.show_info_fade("@schematic.saved");
+                        let index = self.schematic_index(&schematic);
+                        self.ui.schematics.show_info(index);
+                    }
+                    Err(error) => self.ui.show_exception("", &error),
+                }
                 return Ok(());
             }
             SchematicCommand::ImportFiles => {
@@ -854,10 +915,7 @@ impl super::Application {
                 )?;
                 self.queue_native_ui_file(
                     request,
-                    NativeUiFileRequest::SchematicExport {
-                        schematic,
-                        index: *index,
-                    },
+                    NativeUiFileRequest::SchematicExport(schematic),
                 )?;
                 return Ok(());
             }
@@ -873,6 +931,9 @@ impl super::Application {
                     value.tags.insert("description".into(), description.clone());
                 }
                 self.save_schematic_changes(&schematic);
+                let index = self.schematic_index(&schematic);
+                self.ui.schematics.metadata_saved(index);
+                return Ok(());
             }
             SchematicCommand::Delete(index) => {
                 let schematic = Rc::clone(&self.schematics.all()[*index]);
@@ -944,7 +1005,7 @@ impl super::Application {
                     .tile
             },
         ) {
-            self.ui.show_error_message(error.to_string());
+            self.ui.show_exception("", &error);
         }
     }
 
@@ -963,24 +1024,49 @@ impl super::Application {
             researched: &self.logic.state.rules.researched,
         };
         if let Err(error) = self.schematics.add(Rc::clone(&schematic), &context) {
-            self.ui.show_error_message(error.to_string());
+            self.ui.show_exception("", &error);
         }
-        schematic
-    }
-
-    fn schematic_imported(&mut self, schematic: &SchematicHandle) {
         for tag in &schematic.borrow().labels {
             if !self.schematic_tags.contains(tag) {
                 self.schematic_tags.push(tag.clone());
             }
         }
-        let index = self
-            .schematics
+        schematic
+    }
+
+    fn schematic_index(&self, schematic: &SchematicHandle) -> usize {
+        self.schematics
             .all()
             .iter()
             .position(|entry| Rc::ptr_eq(entry, schematic))
-            .unwrap();
-        self.ui.schematics.imported(index);
+            .unwrap()
+    }
+
+    fn import_schematic_files(&mut self, files: impl IntoIterator<Item = PathBuf>) {
+        let mut last = None;
+        for file in files {
+            let blocks = &self.logic.world.blocks;
+            let schematic = Schematics::read_file(
+                &file,
+                &self.content,
+                blocks,
+                |reference| SchematicBlockKind::for_block(blocks.resolve(reference)),
+                &|position| {
+                    self.logic
+                        .world
+                        .build_at(position)
+                        .map(mindustry::world::Building::object_ref)
+                },
+            );
+            match schematic {
+                Ok(schematic) => last = Some(self.add_imported_schematic(schematic)),
+                Err(error) => self.ui.show_exception("", &error),
+            }
+        }
+        if let Some(schematic) = last {
+            let index = self.schematic_index(&schematic);
+            self.ui.schematics.show_info(index);
+        }
     }
 
     fn schematic_tag_command(&mut self, command: &SchematicTagCommand) -> io::Result<()> {
@@ -1075,34 +1161,26 @@ impl super::Application {
                         mindustry::maps::maps::write_map(runtime, &mut map, true)
                     })?;
                 }
+                NativeUiFileRequest::EditorImageExport => {
+                    let terrain = mindustry::io::map_io::write_image(&self.logic.world);
+                    image::save_buffer_with_format(
+                        &files[0],
+                        &terrain.pixels,
+                        terrain.width,
+                        terrain.height,
+                        image::ColorType::Rgba8,
+                        image::ImageFormat::Png,
+                    )?;
+                }
                 NativeUiFileRequest::SchematicImport => {
-                    for file in files {
-                        let blocks = &self.logic.world.blocks;
-                        let schematic = Schematics::read_file(
-                            &file,
-                            &self.content,
-                            blocks,
-                            |reference| SchematicBlockKind::for_block(blocks.resolve(reference)),
-                            &|position| {
-                                self.logic
-                                    .world
-                                    .build_at(position)
-                                    .map(mindustry::world::Building::object_ref)
-                            },
-                        );
-                        match schematic {
-                            Ok(schematic) => {
-                                let schematic = self.add_imported_schematic(schematic);
-                                self.schematic_imported(&schematic);
-                            }
-                            Err(error) => self.ui.show_error_message(error.to_string()),
-                        }
-                    }
+                    self.ui.schematics.import_files_selected();
+                    self.import_schematic_files(files);
                 }
                 NativeUiFileRequest::ConsoleScript => {
                     self.run_console_script(&std::fs::read_to_string(&files[0])?)?;
                 }
-                NativeUiFileRequest::SchematicExport { schematic, index } => {
+                NativeUiFileRequest::UiPreview => self.ui.menus.open_preview(files[0].clone()),
+                NativeUiFileRequest::SchematicExport(schematic) => {
                     self.schematics.export_file(
                         &schematic,
                         &files[0],
@@ -1115,9 +1193,6 @@ impl super::Application {
                                 .tile
                         },
                     )?;
-                    self.ui
-                        .schematics
-                        .command_succeeded(&SchematicCommand::ExportFile(index));
                 }
                 NativeUiFileRequest::ModsImport => self.import_mod_files(&files)?,
                 NativeUiFileRequest::DataExport => {
@@ -1138,6 +1213,23 @@ impl super::Application {
         if let Some(command) = data_command {
             match &result {
                 Ok(()) => self.ui.game_data.operation_completed(&command),
+                Err(error) if matches!(command, GameDataCommand::ImportData) => {
+                    self.ui.game_data.operation_cancelled();
+                    if error.downcast_ref::<io::Error>().is_some_and(|error| {
+                        matches!(
+                            error.kind(),
+                            io::ErrorKind::InvalidInput
+                                | io::ErrorKind::InvalidData
+                                | io::ErrorKind::UnexpectedEof
+                        )
+                    }) {
+                        self.ui.show_error_message("@data.invalid");
+                    } else {
+                        crate::native_log::error!("{error}");
+                        self.ui.show_exception("", error.as_ref());
+                    }
+                    return Ok(());
+                }
                 Err(error) => self.ui.game_data.operation_failed(error.to_string()),
             }
         }
@@ -1203,10 +1295,17 @@ impl super::Application {
             JoinCommand::RefreshCommunity { generation } => {
                 self.refresh_community_servers(generation)?
             }
-            JoinCommand::PreConnect(host) => {
-                self.fire_network_event(&mut mindustry::game::event_type::ClientPreConnectEvent {
-                    host,
-                })?;
+            JoinCommand::PreConnect { source, host } => {
+                let mut event = mindustry::game::event_type::ClientPreConnectEvent { host };
+                self.fire_network_event(&mut event)?;
+                for command in self.ui.join.finish_pre_connect(
+                    source,
+                    event.host,
+                    &self.ui.settings.settings,
+                    &self.ui.bundle,
+                ) {
+                    self.join_command(command)?;
+                }
             }
             JoinCommand::Connect { ip, port } => {
                 let player = self.logic.players.player_mut(self.local_player_id);
@@ -1228,7 +1327,10 @@ impl super::Application {
 
     fn host_command(&mut self, command: HostCommand) -> Result<(), Box<dyn Error>> {
         match command {
-            HostCommand::Name(name) => self.set_player_name(name)?,
+            HostCommand::Name(name) => {
+                self.set_player_name(name)?;
+                self.sync_native_player_list();
+            }
             HostCommand::ChooseColor => self
                 .ui
                 .show_player_color(self.logic.players.player(self.local_player_id).color),
@@ -1236,7 +1338,7 @@ impl super::Application {
                 .ui
                 .settings
                 .settings
-                .put("port", SettingValue::Int(i32::from(port))),
+                .put("port", SettingValue::Int(port)),
             HostCommand::FriendsOnly(value) => self
                 .ui
                 .settings
@@ -1279,12 +1381,42 @@ impl super::Application {
         Ok(())
     }
 
-    fn refresh_community_servers(&mut self, generation: u64) -> io::Result<()> {
-        self.ui_actions
-            .pings
-            .retain(|ping| !matches!(ping.target, PingTarget::Community(_)));
+    fn server_cache_file(&self) -> PathBuf {
+        self.ui
+            .settings
+            .settings
+            .get_data_directory()
+            .join("server_list.json")
+    }
+
+    pub(super) fn set_community_servers_enabled(&mut self, enabled: bool) -> io::Result<()> {
+        self.ui.join.community_enabled = enabled;
+        self.ui.join.default_servers.clear();
+        self.ui_actions.community.fetched = false;
+        self.ui_actions.community.pending = None;
+        self.fetch_community_catalog()
+    }
+
+    fn fetch_community_catalog(&mut self) -> io::Result<()> {
+        let catalog = &self.ui_actions.community;
+        if !self.ui.join.community_enabled || catalog.fetched || catalog.pending.is_some() {
+            return Ok(());
+        }
+        let path = self.server_cache_file();
+        if catalog.cached.is_none() && path.exists() {
+            let cache = std::fs::read_to_string(path)
+                .map_err(Box::<dyn Error>::from)
+                .and_then(|text| JoinDialog::parse_server_string(&text));
+            self.ui_actions.community.cached = Some(match cache {
+                Ok(groups) => groups,
+                Err(error) => {
+                    crate::native_log::error!("Failed to load cached server file: {error}");
+                    Vec::new()
+                }
+            });
+        }
         let (sender, result) = mpsc::channel();
-        let bleeding_edge = self.version.kind == "bleeding-edge";
+        let bleeding_edge = self.version.kind == "bleeding-edge" || self.ui.join.force_be_servers;
         thread::Builder::new()
             .name("Mindustry community servers".into())
             .spawn(move || {
@@ -1292,13 +1424,65 @@ impl super::Application {
                     fetch_community_servers(bleeding_edge).map_err(|error| error.to_string());
                 let _ = sender.send(result);
             })?;
-        self.ui.join.community_status = self.ui.bundle.resolve("@server.refreshing").into();
-        self.ui_actions.community = Some(CommunityFetch { generation, result });
+        self.ui_actions.community.pending = Some(result);
         Ok(())
     }
 
+    fn refresh_community_servers(&mut self, generation: u64) -> io::Result<()> {
+        self.ui_actions
+            .pings
+            .retain(|ping| !matches!(ping.target, PingTarget::Community(_)));
+        self.fetch_community_catalog()?;
+        let catalog = &self.ui_actions.community;
+        // Until a fetch succeeds the original list includes both cache and mod entries.
+        let mut groups = Vec::new();
+        if !catalog.fetched {
+            if let Some(cached) = &catalog.cached {
+                groups.extend_from_slice(cached);
+            }
+        }
+        groups.extend_from_slice(&self.ui.join.default_servers);
+        let servers = self
+            .ui
+            .join
+            .set_community_groups(groups, &self.ui.settings.settings);
+        for (group, server) in servers {
+            self.start_server_ping(
+                generation,
+                PingTarget::Community(group),
+                server.ip,
+                server.port,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn poll_community_catalog(&mut self) {
+        let Some(receiver) = &self.ui_actions.community.pending else {
+            return;
+        };
+        let result = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err("Community server worker ended before its result".into())
+            }
+        };
+        self.ui_actions.community.pending = None;
+        match result {
+            Ok(CommunityFetch { text, groups }) => {
+                if let Err(error) = std::fs::write(self.server_cache_file(), text) {
+                    crate::native_log::error!("Failed to write server cache: {error}");
+                }
+                self.ui.join.default_servers.extend(groups);
+                self.ui_actions.community.fetched = true;
+            }
+            Err(error) => crate::native_log::error!("Failed to fetch community servers: {error}"),
+        }
+    }
+
     fn administration_command(&mut self, command: AdministrationCommand) -> io::Result<()> {
-        command.apply(&mut self.net_server.admins);
+        let changed = command.apply(&mut self.net_server.admins);
         if let AdministrationCommand::Unadmin(uuid) = &command {
             for connection in self.net.connections.values() {
                 if connection.uuid == *uuid {
@@ -1307,6 +1491,8 @@ impl super::Application {
                     }
                 }
             }
+        } else if changed {
+            self.with_simulation(mindustry::core::net_server::dispatch_administration_events)?;
         }
         match self
             .net_server
@@ -1329,8 +1515,15 @@ impl super::Application {
     fn import_mod_files(&mut self, files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
         let result = (|| -> Result<(), Box<dyn Error>> {
             for file in files {
-                self.mods
-                    .import_mod(file, false, &mut self.ui.settings.settings)?;
+                if let Err(error) = self.import_installed_mod(file, true) {
+                    let message = if error.to_string().to_lowercase().contains("writable dex") {
+                        "@error.moddex"
+                    } else {
+                        ""
+                    };
+                    self.ui.show_exception(message, error.as_ref());
+                    crate::native_log::error!("[Mods] {error}");
+                }
             }
             self.ui.settings.settings.force_save()?;
             Ok(())
@@ -1524,7 +1717,10 @@ impl super::Application {
                     self.mods
                         .set_enabled(&name, enabled, &mut self.ui.settings.settings)?;
                 }
-                ModsCommand::Remove { name } => self.mods.remove_mod(&name)?,
+                ModsCommand::Remove { name } => {
+                    self.mods.remove_mod(&name)?;
+                    self.dispose_mod_icon(&name);
+                }
                 ModsCommand::RestoreFailed => {
                     let names = self
                         .mods
@@ -1644,6 +1840,11 @@ impl super::Application {
                         );
                         self.camera.x = position.x;
                         self.camera.y = position.y;
+                        let text = self
+                            .ui
+                            .bundle
+                            .format("viewplayer", &[player.name.as_deref().unwrap()]);
+                        self.ui.show_info_fade_duration(text, 1.0);
                     }
                 }
                 PlayerListCommand::AdminRequest {
@@ -1697,8 +1898,8 @@ impl super::Application {
                 });
                 Ok(())
             }
-            ChatCommand::SendMessage(message) => self.submit_chat_message(&message),
-            ChatCommand::PingLocation { x, y, text } => self.submit_location_ping(x, y, &text),
+            ChatCommand::SendMessage(message) => self.send_client_chat(&message),
+            ChatCommand::PingLocation { x, y, text } => self.submit_location_ping(x, y, Some(&text)),
         };
         if let Err(error) = &result {
             self.ui.chat.send_failed(error.to_string());
@@ -1708,6 +1909,7 @@ impl super::Application {
 
     fn menu_command(&mut self, command: MenuCommand) -> Result<(), Box<dyn Error>> {
         match command {
+            MenuCommand::SaveDialog(kind, command) => self.handle_save_command(kind, command)?,
             MenuCommand::MenuChoose { menu_id, option } => {
                 self.submit_menu_choice(menu_id, option)?
             }
@@ -1718,9 +1920,35 @@ impl super::Application {
                 self.submit_text_input_result(text_input_id, text.as_deref())?;
             }
             MenuCommand::SaveSchematic { name, confirmed } => {
-                self.save_mobile_schematic(name, confirmed)?;
+                self.save_selected_schematic(name, confirmed)?;
+            }
+            MenuCommand::PingLocation { map_position, text } => {
+                let icons = self.native.as_ref().unwrap().renderer.content_icons();
+                let text = mindustry::ui::format::format_icons(&text, icons);
+                self.send_pointer_ping(map_position, Some(&text))?;
             }
             MenuCommand::RunConsole(text) => self.submit_console(&text),
+            MenuCommand::Pause(confirmation) => {
+                use mindustry::ui::dialogs::{
+                    paused_dialog::PauseConfirmation, planet_dialog::PlanetCommand,
+                };
+                // Quit runs the shared exit-save callback before BaseDialog.hidden;
+                // abandon hides first, then schedules destruction of the sector cores.
+                if confirmation == PauseConfirmation::Quit {
+                    self.ui.inventory.force_hide();
+                    self.run_exit_save(true)?;
+                }
+                if self.ui.paused_dialog.close(self.logic.state.is_game(), self.net.active()) {
+                    self.with_simulation(|logic, services| {
+                        logic.set_state(mindustry::core::State::Playing, services)
+                    })?;
+                }
+                if let PauseConfirmation::Abandon(sector) = confirmation {
+                    self.handle_planet_command(PlanetCommand::AbandonSector(sector))?;
+                }
+            }
+            MenuCommand::Planet(command) => self.handle_planet_command(command)?,
+            MenuCommand::PreviewResult(result) => self.ui.show_info(result.to_string()),
             MenuCommand::MenuBuilderChoose {
                 menu_id,
                 mut result,
@@ -1822,7 +2050,7 @@ impl super::Application {
             EditorLoadTask::OpenMap(path) => self.open_editor_map_file(&path),
             EditorLoadTask::ImportMaps(files) => {
                 for path in files {
-                    if let Err(error) = self.try_import_editor_catalog_map(&path) {
+                    if let Err(error) = self.try_import_editor_catalog_map(&path, false) {
                         self.show_editor_map_error(error.as_ref());
                     }
                 }
@@ -1835,7 +2063,7 @@ impl super::Application {
             EditorLoadTask::Image(path) => self.import_editor_image(&path),
         };
         if let Err(error) = result {
-            eprintln!("[Editor] {error}");
+            crate::native_log::error!("[Editor] {error}");
             self.ui.show_error_message(format!(
                 "{}\n{error}",
                 self.ui.bundle.resolve("@editor.errorload")
@@ -1855,78 +2083,59 @@ impl super::Application {
         }
     }
 
+    fn handle_script_ui_request(&mut self, request: ScriptUiRequest) -> io::Result<()> {
+        match request {
+            ScriptUiRequest::Settings(request) => {
+                request.apply(&mut self.ui.settings);
+                Ok(())
+            }
+            ScriptUiRequest::SettingChanged { callback, value, label } => {
+                let mut scripts = self.scripts.take().unwrap();
+                let result = scripts.dispatch_setting_callback(
+                    &mut self.script_host(scripts.event_hub()),
+                    callback,
+                    value,
+                    label,
+                );
+                self.scripts = Some(scripts);
+                result
+            }
+            ScriptUiRequest::UiHotReload => {
+                let request = FileChooser::open(["msui"])
+                    .submit(&self.ui.bundle)
+                    .map_err(io::Error::other)?;
+                self.queue_native_ui_file(request, NativeUiFileRequest::UiPreview)
+            }
+        }
+    }
+
     pub(super) fn update_native_ui(&mut self) {
+        if let Some(scripts) = &self.scripts {
+            let requests = scripts.event_hub().take_ui_requests();
+            for request in requests {
+                if let Err(error) = self.handle_script_ui_request(request) {
+                    self.ui.show_exception("", &error);
+                }
+            }
+        }
         self.poll_mod_catalog();
-        let community =
-            self.ui_actions
-                .community
-                .as_ref()
-                .and_then(|fetch| match fetch.result.try_recv() {
-                    Ok(result) => Some((fetch.generation, result)),
-                    Err(mpsc::TryRecvError::Empty) => None,
-                    Err(mpsc::TryRecvError::Disconnected) => Some((
-                        fetch.generation,
-                        Err("Community server worker ended before its result".into()),
-                    )),
-                });
-        if let Some((generation, result)) = community {
-            self.ui_actions.community = None;
-            if generation == self.ui.join.generation {
-                match result {
-                    Ok(groups) => {
-                        let servers = groups
-                            .iter()
-                            .enumerate()
-                            .flat_map(|(index, group)| {
-                                group.addresses.iter().map(move |address| {
-                                    (
-                                        index,
-                                        mindustry::ui::dialogs::join_dialog::SavedServer::parse(
-                                            address,
-                                        ),
-                                    )
-                                })
-                            })
-                            .collect::<Vec<_>>();
-                        self.ui.join.community_status.clear();
-                        self.ui
-                            .join
-                            .set_community_groups(groups, &self.ui.settings.settings);
-                        for (group, server) in servers {
-                            if let Err(error) = self.start_server_ping(
-                                generation,
-                                PingTarget::Community(group),
-                                server.ip,
-                                server.port,
-                            ) {
-                                self.ui.join.community_status = error.to_string();
-                            }
-                        }
-                    }
-                    Err(error) => self.ui.join.community_status = error,
-                }
-            }
-        }
-        let mut discovery_done = false;
+        self.poll_community_catalog();
         if let Some((generation, receiver)) = &self.ui_actions.discovery {
-            for event in receiver.try_iter() {
-                match event {
-                    DiscoveryEvent::Host(host) => self.ui.join.add_local_host(*generation, host),
-                    DiscoveryEvent::Error(error) => {
-                        self.ui
-                            .join
-                            .finish_discovery(*generation, Err(error.to_string()));
-                        discovery_done = true;
+            loop {
+                match receiver.try_recv() {
+                    Ok(DiscoveryEvent::Host(host)) => {
+                        self.ui.join.add_local_host(*generation, host);
                     }
-                    DiscoveryEvent::Done => {
+                    Ok(DiscoveryEvent::Done) => {
                         self.ui.join.finish_discovery(*generation, Ok(()));
-                        discovery_done = true;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        self.ui_actions.discovery = None;
+                        break;
                     }
                 }
             }
-        }
-        if discovery_done {
-            self.ui_actions.discovery = None;
         }
         let mut ping_results = Vec::new();
         self.ui_actions
@@ -1981,7 +2190,7 @@ fn ping_server(ip: &str, port: i32) -> io::Result<Host> {
     mindustry::net::dns::ping_host_name(ip, port, &resolver)
 }
 
-fn fetch_community_servers(bleeding_edge: bool) -> Result<Vec<ServerGroup>, Box<dyn Error>> {
+fn fetch_community_servers(bleeding_edge: bool) -> Result<CommunityFetch, Box<dyn Error>> {
     let file = if bleeding_edge {
         "servers_be.json"
     } else {
@@ -1997,54 +2206,12 @@ fn fetch_community_servers(bleeding_edge: bool) -> Result<Vec<ServerGroup>, Box<
             .call()
             .and_then(|mut response| response.body_mut().read_to_string())
         {
-            Ok(text) => return parse_community_servers(&text),
+            Ok(text) => {
+                let groups = JoinDialog::parse_server_string(&text)?;
+                return Ok(CommunityFetch { text, groups });
+            }
             Err(error) => failures.push(format!("{url}: {error}")),
         }
     }
     Err(failures.join("\n").into())
-}
-
-fn parse_community_servers(text: &str) -> Result<Vec<ServerGroup>, Box<dyn Error>> {
-    let value = mindustry::io::json_reader::parse(text)?;
-    let mut groups = Vec::new();
-    for value in value
-        .as_array()
-        .ok_or("Community server catalog must be an array")?
-    {
-        let name = value.get("name").map_or(Ok(""), |name| {
-            name.as_str().ok_or("Server group name must be a string")
-        })?;
-        let prioritized = value.get("prioritized").map_or(Ok(false), |flag| {
-            flag.as_bool()
-                .ok_or("Server group priority must be a boolean")
-        })?;
-        let addresses = value
-            .get("addresses")
-            .or_else(|| value.get("address"))
-            .ok_or("Server group has no address")?;
-        let addresses = if let Some(addresses) = addresses.as_array() {
-            addresses
-                .iter()
-                .map(|address| {
-                    address
-                        .as_str()
-                        .map(str::to_owned)
-                        .ok_or("Server address must be a string")
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
-            vec![
-                addresses
-                    .as_str()
-                    .ok_or("Server address must be a string")?
-                    .to_owned(),
-            ]
-        };
-        groups.push(ServerGroup::new(name.into(), addresses, prioritized));
-    }
-    let mut random = mindustry::arc::math::Rand::default();
-    for index in (1..groups.len()).rev() {
-        groups.swap(index, random.next_int_bound(index as i32 + 1) as usize);
-    }
-    Ok(groups)
 }

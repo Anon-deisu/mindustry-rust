@@ -51,6 +51,7 @@ struct UpdateRenderState {
 }
 pub struct BlockRenderer {
     update_floors: Vec<UpdateRenderState>,
+    broken_fade: f32,
     event_cursor: usize,
     static_tiles: Vec<bool>,
     darkness_base: Option<(DarknessBase, bool)>,
@@ -70,6 +71,7 @@ impl Default for BlockRenderer {
     fn default() -> Self {
         Self {
             update_floors: Vec::new(),
+            broken_fade: 0.0,
             event_cursor: 0,
             static_tiles: Vec::new(),
             darkness_base: None,
@@ -302,6 +304,58 @@ impl BlockRenderer {
             }
         }
     }
+    /// BlockRenderer.drawDestroyed reads the actual team plan queue, not the
+    /// builder's current construction queue. The pulse continues while paused.
+    pub fn draw_destroyed(
+        &mut self,
+        world: &World,
+        game: &GameState,
+        player_team: crate::TeamId,
+        view: Viewport,
+        time: &crate::arc::util::Time,
+        active: bool,
+        draw: &mut DrawList,
+    ) {
+        self.broken_fade = Mathf::lerp_delta(
+            self.broken_fade,
+            if active { 1.0 } else { 0.0 },
+            0.1,
+            time.delta,
+        );
+        if self.broken_fade <= 0.001 {
+            return;
+        }
+        let Some(team) = game.teams.get(player_team) else {
+            return;
+        };
+        let mut bounds = view.bounds();
+        bounds.grow(TILE_SIZE * 2.0);
+        let mut area = Rect::default();
+        // Renderer.draw leaves the batch at Layer.space before drawBlocks.
+        draw.z = Layer::SPACE;
+        draw.color = Color::WHITE;
+        draw.color.a = 0.33 * self.broken_fade;
+        draw.mix = Color::WHITE;
+        draw.mix.a = 0.2 + Mathf::absin(time.global_time, 6.0, 0.2);
+        for reference in team.plans.borrow().iter() {
+            let plan = reference.borrow();
+            let block = world.resolve_block(&plan.block);
+            let x = f32::from(plan.x) * TILE_SIZE + block.offset;
+            let y = f32::from(plan.y) * TILE_SIZE + block.offset;
+            area.set_centered_square(x, y, block.size as f32 * TILE_SIZE);
+            if !bounds.overlaps(area) {
+                continue;
+            }
+            let rotation = if block.rotate {
+                f32::from(plan.rotation) * 90.0 + block.visual_rotation_offset
+            } else {
+                0.0
+            };
+            crate::world::draw::sprite(draw, block.full_icon.as_ref().unwrap(), x, y, rotation);
+        }
+        draw.reset();
+    }
+
     pub fn draw_world<R: RegionSource>(
         &mut self,
         world: &mut World,
@@ -388,10 +442,7 @@ impl BlockRenderer {
         let campaign = game.is_campaign();
         let paused = game.is_paused();
         let visible = |world: &World, build: &Building| {
-            !world
-                .defense
-                .in_fog_to(build, player_team)
-                .unwrap_or_else(|| fog.building_in_fog(build, player_team, world, rules, campaign))
+            !fog.building_in_fog(build, player_team, world, rules, campaign)
         };
         self.check_changes(world, player_team, rules, &visible);
         self.update_render(world, delta, paused, &mut |world, event| {
@@ -987,13 +1038,7 @@ impl BlockRenderer {
             let building = &world.buildings[&id];
             let block = world.resolve_block(&building.block);
             if let Some(name) = world.defense.wall_region(world, building) {
-                let rotation = if block.rotate && block.rotate_draw {
-                    building.rotation as f32 * 90.0
-                } else {
-                    0.0
-                };
-                sprite(regions, draw, &name, building.x, building.y, rotation);
-                Self::draw_team_top(building, block, regions, draw);
+                sprite(regions, draw, &name, building.x, building.y, 0.0);
             } else {
                 Self::draw_building_default(building, block, regions, draw);
             }
@@ -1148,6 +1193,16 @@ impl BlockRenderer {
         };
         sprite(regions, draw, &name, building.x, building.y, rotation);
         Self::draw_team_top(building, block, regions, draw);
+        if block.switch.is_some() && building.enabled {
+            sprite(
+                regions,
+                draw,
+                &format!("{}-on", block.name),
+                building.x,
+                building.y,
+                0.0,
+            );
+        }
     }
     pub fn draw_team_top(
         building: &Building,

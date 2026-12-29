@@ -2,27 +2,7 @@
 // Source: core/src/mindustry/io/JsonIO.java
 // Source: Arc/arc-core/src/arc/util/serialization/JsonValue.java
 use crate::{ContentId, content::ContentRegistry, ctype::ContentType};
-use serde_json::{Map, Value};
-
-/// JsonValue.get walks children in order, comparing field names without case.
-pub(super) fn field<'a>(object: &'a Map<String, Value>, name: &str) -> Option<&'a Value> {
-    object.iter().find_map(|(key, value)| {
-        key.eq_ignore_ascii_case(name).then_some(value)
-    })
-}
-
-/// JsonValue.asInt narrows longs and truncates floats, unlike a range-checked JSON cast.
-pub(super) fn as_int(value: &Value, key: &str) -> Result<i32, String> {
-    match value {
-        Value::String(text) => text.parse().map_err(|error| format!("{key}: {error}")),
-        Value::Bool(value) => Ok(i32::from(*value)),
-        Value::Number(number) => Ok(match number.as_i64() {
-            Some(long) => long as i32,
-            None => number.as_f64().unwrap() as i32,
-        }),
-        _ => Err(format!("{key} must be an integer-compatible value")),
-    }
-}
+use crate::io::json_value::{as_int, as_string, field};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub struct ItemStack {
@@ -82,13 +62,10 @@ impl ItemStack {
     ) -> Result<Self, String> {
         let object = value.as_object().ok_or("ItemStack must be a JSON object")?;
         // JsonIO's Item serializer maps null/unknown content to copper.
-        let name = match field(object, "item").ok_or("ItemStack.item is missing")? {
-            serde_json::Value::Null => None,
-            serde_json::Value::String(name) => Some(name.clone()),
-            serde_json::Value::Bool(value) => Some(value.to_string()),
-            serde_json::Value::Number(value) => Some(value.to_string()),
-            _ => return Err("ItemStack.item cannot be an object or array".into()),
-        };
+        let name = as_string(
+            field(object, "item").ok_or("ItemStack.item is missing")?,
+            "ItemStack.item",
+        )?;
         let item = name
             .as_deref()
             .and_then(|name| registry.id(ContentType::Item, name))

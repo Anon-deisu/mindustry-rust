@@ -27,15 +27,24 @@ impl EditorGestures {
         let slot = if phase == TouchPhase::Down && accepts {
             self.contacts.iter().position(Option::is_none)
         } else {
-            self.contacts.iter().position(|&contact| contact == Some(id))
+            self.contacts
+                .iter()
+                .position(|&contact| contact == Some(id))
         };
-        let Some(pointer) = slot else { return Vec::new() };
+        let Some(pointer) = slot else {
+            return Vec::new();
+        };
         match phase {
             TouchPhase::Down => self.contacts[pointer] = Some(id),
             TouchPhase::Drag => {}
             TouchPhase::Up => self.contacts[pointer] = None,
             TouchPhase::Cancel => self.contacts.fill(None),
         }
-        self.detector.handle(TouchEvent { phase, pointer, position, time_ns })
+        self.detector.handle(TouchEvent {
+            phase,
+            pointer,
+            position,
+            time_ns,
+        })
     }
 }

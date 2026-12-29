@@ -123,7 +123,10 @@ impl UnitType {
             );
         }
         if let Some(requirements) = self.get_first_requirements(requirements).as_ref() {
-            stats.add(Stat::BUILD_COST, stat_values::items(requirements.clone()));
+            stats.add(
+                Stat::BUILD_COST,
+                stat_values::required_items(requirements.clone(), true, None),
+            );
         }
         if !self.weapons.is_empty() {
             stats.add(Stat::WEAPONS, StatValue::UnitWeapons { unit: self.id });

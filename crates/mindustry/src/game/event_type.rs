@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/game/EventType.java
 pub use super::game_state::StateChangeEvent;
 use crate::{
-    ContentId, EntityId, TeamId, TilePosition,
+    ContentId, EntityId, TeamId,
     arc::math::Vec2,
     ctype::{ContentKey, ContentValue},
     entities::entity_pool::EntityHandle,
@@ -179,7 +179,7 @@ event!(MenuOptionChooseEvent {
 event!(MenuBuilderOptionChooseEvent {
     player: EntityId,
     menu_id: i32,
-    result: crate::ui::menu_builder::MenuResult
+    result: std::rc::Rc<std::cell::RefCell<crate::ui::menu_builder::MenuResult>>
 });
 event!(TextInputEvent { player: EntityId, text_input_id: i32, text: Option<String> });
 event!(PlayerChatEvent {
@@ -192,21 +192,21 @@ event!(SectorCaptureEvent {
     initial_capture: bool
 });
 event!(WithdrawEvent {
-    tile: EntityId,
-    player: EntityId,
+    tile: BuildingRef,
+    player: EntityHandle,
     item: ContentId,
     amount: i32
 });
 event!(DepositEvent {
-    tile: EntityId,
-    player: EntityId,
+    tile: BuildingRef,
+    player: EntityHandle,
     item: ContentId,
     amount: i32
 });
-event!(ConfigEvent { tile: EntityId, player: Option<EntityId>, value: Object });
+event!(ConfigEvent { tile: BuildingRef, player: Option<EntityHandle>, value: Object });
 event!(TapEvent {
-    player: Option<EntityId>,
-    tile: TilePosition
+    player: Option<EntityHandle>,
+    tile: crate::world::TileRef
 });
 event!(PickupEvent { carrier: crate::entities::unit_ref::UnitRef, unit: Option<crate::entities::unit_ref::UnitRef>, build: Option<BuildingRef> });
 event!(PayloadDropEvent { carrier: crate::entities::unit_ref::UnitRef, unit: Option<crate::entities::unit_ref::UnitRef>, build: Option<BuildingRef> });
@@ -226,11 +226,15 @@ event!(ResearchEvent {
 });
 event!(BlockBuildBeginEvent { tile: crate::world::TileRef, team: TeamId, unit: Option<crate::entities::unit_ref::UnitRef>, breaking: bool });
 event!(BlockBuildEndEvent { tile: crate::world::TileRef, team: TeamId, unit: Option<crate::entities::unit_ref::UnitRef>, breaking: bool, config: Object });
-event!(BuildRotateEvent { build: EntityId, unit: Option<EntityId>, previous: i32 });
+event!(BuildRotateEvent {
+    build: BuildingRef,
+    unit: Option<crate::entities::unit_ref::UnitRef>,
+    previous: i32
+});
 event!(BuildSelectEvent {
-    tile: TilePosition,
+    tile: crate::world::TileRef,
     team: TeamId,
-    builder: EntityId,
+    builder: crate::entities::unit_ref::UnitRef,
     breaking: bool
 });
 event!(BlockDestroyEvent {
@@ -307,14 +311,14 @@ reusable_event!(TileChangeEvent {
     tile: crate::world::TileRef
 });
 reusable_event!(TileFloorChangeEvent {
-    tile: TilePosition,
-    previous: ContentId,
-    floor: ContentId
+    tile: crate::world::TileRef,
+    previous: crate::ctype::ContentRef,
+    floor: crate::ctype::ContentRef
 });
 reusable_event!(TileOverlayChangeEvent {
-    tile: TilePosition,
-    previous: ContentId,
-    overlay: ContentId
+    tile: crate::world::TileRef,
+    previous: crate::ctype::ContentRef,
+    overlay: crate::ctype::ContentRef
 });
 reusable_event!(BuildTeamChangeEvent {
     previous: TeamId,

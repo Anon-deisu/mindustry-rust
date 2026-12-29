@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/entities/Damage.java
 use crate::{
-    EntityId, TeamId,
+    TeamId,
+    world::BuildingRef,
     arc::{
         math::{Mathf, Point2},
         structs::IntFloatMap,
@@ -26,9 +27,9 @@ pub fn calculate_damage(distance: f32, radius: f32, damage: f32) -> f32 {
 }
 
 /// A snapshot of the fields used by the original tile explosion algorithm.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ExplosionBuilding {
-    pub id: EntityId,
+    pub reference: BuildingRef,
     pub team: TeamId,
     pub size: i32,
     pub health: f32,
@@ -39,7 +40,7 @@ pub trait TileDamageWorld {
     fn building_at(&self, x: i32, y: i32) -> Option<ExplosionBuilding>;
     fn damage_building(
         &mut self,
-        building: EntityId,
+        building: &BuildingRef,
         source: Option<crate::entities::entity_pool::EntityHandle>,
         team: Option<TeamId>,
         damage: f32,
@@ -62,7 +63,7 @@ pub fn tile_damage(
     if let Some(building) = world.building_at(x, y) {
         if Some(building.team) != team && building.size > 1 && building.health > damage {
             world.damage_building(
-                building.id,
+                &building.reference,
                 source,
                 team,
                 damage * (building.size as f32).min(base_radius * 0.4),
@@ -121,7 +122,7 @@ pub fn tile_damage(
         let x = Point2::x(entry.key) as i32;
         let y = Point2::y(entry.key) as i32;
         if let Some(building) = world.building_at(x, y) {
-            world.damage_building(building.id, source.clone(), team, entry.value)?;
+            world.damage_building(&building.reference, source.clone(), team, entry.value)?;
         }
     }
     Ok(())
@@ -144,7 +145,7 @@ pub fn complete_damage(
                 if (team.is_none() || Some(building.team) != team)
                     && dx * dx + dy * dy <= radius_tiles * radius_tiles
                 {
-                    world.damage_building(building.id, None, team, damage)?;
+                    world.damage_building(&building.reference, None, team, damage)?;
                 }
             }
         }

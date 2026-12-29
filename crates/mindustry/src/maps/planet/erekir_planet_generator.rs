@@ -465,8 +465,8 @@ impl ErekirPlanetGenerator {
             },
         )?;
         BasicGenerator::median(world, combat, access, frame, 2, 0.6, Some(&arkycite_floor))?;
-        BasicGenerator::blend(world, &arkycite_floor, &arkyic_stone, 4.0);
-        BasicGenerator::blend(world, &slag, &yellow_stone_plates, 4.0);
+        BasicGenerator::blend(world, access, frame, &arkycite_floor, &arkyic_stone, 4.0)?;
+        BasicGenerator::blend(world, access, frame, &slag, &yellow_stone_plates, 4.0)?;
         BasicGenerator::distort(world, combat, access, frame, 10.0, 12.0, &noise)?;
         BasicGenerator::distort(world, combat, access, frame, 5.0, 7.0, &noise)?;
         BasicGenerator::median(world, combat, access, frame, 2, 0.6, Some(&arkycite_floor))?;
@@ -537,9 +537,9 @@ impl ErekirPlanetGenerator {
             },
         )?;
         BasicGenerator::inverse_flood_fill(world, combat, access, frame, (spawn_x, spawn_y))?;
-        BasicGenerator::blend(world, &red_stone_wall, &dense_red_stone, 4.0);
+        BasicGenerator::blend(world, access, frame, &red_stone_wall, &dense_red_stone, 4.0)?;
         BasicGenerator::erase(world, combat, access, frame, end_x, end_y, 6)?;
-        world.set_overlay_ref_with_context(end_x, end_y, spawn.clone(), access, frame);
+        world.set_overlay_ref_with_context(end_x, end_y, spawn.clone(), access, frame)?;
 
         BasicGenerator::pass(
             world,
@@ -636,8 +636,7 @@ impl ErekirPlanetGenerator {
             combat,
             access,
             frame,
-            &mut self.base.rand,
-            |world, _, x, y, tile, combat, access, frame| {
+            |world, x, y, tile, combat, access, frame| {
                 if world.floor(&tile.overlay).unwrap().wall_ore
                     || world.resolve_block(&tile.block).item_drop.is_some()
                     || (tile.block == air && tile.overlay != air)
@@ -677,7 +676,7 @@ impl ErekirPlanetGenerator {
                         rhyolite_vent.clone(),
                         access,
                         frame,
-                    );
+                    )?;
                 }
             }
         }
@@ -734,7 +733,7 @@ impl ErekirPlanetGenerator {
                             vent.clone(),
                             access,
                             frame,
-                        );
+                        )?;
                     }
                     let radius = self.base.rand.random_int(6, 14);
                     let radius_squared = radius * radius;
@@ -774,7 +773,7 @@ impl ErekirPlanetGenerator {
                                             target.clone(),
                                             access,
                                             frame,
-                                        );
+                                        )?;
                                         if world
                                             .resolve_block(&world.tiles.getn(rx, ry).block)
                                             .is_static()
@@ -802,7 +801,7 @@ impl ErekirPlanetGenerator {
                     .has_surface(world.resolve_block(&tile.floor))
             {
                 let (x, y) = (tile.x as i32, tile.y as i32);
-                world.set_overlay_ref_with_context(x, y, air.clone(), access, frame);
+                world.set_overlay_ref_with_context(x, y, air.clone(), access, frame)?;
             }
         }
         BasicGenerator::decoration(world, combat, access, frame, &mut self.base.rand, 0.017)?;

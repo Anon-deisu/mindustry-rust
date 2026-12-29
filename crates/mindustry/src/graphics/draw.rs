@@ -317,6 +317,7 @@ pub struct PayloadDrawState {
     text_integer_positions: bool,
     text_markup: bool,
     drown_mix: Option<Color>,
+    control_selection: super::overlay_renderer::ControlSelection,
 }
 impl PayloadDrawState {
     pub fn capture(draw: &DrawList) -> Self {
@@ -332,6 +333,7 @@ impl PayloadDrawState {
             text_integer_positions: draw.text_integer_positions,
             text_markup: draw.text_markup,
             drown_mix: draw.drown_mix,
+            control_selection: draw.control_selection.clone(),
         }
     }
     pub fn draw_list(&self) -> DrawList {
@@ -351,6 +353,7 @@ impl PayloadDrawState {
         draw.text_integer_positions = self.text_integer_positions;
         draw.text_markup = self.text_markup;
         draw.drown_mix = self.drown_mix;
+        draw.control_selection = self.control_selection.clone();
     }
 }
 #[derive(Clone, Debug)]
@@ -410,9 +413,11 @@ pub struct DrawList {
     /// UI.loadSync enables integer glyph geometry; world font helpers opt out.
     pub text_integer_positions: bool,
     pub text_markup: bool,
+    pub cursor: crate::arc::scene::event::CursorHit,
     /// UnitType.applyColor's drowning tint, resolved from the live floor once
     /// per unit and consumed by every body/weapon/part pass.
     pub drown_mix: Option<Color>,
+    pub(crate) control_selection: super::overlay_renderer::ControlSelection,
     part_effects: PartEffectPass,
     transform_stack: Vec<Mat>,
     z_transform: Option<ZTransform>,
@@ -443,7 +448,9 @@ impl Default for DrawList {
             transform: Mat::new(),
             text_integer_positions: true,
             text_markup: true,
+            cursor: Default::default(),
             drown_mix: None,
+            control_selection: Default::default(),
             part_effects: PartEffectPass::default(),
             transform_stack: Vec::new(),
             z_transform: None,
@@ -732,10 +739,15 @@ impl DrawList {
             fit: true,
         });
     }
+    pub fn cursor_hit(&mut self, rect: [f32; 4], cursor: crate::ui::fonts::Cursor) {
+        self.cursor.enter(rect, self.transform, cursor);
+    }
     pub fn push_clip(&mut self, rect: [f32; 4]) {
+        self.cursor.push_clip(rect, self.transform);
         self.push(Primitive::PushClip(rect));
     }
     pub fn pop_clip(&mut self) {
+        self.cursor.pop_clip();
         self.push(Primitive::PopClip);
     }
     pub fn text(

@@ -254,24 +254,7 @@ pub fn closest(name: &str) -> Option<&'static Command> {
     result.filter(|command| command.name != "yes")
 }
 
-pub fn capitalize(name: &str) -> String {
-    let mut result = String::with_capacity(name.len());
-    let mut next = true;
-    for ch in name.chars() {
-        let separator = matches!(ch, '_' | '-');
-        if separator {
-            result.push(' ');
-        } else if next {
-            let mut upper = ch.to_uppercase();
-            let first = upper.next().unwrap();
-            result.push(if upper.next().is_none() { first } else { ch });
-        } else {
-            result.push(ch);
-        }
-        next = separator;
-    }
-    result
-}
+pub use mindustry::arc::util::strings::capitalize;
 
 fn levenshtein(left: &str, right: &str) -> usize {
     let right: Vec<_> = right.encode_utf16().collect();

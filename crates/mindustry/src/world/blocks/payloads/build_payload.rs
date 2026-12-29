@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/world/blocks/payloads/BuildPayload.java
+// Source: core/src/mindustry/world/blocks/ConstructBlock.java (ConstructBuild)
 use crate::{
     ContentId, EntityId, TeamId,
     core::World,
@@ -290,6 +291,15 @@ impl BuildPayload {
             || world.defense.turrets.handles(&self.build.block)
     }
     pub(crate) fn initialize_transfer_state(&mut self, world: &World) {
+        if self.construction.is_none()
+            && world.resolve_block(&self.build.block).subclass.as_deref() == Some("ConstructBlock")
+        {
+            self.construction = Some(Box::new(
+                crate::world::blocks::construct_block::ConstructState::new(
+                    world.block_ref(crate::content::Blocks::AIR),
+                ),
+            ));
+        }
         if self.production.is_none() {
             self.production = world
                 .production
@@ -321,6 +331,15 @@ impl BuildPayload {
             ));
         }
         if let Some(state) = &self.logistics {
+            if let LogisticsState::LaunchPad(state) = state.as_ref() {
+                let config = world.logistics.definition(&self.build.block).unwrap();
+                let crate::world::blocks::distribution::runtime::LogisticsBlock::LaunchPad(config) =
+                    &*config
+                else {
+                    unreachable!()
+                };
+                return Ok(state.should_consume(config));
+            }
             return Ok(state.should_consume(&self.build));
         }
         if let Some(state) = &self.payloads {

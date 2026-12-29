@@ -60,7 +60,7 @@ pub fn read_filters(
         // Both the map loader and MapInfoDialog use Maps.readFilters. Pasting
         // through JsonIO directly instead reports the error to the editor.
         decode_filters(serialized, registry).or_else(|error| {
-            eprintln!("[Maps] {error}");
+            crate::arc::util::log::error!("[Maps] {error}");
             read_filters("", world, registry)
         })
     }

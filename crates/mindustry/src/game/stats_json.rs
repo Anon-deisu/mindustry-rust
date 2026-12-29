@@ -1,11 +1,12 @@
 // Source: core/src/mindustry/game/GameStats.java
 // Source: core/src/mindustry/game/CampaignStats.java
 // Source: core/src/mindustry/io/JsonIO.java
-use super::{CampaignStats, GameStats};
+use super::{CampaignStats, GameStats, json_fields::{JsonField, read_block}};
 use crate::{
     ContentId,
     content::ContentRegistry,
     ctype::{ContentRef, ContentType},
+    io::json_value::as_int,
     world::BlockStore,
 };
 use serde_json::{Map, Value};
@@ -16,15 +17,23 @@ macro_rules! stats_json {
         impl $type {
             pub fn to_json(&self, registry:&ContentRegistry, blocks:&BlockStore)->Result<Value,String>{
                 let mut object=Map::new();
-                $(object.insert($scalar_name.into(),self.$scalar.into());)*
-                $(object.insert($map_name.into(),write_map(&self.$map,$kind,registry)?);)*
-                $(object.insert($block_map_name.into(),write_block_map(&self.$block_map,blocks));)*
+                // Arc Json.writeFields compares each field to the default prototype.
+                // ObjectIntMap.equals distinguishes an empty map from a stored zero.
+                $(if self.$scalar != 0 {
+                    object.insert($scalar_name.into(), self.$scalar.into());
+                })*
+                $(if !self.$map.is_empty() {
+                    object.insert($map_name.into(), write_map(&self.$map, $kind, registry)?);
+                })*
+                $(if !self.$block_map.is_empty() {
+                    object.insert($block_map_name.into(), write_block_map(&self.$block_map, blocks));
+                })*
                 Ok(Value::Object(object))
             }
             pub fn from_json(value:&Value,registry:&ContentRegistry)->Result<Self,String>{
                 let object=value.as_object().ok_or(concat!(stringify!($type)," must be an object"))?;
                 let mut output=Self::default();
-                $(if let Some(value)=object.get($scalar_name){output.$scalar=serde_json::from_value(value.clone()).map_err(|error|error.to_string())?;})*
+                $(if let Some(value)=object.get($scalar_name){output.$scalar=JsonField::read(value,$scalar_name)?;})*
                 $(if let Some(value)=object.get($map_name){output.$map=read_map(value,$kind,registry)?;})*
                 $(if let Some(value)=object.get($block_map_name){output.$block_map=read_block_map(value,registry)?;})*
                 Ok(output)
@@ -70,10 +79,7 @@ fn read_map(
         .iter()
         .map(|(name, value)| {
             let id = registry.id(kind, name).unwrap_or(0);
-            Ok((
-                id,
-                serde_json::from_value(value.clone()).map_err(|error| error.to_string())?,
-            ))
+            Ok((id, as_int(value, name)?))
         })
         .collect()
 }
@@ -94,22 +100,6 @@ fn read_block_map(
         .as_object()
         .ok_or("Content statistics must be an object")?
         .iter()
-        .map(|(name, value)| {
-            // JsonIO's Block serializer resolves the current name, then the
-            // original save fallback table, and finally Blocks.air.
-            let id = registry
-                .id(ContentType::Block, name)
-                .or_else(|| {
-                    registry.id(
-                        ContentType::Block,
-                        crate::io::save_file_reader::map_fallback(name),
-                    )
-                })
-                .unwrap_or(0);
-            Ok((
-                registry.block_reference(id),
-                serde_json::from_value(value.clone()).map_err(|error| error.to_string())?,
-            ))
-        })
+        .map(|(name, value)| Ok((read_block(registry, name), as_int(value, name)?)))
         .collect()
 }

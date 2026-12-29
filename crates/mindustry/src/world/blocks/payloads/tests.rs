@@ -266,7 +266,7 @@ fn carried_conduit_updates_liquid_and_timer_without_a_tile_outlet() {
 #[test]
 fn block_snapshot_keeps_conveyor_links_steps_and_manual_router_control() {
     use crate::io::{
-        building_sync::read_building_sync, map_io::MapEntityContext, save_version::ContentHeader,
+        building_sync::read_building_sync, entity_save::EntityReader, save_version::ContentHeader,
     };
     for router in [false, true] {
         with_frame(|world, units, _, frame| {
@@ -306,7 +306,11 @@ fn block_snapshot_keeps_conveyor_links_steps_and_manual_router_control() {
                 router.matches = true;
             }
             let mut bytes = Vec::new();
-            world.buildings[&id].write_base(&mut bytes, false).unwrap();
+            world.buildings[&id]
+                .write_base(&mut bytes, false, world, |disabler| {
+                    world.resolve_building_ref(units, disabler, None)
+                })
+                .unwrap();
             bytes.extend(12.5f32.to_be_bytes());
             bytes.extend(270.0f32.to_be_bytes());
             bytes.push(0);
@@ -317,25 +321,16 @@ fn block_snapshot_keeps_conveyor_links_steps_and_manual_router_control() {
                 entries: Vec::new(),
                 mapped: None,
             };
-            let rules = &frame.state.rules;
-            let mut entities = MapEntityContext {
-                units,
-                rules,
-                header: &header,
+            let mut reader = EntityReader {
                 time: world.time,
-                read_buildings: None,
+                world,
+                units,
+                registry: frame.services.registry,
+                frame,
+                header: &header,
             };
             let mut input = bytes.as_slice();
-            read_building_sync(
-                &mut input,
-                world,
-                frame.services.registry,
-                &header,
-                rules,
-                id,
-                Some(&mut entities),
-            )
-            .unwrap();
+            read_building_sync(&mut input, &mut reader, id).unwrap();
             assert!(input.is_empty());
             let state = &world.payloads.states[&id];
             let belt = state.conveyor();
@@ -410,7 +405,7 @@ fn legacy_router_read_keeps_revision_one_fields_on_an_existing_building() {
 fn assembler_snapshot_updates_inventory_in_place_and_keeps_module_links() {
     use crate::{
         io::{
-            building_sync::read_building_sync, map_io::MapEntityContext,
+            building_sync::read_building_sync, entity_save::EntityReader,
             save_version::ContentHeader,
         },
         world::blocks::units::UnitAssembler,
@@ -456,25 +451,22 @@ fn assembler_snapshot_updates_inventory_in_place_and_keeps_module_links() {
         state.last_change = 53;
         let mut registry = crate::content::ContentRegistry::new();
         for name in ["air", "assembler", "module"] {
-            registry
+            let id = registry
                 .register(crate::ctype::ContentType::Block, name)
                 .unwrap();
+            registry.bind_block(world.block_ref(id));
         }
         let header = ContentHeader {
             entries: vec![],
             mapped: None,
         };
-        let rules = &frame.state.rules;
-        let mut entities = MapEntityContext {
-            units,
-            rules,
-            header: &header,
-            time: world.time,
-            read_buildings: None,
-        };
         for id in [holder.id(), module.id()] {
             let mut bytes = Vec::new();
-            world.buildings[&id].write_base(&mut bytes, false).unwrap();
+            world.buildings[&id]
+                .write_base(&mut bytes, false, world, |disabler| {
+                    world.resolve_building_ref(units, disabler, None)
+                })
+                .unwrap();
             // PayloadBlockBuild: offset, rotation, no incoming payload.
             for v in [1.0f32, 2.0, 90.0] {
                 bytes.extend(v.to_be_bytes());
@@ -493,16 +485,15 @@ fn assembler_snapshot_updates_inventory_in_place_and_keeps_module_links() {
                 bytes.extend(56f32.to_be_bytes());
             }
             let mut input = bytes.as_slice();
-            read_building_sync(
-                &mut input,
+            let mut reader = EntityReader {
+                time: world.time,
                 world,
-                &registry,
-                &header,
-                rules,
-                id,
-                Some(&mut entities),
-            )
-            .unwrap();
+                units,
+                frame,
+                registry: &registry,
+                header: &header,
+            };
+            read_building_sync(&mut input, &mut reader, id).unwrap();
             assert!(input.is_empty());
         }
         let PayloadState::Units(UnitState::Assembler(state)) = &world.payloads.states[&holder.id()]

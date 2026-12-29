@@ -6,7 +6,7 @@ use crate::{
     maps::sector_submissions::SectorSubmissions,
     type_::{Planet, SectorPreset},
 };
-use std::{io, path::Path};
+use std::io;
 #[derive(Clone, Debug)]
 pub struct SectorPresets {
     pub all: Vec<SectorPreset>,
@@ -62,7 +62,7 @@ impl SectorPresets {
     pub fn load(
         registry: &mut ContentRegistry,
         planets: &mut [Planet],
-        assets: Option<&Path>,
+        assets: Option<&crate::core::FileTree>,
         build: i32,
         bundle: Option<&crate::ui::Bundle>,
     ) -> io::Result<Self> {

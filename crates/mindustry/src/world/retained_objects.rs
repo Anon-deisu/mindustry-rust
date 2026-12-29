@@ -108,6 +108,7 @@ const PRODUCER_REQUIREMENTS_CACHE: u8 = 12;
 const PAYLOAD_SEQUENCE: u8 = 13;
 const CONSUMER: u8 = 14;
 const BLOCK_PLAN: u8 = 15;
+const UNIT_GROUP: u8 = 16;
 
 fn scan_consumer(g: &mut Graph, owner: Node, consumer: &crate::world::consumers::ConsumerRef) {
     use crate::world::consumers::Consumer;
@@ -161,6 +162,16 @@ fn scan_payload_requirement(stack: &crate::type_::PayloadStack, g: &mut Graph, o
 fn scan_stat_value(g: &mut Graph, owner: Node, value: &crate::world::meta::StatValue) {
     use crate::world::meta::{SpeedBoosterLiquids, StatValue};
     match value {
+        StatValue::ItemFilter { consumer, .. }
+        | StatValue::ItemEfficiency { consumer, .. }
+        | StatValue::LiquidFilter { consumer, .. }
+        | StatValue::LiquidEfficiency { consumer, .. } => scan_consumer(g, owner, consumer),
+        StatValue::RequiredPayload { stack } => {
+            let node = Node::Shared(REQUIREMENT_STACK, stack.allocation_id());
+            if g.shared(owner, node, stack.reference_count()) {
+                scan_payload_requirement(&stack.borrow(), g, node);
+            }
+        }
         StatValue::RequiredItems { stacks, .. } | StatValue::ItemBoosters { stacks, .. } => {
             scan_requirement_array(g, owner, stacks, |_, _, _| {});
         }
@@ -404,6 +415,9 @@ fn scan_building(g: &mut Graph, build: &Building) {
     for other in &build.proximity {
         g.building(node, other);
     }
+    if let Some(disabler) = &build.last_disabler {
+        g.building(node, disabler);
+    }
     if let Some(power) = &build.power {
         g.ownership(node, Node::PowerGraph(power.graph));
     }
@@ -411,9 +425,8 @@ fn scan_building(g: &mut Graph, build: &Building) {
 fn scan_unit(g: &mut Graph, unit: &Unit) {
     let node = Node::Unit(unit.object_id);
     g.object(node, unit.reference.reference_count());
-    if let Some(power) = &unit.payload_power {
-        g.ownership(node, Node::PowerGraph(power.id()));
-        scan_power_graph(g, power);
+    if let Some(id) = unit.payload_power {
+        g.ownership(node, Node::PowerGraph(id));
     }
     for floor in unit
         .last_drown_floor
@@ -436,6 +449,12 @@ fn scan_unit(g: &mut Graph, unit: &Unit) {
         .flatten()
     {
         g.building(node, build);
+    }
+    for segment in [&unit.parent_segment, &unit.child_segment, &unit.head_segment]
+        .into_iter()
+        .flatten()
+    {
+        g.unit(node, segment);
     }
     use crate::entities::units::unit_controller::UnitControllerKind;
     match &unit.controller {
@@ -865,6 +884,14 @@ fn scan_controller(g: &mut Graph, node: Node, controller: &crate::ai::types::Con
         }
         ControllerState::Command(ai) => {
             scan_ai_targets(g, node, &ai.base);
+            if let Some(group) = &ai.group {
+                let shared = Node::Shared(UNIT_GROUP, Rc::as_ptr(group) as usize);
+                if g.shared(node, shared, Rc::strong_count(group)) {
+                    for member in &group.borrow().units {
+                        g.unit(shared, member);
+                    }
+                }
+            }
             if let Some(building) = &ai.target_build {
                 g.building(node, building);
             }
@@ -980,9 +1007,8 @@ fn root_active_building_power(g: &mut Graph, building: &Building) {
     }
 }
 fn root_active_unit_power(g: &mut Graph, unit: &Unit) {
-    if let Some(power) = &unit.payload_power {
-        scan_power_graph(g, power);
-        g.root(Node::PowerGraph(power.id()));
+    if let Some(id) = unit.payload_power {
+        g.root(Node::PowerGraph(id));
     }
     for payload in &unit.payloads {
         root_active_payload_power(g, payload);
@@ -1003,15 +1029,6 @@ fn root_active_payload_state_power(g: &mut Graph, state: &PayloadState) {
     for slot in PayloadSlot::ALL {
         if let Some(payload) = state.payload_in_slot(slot) {
             root_active_payload_power(g, payload);
-        }
-    }
-}
-fn preserve_unit_power(world: &mut World, live: &BTreeSet<Node>, unit: &mut Unit) {
-    if let Some(power) = unit.payload_power.take() {
-        if live.contains(&Node::PowerGraph(power.id())) {
-            // A rooted Building can retain its original graph after the Unit
-            // owner dies. Move the same graph body, never clear its member lists.
-            world.logistics.retired_graphs.insert(power.id(), power);
         }
     }
 }
@@ -1244,7 +1261,6 @@ pub(crate) fn collect(world: &mut World, units: &mut UnitWorld) {
     }
     for object in dead_units {
         let mut unit = units.retired_units.remove(&object).unwrap();
-        preserve_unit_power(world, &live, &mut unit);
         for payload in unit.payloads.drain(..) {
             preserve_children(world, units, &live, payload);
         }
@@ -1259,7 +1275,6 @@ pub(crate) fn collect(world: &mut World, units: &mut UnitWorld) {
         {
             units.ai.controllers.remove(&proxy.unit.id);
         }
-        preserve_unit_power(world, &live, &mut proxy.unit);
         for payload in proxy.unit.payloads.drain(..) {
             preserve_children(world, units, &live, payload);
         }
@@ -1321,7 +1336,6 @@ fn preserve_children(
             if live.contains(&Node::Unit(payload.unit.object_id)) {
                 units.retain_removed_with_controller(*payload.unit, payload.controller_state);
             } else {
-                preserve_unit_power(world, live, &mut payload.unit);
                 for child in payload.unit.payloads.drain(..) {
                     preserve_children(world, units, live, child);
                 }

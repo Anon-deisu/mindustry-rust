@@ -626,18 +626,10 @@ impl Drawf {
         draw.reset();
     }
     pub fn dash_circle(draw: &mut DrawList, x: f32, y: f32, radius: f32, color: Color) {
-        let mut sides = 10 + (radius * 0.6) as i32;
-        if sides % 2 == 1 {
-            sides += 1;
-        }
         for (stroke, c) in [(3.0, Pal::GRAY), (1.0, color)] {
             draw.stroke = stroke;
             draw.color = c;
-            for i in (0..sides).step_by(2) {
-                let a = trns(360.0 / sides as f32 * i as f32 + 90.0, radius);
-                let b = trns(360.0 / sides as f32 * (i + 1) as f32 + 90.0, radius);
-                draw.line([x + a[0], y + a[1]], [x + b[0], y + b[1]]);
-            }
+            dash_circle_lines(draw, x, y, radius);
         }
         draw.reset();
     }
@@ -871,7 +863,19 @@ pub(crate) fn line_poly(
 fn line_square(draw: &mut DrawList, x: f32, y: f32, radius: f32, rotation: f32) {
     line_poly(draw, x, y, 4, radius, rotation - 45.0);
 }
-fn axis_square(draw: &mut DrawList, x: f32, y: f32, radius: f32) {
+// Source: Arc/arc-core/src/arc/graphics/g2d/Lines.java (dashCircle)
+pub(crate) fn dash_circle_lines(draw: &mut DrawList, x: f32, y: f32, radius: f32) {
+    let mut sides = 10 + (radius * 0.6) as i32;
+    if sides % 2 == 1 {
+        sides += 1;
+    }
+    for i in (0..sides).step_by(2) {
+        let a = trns(360.0 / sides as f32 * i as f32 + 90.0, radius);
+        let b = trns(360.0 / sides as f32 * (i + 1) as f32 + 90.0, radius);
+        draw.line([x + a[0], y + a[1]], [x + b[0], y + b[1]]);
+    }
+}
+pub(crate) fn axis_square(draw: &mut DrawList, x: f32, y: f32, radius: f32) {
     let x = x - radius;
     let y = y - radius;
     let size = radius * 2.0;

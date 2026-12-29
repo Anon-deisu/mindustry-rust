@@ -189,25 +189,11 @@ pub(super) fn init_build_turret(
     config.base.init(block);
     block.initialize_content(&world.items, &world.liquids, false);
 
-    // Vanilla definitions may already own their proxy. A declaration's
-    // editable unitType field must never redirect writes to another UnitType.
     let name = format!("turret-unit-{}", block.name);
-    if let Some(id) = registry.id(ContentType::Unit, &name) {
-        let unit = units.canonical_unit_type_mut(id)?;
-        if !unit.internal {
-            return Err(format!("Duplicate BuildTurret unit '{name}'"));
-        }
-        if config.elevation < 0.0 {
-            config.elevation = block.size as f32 / 2.0;
-        }
-        config.unit_type = Some(id);
-        config.after_patch(unit);
-    } else {
-        let id = registry
-            .register(ContentType::Unit, &name)
-            .map_err(|e| e.to_string())?;
-        let unit = config.init_after_block(block, id);
-        units.unit_types.insert(id, std::sync::Arc::new(unit));
-    }
+    let id = registry
+        .register(ContentType::Unit, &name)
+        .map_err(|e| e.to_string())?;
+    let unit = config.init_after_block(block, id);
+    units.unit_types.insert(id, std::sync::Arc::new(unit));
     Ok(true)
 }

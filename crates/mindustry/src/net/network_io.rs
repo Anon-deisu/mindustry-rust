@@ -7,7 +7,11 @@ use crate::{
         type_io::array_length,
     },
 };
-use std::io::{self, Read, Write};
+use std::{
+    fs,
+    io::{self, Read, Write},
+    path::PathBuf,
+};
 
 pub fn write_required_assets<W: Write>(
     output: &mut Writes<W>,
@@ -29,11 +33,12 @@ pub fn read_required_assets<R: Read>(input: &mut Reads<R>) -> io::Result<Vec<[u8
     }
     Ok(hashes)
 }
-pub fn write_assets<W: Write>(output: &mut Writes<W>, assets: &[Vec<u8>]) -> io::Result<()> {
-    output.write_i32(assets.len() as i32)?;
-    for bytes in assets {
+pub fn write_assets<W: Write>(output: &mut Writes<W>, files: &[PathBuf]) -> io::Result<()> {
+    output.write_i32(files.len() as i32)?;
+    for file in files {
+        let bytes = fs::read(file)?;
         output.write_i32(bytes.len() as i32)?;
-        output.write_all(bytes)?;
+        output.write_all(&bytes)?;
     }
     Ok(())
 }

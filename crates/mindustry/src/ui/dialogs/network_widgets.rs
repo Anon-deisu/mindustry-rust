@@ -1,13 +1,176 @@
 // Source: core/src/mindustry/ui/dialogs/BaseDialog.java
 //! Shared native drawing/layout of the network and mod dialog leaves.
 use crate::{
+    arc::scene::ui::{
+        text_field::{
+            TextField, TextFieldCommand, TextFieldFocusTarget, TextFieldInput, TextFieldStyle,
+            next_focus,
+        },
+        tooltip::{Tooltip, TooltipTarget},
+    },
     graphics::draw::{DrawList, FontKind, align},
     ui::{
-        Bundle, Styles,
-        element::{Bounds, WHITE, rgba},
+        Bundle, Styles, UiAction, UiInput,
+        element::{Bounds, TextMetrics, WHITE, rgba},
         fonts::{icon_code, icon_font},
+        menu_builder::MenuAssetSource,
     },
 };
+use std::{collections::HashMap, io, time::{Duration, Instant}};
+
+/// Each dialog owns its Arc fields, including clipboard identity and IME composition.
+pub(super) struct DialogFields<const N: usize> {
+    pub fields: [TextField; N],
+    last_click: Option<(usize, Instant, u32)>,
+}
+
+#[derive(Default)]
+pub(super) struct FieldChanges {
+    pub actions: Vec<UiAction>,
+    pub changed: Option<(usize, String)>,
+    pub enter: Option<usize>,
+}
+
+impl<const N: usize> DialogFields<N> {
+    pub fn new(lengths: [usize; N]) -> Self {
+        Self {
+            fields: lengths.map(|length| {
+                let mut field = TextField::default();
+                field.max_length = length;
+                field
+            }),
+            last_click: None,
+        }
+    }
+
+    pub fn prepare(
+        &mut self,
+        index: usize,
+        text: &str,
+        bounds: Bounds,
+        scale: f32,
+        mobile: bool,
+        metrics: &impl TextMetrics,
+    ) {
+        let field = &mut self.fields[index];
+        field.scale = scale;
+        field.mobile = mobile;
+        if field.composition.is_none() {
+            field.set_text(text, metrics);
+        }
+        field.set_bounds(bounds, metrics);
+    }
+
+    pub fn focus_id(&self, active: &[usize]) -> Option<u64> {
+        active.iter()
+            .map(|&index| &self.fields[index])
+            .find(|field| field.focused())
+            .map(TextField::instance_id)
+    }
+
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        for field in &mut self.fields {
+            field.cancel_native_repeat(field_id);
+        }
+    }
+
+    pub fn input(
+        &mut self,
+        active: &[usize],
+        target: Option<usize>,
+        pointer: [f32; 2],
+        event: &UiInput,
+        metrics: &impl TextMetrics,
+    ) -> io::Result<FieldChanges> {
+        if matches!(event, UiInput::PointerDown) {
+            for (id, field) in self.fields.iter_mut().enumerate() {
+                if Some(id) != target {
+                    field.text_input(&TextFieldInput::ImeCancel, metrics);
+                    field.set_focused(false);
+                } else {
+                    field.input(&UiInput::PointerMoved { x: pointer[0], y: pointer[1] }, metrics);
+                    field.set_focused(true);
+                }
+            }
+        }
+        let mut output = FieldChanges::default();
+        let Some(index) = active.iter().copied().find(|&i| self.fields[i].focused()) else {
+            return Ok(output);
+        };
+        let field = &mut self.fields[index];
+        let response = field.input(event, metrics);
+        if matches!(event, UiInput::PointerUp) && response.handled && target == Some(index) {
+            let now = Instant::now();
+            let count = match self.last_click {
+                Some((previous, last, count))
+                    if previous == index && now - last <= Duration::from_millis(400) => count + 1,
+                _ => 1,
+            };
+            self.last_click = Some((index, now, count));
+            field.text_input(&TextFieldInput::PointerClick { count }, metrics);
+        }
+        if response.changed {
+            let text = field.text().map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            output.changed = Some((index, text));
+        }
+        for command in response.commands {
+            match command {
+                TextFieldCommand::Typed(10 | 13) => output.enter = Some(index),
+                TextFieldCommand::Typed(_) => {}
+                TextFieldCommand::TraverseFocus { backwards } => {
+                    let fields: Vec<_> = active.iter().map(|&id| {
+                        let field = &self.fields[id];
+                        TextFieldFocusTarget {
+                            id,
+                            position: [field.bounds.x, field.bounds.y],
+                            visible: true,
+                            disabled: field.disabled,
+                            focus_traversal: field.focus_traversal,
+                        }
+                    }).collect();
+                    let b = self.fields[index].bounds;
+                    if let Some(next) = next_focus(index, [b.x, b.y], &fields, backwards) {
+                        self.fields[index].set_focused(false);
+                        self.fields[next].set_focused(true);
+                    } else {
+                        output.actions.push(UiAction::TextFieldCommand(
+                            TextFieldCommand::OnscreenKeyboard(false),
+                        ));
+                    }
+                }
+                command => output.actions.push(UiAction::TextFieldCommand(command)),
+            }
+        }
+        Ok(output)
+    }
+
+    pub fn draw(
+        &mut self,
+        index: usize,
+        list: &mut DrawList,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+    ) {
+        let field = &mut self.fields[index];
+        field.style = TextFieldStyle::from_style(styles.get("defaultField"), assets, field.scale);
+        field.prepare(metrics);
+        field.draw(list, metrics, 1.0);
+    }
+}
+
+#[derive(Default)]
+pub(super) struct DialogTooltips(HashMap<usize, Tooltip>);
+
+impl DialogTooltips {
+    pub fn target(&mut self, id: usize, bounds: Bounds, text: &str) -> TooltipTarget {
+        let tooltip = self.0.entry(id).or_insert_with(|| Tooltip::new(text));
+        if tooltip.text() != text {
+            *tooltip = Tooltip::new(text);
+        }
+        TooltipTarget { bounds, tooltip: tooltip.clone() }
+    }
+}
 
 pub(crate) struct DialogFrame {
     pub width: f32,
@@ -119,6 +282,7 @@ impl DialogFrame {
         focused: bool,
         valid: bool,
     ) {
+        list.cursor_hit(bounds.rect(), crate::ui::fonts::Cursor::Ibeam);
         list.color = rgba(0x00000099);
         list.rect(bounds.x, bounds.y, bounds.width, bounds.height);
         list.color = if !valid {
@@ -181,6 +345,9 @@ impl DialogFrame {
         enabled: bool,
         checked: bool,
     ) {
+        if enabled {
+            list.cursor_hit(bounds.rect(), crate::ui::fonts::Cursor::Hand);
+        }
         let over = bounds.contains(self.pointer[0], self.pointer[1]);
         let state = if !enabled {
             "disabled"

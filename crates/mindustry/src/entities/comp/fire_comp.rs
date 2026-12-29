@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/entities/comp/FireComp.java
 // Source: core/src/mindustry/entities/comp/TimedComp.java
 use crate::{
-    EntityId, TilePosition,
+    EntityId,
     arc::{
         graphics::Color,
         math::{Mathf, Rand, Rect},
@@ -20,7 +20,7 @@ use crate::{
 pub struct Fire {
     pub id: EntityId,
     pub identity: crate::entities::entity_pool::EntityHandle,
-    pub tile: Option<TilePosition>,
+    pub tile: Option<crate::world::TileRef>,
     pub x: f32,
     pub y: f32,
     pub time: f32,
@@ -156,14 +156,14 @@ impl Fire {
                     Fires::remove_ref(world, &identity, frame);
                     break 'fire_component;
                 }
-                let position = fire.tile.unwrap();
+                let tile_ref = fire.tile.clone().unwrap();
                 let puddle_flammability = fire.puddle_flammability;
-                let tile = world.tile_at(position).unwrap();
+                let tile = world.resolve_tile(&tile_ref);
                 let x = tile.worldx();
                 let y = tile.worldy();
                 let (tile_x, tile_y) = (tile.x as i32, tile.y as i32);
                 let building = tile.build.clone();
-                let flammability = world.tile_flammability(position) + puddle_flammability;
+                let flammability = world.tile_flammability(&tile_ref, units) + puddle_flammability;
                 let fire = world.fires.resolve_mut(&identity);
                 if building.is_none() && flammability <= 0.0 {
                     fire.time += context.delta * 8.0;
@@ -179,8 +179,15 @@ impl Fire {
                         fire.spread_timer = 0.0;
                         let [dx, dy] = [[1, 0], [0, 1], [-1, 0], [0, -1]]
                             [world.rng.random_int_max(3) as usize];
-                        let target = world.tile(tile_x + dx, tile_y + dy).map(|tile| tile.pos());
-                        Fires::create(world, target, context);
+                        let target = world.tile(tile_x + dx, tile_y + dy).map(|tile| tile.object_ref());
+                        Fires::create(
+                            world,
+                            target,
+                            &mut crate::entities::UnitCombatAccess::new(units),
+                            frame,
+                            None,
+                            None,
+                        )?;
                     }
                 }
                 let fire = world.fires.resolve_mut(&identity);
@@ -192,7 +199,7 @@ impl Fire {
                         let (x, y) = (fire.x, fire.y);
                         let rotation = world.rng.random_max(360.0);
                         let fireball = combat.special_bullets.as_ref().unwrap().fireball;
-                        combat.create(
+                        combat.create_net(
                             world,
                             BulletSpawn::new(fireball, crate::game::team::DERELICT, x, y, rotation),
                             &mut crate::entities::UnitCombatAccess::new(units),
@@ -204,21 +211,21 @@ impl Fire {
                 fire.damage_timer += context.delta;
                 if fire.damage_timer >= Self::DAMAGE_DELAY {
                     fire.damage_timer = 0.0;
-                    let puddle_flammability = Puddles::get(world, position).map_or(0.0, |puddle| {
+                    let puddle_flammability = Puddles::get(world, tile_ref.pos()).map_or(0.0, |puddle| {
                         puddle.get_flammability(&world.liquids[puddle.liquid as usize]) / 3.0
                     });
                     world.fires.resolve_mut(&identity).puddle_flammability = puddle_flammability;
                     if let Some(building) = building {
                         crate::world::blocks::defense::block_unit_world::damage_building_direct_ref(
-                        world,
-                        combat,
-                        &mut crate::entities::UnitCombatAccess::new(units),
-                        frame,
-                        &building,
-                        Self::TILE_DAMAGE,
-                        None,
-                        None,
-                    )?;
+                            world,
+                            combat,
+                            &mut crate::entities::UnitCombatAccess::new(units),
+                            frame,
+                            &building,
+                            Self::TILE_DAMAGE,
+                            None,
+                            None,
+                        )?;
                     }
                     let area = Rect::new(x - 8.0, y - 8.0, 16.0, 16.0);
                     // Damage.damageUnits(null, ...) uses Groups.unit.intersect,
@@ -230,6 +237,7 @@ impl Fire {
                         if target.is_flying()
                             || definition.immunities.contains(&StatusEffects::BURNING)
                             || !target.hittable(definition)
+                            || !target.hitbox.hitbox(target.x, target.y).overlaps(area)
                         {
                             continue;
                         }

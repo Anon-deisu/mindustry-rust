@@ -1,11 +1,12 @@
 // Source: core/src/mindustry/logic/LExecutor.java
+// Source: core/src/mindustry/core/NetServer.java:clientLogicDataReliable,clientLogicDataUnreliable
 // Source: annotations/src/main/java/mindustry/annotations/remote/CallGenerator.java
 //! Generated logic media RPCs.  The packet body is deliberately kept here so
 //! processors use the same TypeIO object codec as the rest of the network.
 use crate::{
     core::{Logic, runtime_context::RuntimeServices},
     entities::unit_world::UnitWorld,
-    io::type_io,
+    io::{data::Writes, type_io},
     logic::{LMarkerControl, value_io},
     net::{Net, rpc::RpcPacket, rpc_schema::RpcId},
     world::{
@@ -52,6 +53,36 @@ pub fn client_data_call(
     value: &value_io::ResolvedValue,
     reliable: bool,
 ) -> io::Result<()> {
+    send_logic_data(net, reliable, |output| {
+        type_io::write_string_utf16(output, Some(channel))?;
+        value_io::write_value(output, value, &|reference| {
+            world.resolve_building_ref(units, reference, None).tile
+        })
+    })
+}
+
+/// Mod calls pass a Java Object directly, without LVar's numeric conversion.
+pub fn send_client_logic_data(
+    world: &crate::core::World,
+    units: &UnitWorld,
+    net: &mut Net,
+    channel: Option<&str>,
+    value: &type_io::Object,
+    reliable: bool,
+) -> io::Result<()> {
+    send_logic_data(net, reliable, |output| {
+        type_io::write_string(output, channel)?;
+        type_io::write_object(output, value, &|reference| {
+            world.resolve_building_ref(units, reference, None).tile
+        })
+    })
+}
+
+fn send_logic_data(
+    net: &mut Net,
+    reliable: bool,
+    write: impl FnOnce(&mut Writes<Vec<u8>>) -> io::Result<()>,
+) -> io::Result<()> {
     let id = if reliable {
         RpcId::ClientLogicDataReliable
     } else {
@@ -60,13 +91,7 @@ pub fn client_data_call(
     if !net.transmits(id) {
         return Ok(());
     }
-    let packet = RpcPacket::new(id, |output| {
-        type_io::write_string_utf16(output, Some(channel))?;
-        value_io::write_value(output, value, &|reference| {
-            world.resolve_building_ref(units, reference, None).tile
-        })
-    })?;
-    net.send_rpc(&packet)
+    net.send_rpc(&RpcPacket::new(id, write)?)
 }
 
 /// LExecutor's remote methods do not replay instructions. In particular, a
@@ -151,7 +176,7 @@ pub fn read_client(
                     value_io::ResolvedValue::Object(object) => object.as_ref(),
                     value_io::ResolvedValue::Number(_) => None,
                 };
-                holder.value = runtime::marker_texture(&logic.world, &logic.units, object);
+                holder.value = runtime::marker_texture(object);
             }
         }
         _ => unreachable!(),

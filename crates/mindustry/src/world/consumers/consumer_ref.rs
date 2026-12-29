@@ -1,6 +1,9 @@
 // Source: Consume objects retained by Block.consumeBuilder, initialized arrays,
 // subclass fields and display callbacks all refer to the same Java object.
-use super::{Consume, ConsumeItems, ConsumePower, Consumer, ConsumerContext, ConsumptionState};
+use super::{
+    Consume, ConsumeItems, ConsumePower, Consumer, ConsumerContext, ConsumptionInputs,
+    ConsumptionState,
+};
 use crate::{
     ContentId,
     type_::Item,
@@ -70,19 +73,6 @@ impl ConsumerRef {
     }
     pub fn is_power(&self) -> bool {
         self.borrow().is_power()
-    }
-    pub fn dynamic_input_covered(&self, inputs: &super::ConsumptionInputs) -> bool {
-        match &*self.borrow() {
-            Consumer::ItemDynamic(_) => inputs.items.is_some(),
-            Consumer::LiquidsDynamic(_) => inputs.liquids.is_some(),
-            Consumer::PayloadDynamic(_) => {
-                inputs.payloads.is_some() && inputs.payload_inventory.is_some()
-            }
-            Consumer::Payloads(_) | Consumer::PayloadFilter(_) => {
-                inputs.payload_inventory.is_some()
-            }
-            _ => true,
-        }
     }
     pub fn is_item_explode(&self) -> bool {
         matches!(&*self.borrow(), Consumer::ItemExplode(_))
@@ -194,13 +184,7 @@ impl ConsumerRef {
                 return 0.0;
             };
             let item = &content.items[id as usize];
-            return match &*self.borrow() {
-                Consumer::ItemFlammable(_) => item.flammability,
-                Consumer::ItemExplosive(_) => item.explosiveness,
-                Consumer::ItemRadioactive(_) => item.radioactivity,
-                Consumer::ItemCharged(_) => item.charge,
-                _ => 1.0,
-            };
+            return self.item_efficiency_multiplier(item);
         }
         if self.is_liquid_filter() {
             let Some(id) = self.consumed_liquid(build, content.liquids) else {
@@ -224,15 +208,15 @@ impl ConsumerRef {
         state: ConsumptionState,
         content: ConsumerContext<'_>,
     ) -> f32 {
-        self.efficiency_with_multiplier(build, delta, state, content, None)
+        self.efficiency_with_inputs(build, delta, state, content, &ConsumptionInputs::default())
     }
-    pub fn efficiency_with_multiplier(
+    pub(crate) fn efficiency_with_inputs(
         &self,
         build: &Building,
         delta: f32,
         state: ConsumptionState,
         content: ConsumerContext<'_>,
-        multiplier: Option<f32>,
+        inputs: &ConsumptionInputs,
     ) -> f32 {
         if self.is_item_explode() {
             return 1.0;
@@ -266,26 +250,32 @@ impl ConsumerRef {
                 Consumer::Coolant(c) => c.amount,
                 _ => unreachable!(),
             } * ed;
-            let multiplier = multiplier.unwrap_or_else(|| self.multiplier(build));
+            let multiplier = inputs.multiplier(self, build);
             return crate::arc::math::Mathf::min(available / (amount * multiplier), 1.0);
         }
         let consumer = self.borrow();
         match &*consumer {
-            Consumer::Items(c) => {
+            Consumer::Items(_) | Consumer::ItemDynamic(_) => {
                 if state.trigger_valid {
                     return 1.0;
                 }
-                let items = c.items.clone();
+                let Some(items) = inputs.item_stacks(&consumer) else {
+                    return 0.0;
+                };
                 drop(consumer);
-                let multiplier = multiplier.unwrap_or_else(|| self.multiplier(build));
-                if items.borrow().iter().all(|stack| {
-                    let stack = stack.borrow();
-                    let inventory = build.items.as_ref().unwrap();
-                    (stack.item as usize) < inventory.length()
-                        && inventory.has_amount(
-                            stack.item,
-                            ConsumeItems::required_amount(stack.amount, multiplier),
-                        )
+                ConsumeItems::stack_efficiency(&items, build, inputs.multiplier(self, build))
+            }
+            Consumer::LiquidsDynamic(_) => {
+                drop(consumer);
+                inputs.liquid_efficiency(self, build, delta)
+            }
+            Consumer::Payloads(_) | Consumer::PayloadDynamic(_) => {
+                drop(consumer);
+                inputs.payload_efficiency(self, build)
+            }
+            Consumer::PayloadFilter(filter) if !filter.turret_ammo => {
+                if inputs.payload_inventory.as_ref().is_some_and(|inventory| {
+                    filter.fitting.iter().any(|content| inventory.contains(content))
                 }) {
                     1.0
                 } else {
@@ -300,13 +290,13 @@ impl ConsumerRef {
                 let available = build.liquids.as_ref().unwrap().get(c.liquid);
                 let amount = c.amount * ed;
                 drop(consumer);
-                let multiplier = multiplier.unwrap_or_else(|| self.multiplier(build));
+                let multiplier = inputs.multiplier(self, build);
                 crate::arc::math::Mathf::min(available / (amount * multiplier), 1.0)
             }
             Consumer::Liquids(_) => {
                 drop(consumer);
                 // ConsumeLiquids reads its array after evaluating the multiplier.
-                let multiplier = multiplier.unwrap_or_else(|| self.multiplier(build));
+                let multiplier = inputs.multiplier(self, build);
                 let ed = build.edelta(delta) * state.efficiency_scale;
                 if ed <= 0.00000001 {
                     return 0.0;
@@ -405,13 +395,13 @@ impl ConsumerRef {
         }
     }
     pub fn trigger(&self, build: &mut Building, content: ConsumerContext<'_>) {
-        self.trigger_with_multiplier(build, content, None);
+        self.trigger_with_inputs(build, content, &ConsumptionInputs::default());
     }
-    pub fn trigger_with_multiplier(
+    pub(crate) fn trigger_with_inputs(
         &self,
         build: &mut Building,
         content: ConsumerContext<'_>,
-        multiplier: Option<f32>,
+        inputs: &ConsumptionInputs,
     ) {
         if self.is_item_explode() {
             return;
@@ -420,32 +410,64 @@ impl ConsumerRef {
             if let Some(item) = self.consumed_item(build, content.items) {
                 build.items.as_mut().unwrap().remove(item, 1);
             }
-        } else if matches!(&*self.borrow(), Consumer::Items(_)) {
-            let items = {
-                let consumer = self.borrow();
-                let Consumer::Items(c) = &*consumer else {
-                    unreachable!()
-                };
-                c.items.clone()
-            };
-            let length = items.len();
-            for index in 0..length {
-                let reference = items.borrow()[index].clone();
-                let (item, amount) = {
-                    let stack = reference.borrow();
-                    (stack.item, stack.amount)
-                };
-                let multiplier = multiplier.unwrap_or_else(|| self.multiplier(build));
-                build
-                    .items
-                    .as_mut()
-                    .unwrap()
-                    .remove(item, ConsumeItems::required_amount(amount, multiplier));
+            return;
+        }
+        let consumer = self.borrow();
+        match &*consumer {
+            Consumer::Items(_) | Consumer::ItemDynamic(_) => {
+                let items = inputs.item_stacks(&consumer);
+                drop(consumer);
+                if let Some(items) = items {
+                    ConsumeItems::trigger_stacks(&items, build, |build| {
+                        inputs.multiplier(self, build)
+                    });
+                }
             }
+            Consumer::Payloads(_) | Consumer::PayloadDynamic(_) => {
+                drop(consumer);
+                inputs.trigger_payloads(self, build);
+            }
+            Consumer::PayloadFilter(filter) => {
+                if let Some(mut inventory) = inputs.payload_inventory.clone()
+                    && let Some(content) = filter
+                        .fitting
+                        .iter()
+                        .find(|content| inventory.contains(content))
+                {
+                    inventory.remove_one(content.clone());
+                }
+            }
+            _ => {}
         }
     }
-    pub fn display(&self, stats: &mut Stats, content: ConsumerContext<'_>) {
-        use crate::world::meta::{Stat, StatValue, stat_values};
+    fn item_efficiency_multiplier(&self, item: &Item) -> f32 {
+        match &*self.borrow() {
+            Consumer::ItemFlammable(_) => item.flammability,
+            Consumer::ItemExplosive(_) => item.explosiveness,
+            Consumer::ItemRadioactive(_) => item.radioactivity,
+            Consumer::ItemCharged(c) => c.item_efficiency_multiplier(item),
+            _ => 1.0,
+        }
+    }
+    pub(crate) fn item_efficiency_stat(&self, item: &Item) -> (f32, f32) {
+        let consumer = self.borrow();
+        let durations = match &*consumer {
+            Consumer::ItemEfficiency(c) => &c.item_duration_multipliers,
+            Consumer::ItemFlammable(c) => &c.item_duration_multipliers,
+            Consumer::ItemExplosive(c) => &c.item_duration_multipliers,
+            Consumer::ItemRadioactive(c) => &c.item_duration_multipliers,
+            Consumer::ItemCharged(c) => &c.item_duration_multipliers,
+            _ => unreachable!(),
+        };
+        let duration = durations
+            .as_ref()
+            .and_then(|map| map.get(&item.id).copied())
+            .unwrap_or(1.0);
+        (self.item_efficiency_multiplier(item), duration)
+    }
+
+    pub fn display(&self, stats: &mut Stats, _content: ConsumerContext<'_>) {
+        use crate::world::meta::{Stat, StatUnit, StatValue, stat_values};
         let consumer = self.borrow();
         let stat = if consumer.base().booster {
             Stat::BOOSTER
@@ -453,68 +475,99 @@ impl ConsumerRef {
             Stat::INPUT
         };
         match &*consumer {
-            Consumer::ItemFilter(c) => {
-                let filter = c.filter;
-                drop(consumer);
-                let stacks = content
-                    .items
-                    .iter()
-                    .filter(|item| filter(item))
-                    .map(|item| crate::type_::ItemStack {
-                        item: item.id,
-                        amount: 1,
-                    })
-                    .collect();
-                stats.add(
-                    stat,
-                    StatValue::Items {
-                        stacks,
-                        display_name: true,
-                        time_period: (stats.time_period >= 0.0).then_some(stats.time_period),
+            Consumer::LandingPadLiquid(c) => c.display(stats),
+            Consumer::Power(c) => {
+                if c.buffered {
+                    stats.add_value(Stat::POWER_CAPACITY, c.capacity);
+                } else if c.usage > 0.0 {
+                    stats.add_number(Stat::POWER_USE, c.usage * 60.0, StatUnit::POWER_SECOND);
+                }
+            }
+            Consumer::PowerDynamic(c) => {
+                if c.displayed_power_usage != 0.0 {
+                    stats.add_number(
+                        Stat::POWER_USE,
+                        c.displayed_power_usage * 60.0,
+                        StatUnit::POWER_SECOND,
+                    );
+                }
+            }
+            Consumer::TurretItemAmmo(_)
+            | Consumer::TurretLiquidAmmo(_)
+            | Consumer::ItemDynamic(_)
+            | Consumer::LiquidsDynamic(_)
+            | Consumer::PayloadDynamic(_) => {}
+            Consumer::PayloadFilter(c) => {
+                if !c.turret_ammo {
+                    stats.add(stat, StatValue::PayloadList {
+                        entries: c.fitting.clone(),
+                    });
+                }
+            }
+            Consumer::Payloads(c) => {
+                for stack in c.payloads.borrow().iter() {
+                    stats.add(Stat::INPUT, StatValue::RequiredPayload {
+                        stack: stack.clone(),
+                    });
+                }
+            }
+            Consumer::Items(c) => stats.add(
+                stat,
+                stat_values::required_items(
+                    c.items.clone(),
+                    true,
+                    if stats.time_period < 0.0 {
+                        None
+                    } else {
+                        Some(stats.time_period)
                     },
-                );
-            }
-            Consumer::ItemEfficiency(c) => {
-                let filter = c.filter.filter;
-                drop(consumer);
-                let entries = content
-                    .items
-                    .iter()
-                    .filter(|item| filter(item))
-                    .map(|item| {
-                        let consumer = self.borrow();
-                        let Consumer::ItemEfficiency(c) = &*consumer else {
-                            unreachable!()
-                        };
-                        let duration = c
-                            .item_duration_multipliers
-                            .as_ref()
-                            .and_then(|durations| durations.get(&item.id).copied())
-                            .unwrap_or(1.0);
-                        (item.id, 1.0, duration)
-                    })
-                    .collect();
-                stats.add(
-                    stat,
-                    StatValue::ItemEfficiency {
-                        entries,
-                        time_period: stats.time_period,
-                    },
-                );
-            }
-            Consumer::LiquidFilter(c) => {
-                let amount = c.amount * 60.0;
-                let filter = c.filter;
-                drop(consumer);
-                let values = content
-                    .liquids
-                    .iter()
-                    .filter(|liquid| filter(liquid))
-                    .map(|liquid| stat_values::liquid(liquid.id, amount, true))
-                    .collect();
-                stats.add(stat, StatValue::Sequence(values));
-            }
-            _ => consumer.display(stats, content),
+                ),
+            ),
+            Consumer::Liquid(c) => stats.add_liquid(stat, c.liquid, c.amount * 60.0, true),
+            Consumer::Liquids(c) => stats.add(
+                stat,
+                stat_values::required_liquids(1.0, true, c.liquids.clone()),
+            ),
+            Consumer::ItemExplode(c) => c.display(stats),
+            Consumer::ItemFilter(_) | Consumer::ItemList(_) => stats.add(
+                stat,
+                StatValue::ItemFilter {
+                    consumer: self.clone(),
+                    time_period: stats.time_period,
+                },
+            ),
+            Consumer::ItemEfficiency(_)
+            | Consumer::ItemFlammable(_)
+            | Consumer::ItemExplosive(_)
+            | Consumer::ItemRadioactive(_)
+            | Consumer::ItemCharged(_) => stats.add(
+                stat,
+                StatValue::ItemEfficiency {
+                    consumer: self.clone(),
+                    time_period: stats.time_period,
+                },
+            ),
+            Consumer::LiquidFilter(c) => stats.add(
+                stat,
+                StatValue::LiquidFilter {
+                    consumer: self.clone(),
+                    amount: c.amount * 60.0,
+                },
+            ),
+            Consumer::Coolant(c) => stats.add(
+                stat,
+                StatValue::LiquidFilter {
+                    consumer: self.clone(),
+                    amount: c.amount * 60.0,
+                },
+            ),
+            Consumer::LiquidFlammable(c) => stats.add(
+                stat,
+                StatValue::LiquidEfficiency {
+                    consumer: self.clone(),
+                    amount: c.amount * 60.0,
+                },
+            ),
         }
     }
 }

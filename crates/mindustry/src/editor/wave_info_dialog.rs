@@ -1,8 +1,5 @@
 // Source: core/src/mindustry/editor/WaveInfoDialog.java
-#[path = "editor_gestures.rs"]
-pub(crate) mod editor_gestures;
-use super::{WaveGraph, WaveGraphLayout};
-use editor_gestures::EditorGestures;
+use super::{WaveGraph, WaveGraphLayout, editor_gestures::EditorGestures};
 use crate::{
     ContentId, TilePosition,
     ai::WaveSpawner,
@@ -146,6 +143,10 @@ impl Default for WaveInfoDialog {
     }
 }
 impl WaveInfoDialog {
+    pub(crate) fn child_dialog_shown(&self) -> bool {
+        self.popup.is_some()
+    }
+
     pub fn set_clipboard_available(&mut self, text: Option<&str>) {
         self.clipboard_load_enabled = text.is_some_and(|s| s.starts_with('['));
     }

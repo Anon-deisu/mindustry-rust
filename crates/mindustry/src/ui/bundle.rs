@@ -205,9 +205,15 @@ impl Bundle {
     }
 
     pub fn format(&self, key: &str, arguments: &[&str]) -> String {
-        let pattern = self
-            .get(key)
-            .expect("Localized format key is present in the bundle");
+        // Arc I18NBundle.format calls get(key), not getNotNull(key).
+        let missing;
+        let pattern = match self.get(key) {
+            Some(pattern) => pattern,
+            None => {
+                missing = format!("???{key}???");
+                &missing
+            }
+        };
         self.format_string(pattern, arguments).unwrap()
     }
     /// Arc TextFormatter.simpleFormat's IllegalArgumentException path is exposed so source
@@ -257,7 +263,7 @@ impl Bundle {
     }
 }
 
-fn java_whitespace(character: u16) -> bool {
-    matches!(character, 0x0009..=0x000d | 0x001c..=0x0020 | 0x1680 | 0x2000..=0x2006
+pub(super) fn java_whitespace(character: impl Into<u32>) -> bool {
+    matches!(character.into(), 0x0009..=0x000d | 0x001c..=0x0020 | 0x1680 | 0x2000..=0x2006
         | 0x2008..=0x200a | 0x2028 | 0x2029 | 0x205f | 0x3000)
 }

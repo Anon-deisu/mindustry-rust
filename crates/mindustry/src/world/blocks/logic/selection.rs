@@ -11,7 +11,11 @@ use crate::{
     arc::graphics::Color,
     core::Logic,
     graphics::{DrawList, Drawf, FontKind, Pal, block_placement::BlockPlacement, draw::align},
-    ui::{Bundle, fonts::{ContentIcons, icon_name}, format::format_icons},
+    ui::{
+        Bundle,
+        fonts::ContentIcons,
+        format::format_icons,
+    },
     world::{Building, BuildingRef, TILE_SIZE},
 };
 
@@ -103,9 +107,16 @@ impl LogicSelection<'_> {
                 let [width, height] = (self.measure)(&text, Some(90.0));
                 let x = building.x - width / 2.0;
                 let y = building.y - TILE_SIZE / 2.0 - 1.0;
-                draw.color = Color { a: 0.2, ..Color::BLACK };
+                draw.color = Color {
+                    a: 0.2,
+                    ..Color::BLACK
+                };
                 draw.rect(x - 1.0, y - height - 1.0, width + 2.0, height + 2.0);
-                draw.color = if empty { Color::LIGHT_GRAY } else { Color::WHITE };
+                draw.color = if empty {
+                    Color::LIGHT_GRAY
+                } else {
+                    Color::WHITE
+                };
                 draw_label(draw, &text, x, y);
             }
             LogicState::Processor(processor) => {
@@ -114,12 +125,20 @@ impl LogicSelection<'_> {
                     return None;
                 }
                 units.unit_group.each(|reference| {
-                    if let Some(ControllerState::Logic(ai)) = units.controller_ref(world, &reference) {
+                    if let Some(ControllerState::Logic(ai)) =
+                        units.controller_ref(world, &reference)
+                    {
                         if ai.controller.as_ref() == Some(&building.reference) {
                             let unit = units.group_unit(&reference);
                             Drawf::square(
-                                draw, unit.x, unit.y, unit.hit_size, unit.rotation + 45.0,
-                                Pal::ACCENT, Pal::GRAY, 1.0,
+                                draw,
+                                unit.x,
+                                unit.y,
+                                unit.hit_size,
+                                unit.rotation + 45.0,
+                                Pal::ACCENT,
+                                Pal::GRAY,
+                                1.0,
                             );
                         }
                     }
@@ -127,13 +146,21 @@ impl LogicSelection<'_> {
                 if !self.pixelate && block.privileged {
                     if let Some(tag) = processor.tag.as_deref().filter(|tag| !tag.is_empty()) {
                         let [width, _] = (self.measure)(tag, Some(90.0));
-                        draw.color = Color { a: 0.5, ..Color::WHITE };
-                        draw_label(draw, tag, building.x - width / 2.0, building.y + TILE_SIZE + 1.0);
+                        draw.color = Color {
+                            a: 0.5,
+                            ..Color::WHITE
+                        };
+                        draw_label(
+                            draw,
+                            tag,
+                            building.x - width / 2.0,
+                            building.y + TILE_SIZE + 1.0,
+                        );
                     }
                 }
                 if processor.icon_tag != 0 {
                     let code = char::from_u32(processor.icon_tag as u32)?;
-                    return self.icons.unicode_to_name(code).or_else(|| icon_name(code)).map(str::to_owned);
+                    return self.icons.unicode_to_name(code).map(str::to_owned);
                 }
             }
             _ => {}
@@ -145,7 +172,14 @@ impl LogicSelection<'_> {
 fn draw_label(draw: &mut DrawList, text: &str, x: f32, y: f32) {
     let integers = draw.text_integer_positions;
     draw.text_integer_positions = false;
-    draw.text_wrapped(text, [x, y], 90.0, 0.25, align::LEFT | align::TOP, FontKind::Outline);
+    draw.text_wrapped(
+        text,
+        [x, y],
+        90.0,
+        0.25,
+        align::LEFT | align::TOP,
+        FontKind::Outline,
+    );
     draw.text_integer_positions = integers;
     draw.color = Color::WHITE;
 }

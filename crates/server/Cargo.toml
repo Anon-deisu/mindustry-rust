@@ -16,3 +16,5 @@ mindustry.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
+rustyline = { version = "=15.0.0", default-features = false }
+socket2.workspace = true

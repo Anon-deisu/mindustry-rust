@@ -100,11 +100,6 @@ impl BaseBuilderAI {
                     self.calculating = false;
                 }
             } else {
-                let spawn_positions: Vec<_> = spawner
-                    .get_spawns()
-                    .iter()
-                    .map(|&position| world.tile_at(position).unwrap().array(world.width()) as i32)
-                    .collect();
                 let adapter = WorldPathAdapter {
                     world,
                     rules: &state.rules,
@@ -114,7 +109,7 @@ impl BaseBuilderAI {
                 let field = paths.ensure_core_field(
                     &adapter,
                     state,
-                    &spawn_positions,
+                    spawner.get_spawns(),
                     self.team,
                     PathCost::Ground,
                     super::types::simulation_time_ms(state.tick),

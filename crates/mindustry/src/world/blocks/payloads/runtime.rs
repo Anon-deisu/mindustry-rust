@@ -475,25 +475,29 @@ impl PayloadRuntime {
         units: &UnitWorld,
         game: &GameState,
     ) -> bool {
+        if let PayloadState::Units(state) = state {
+            let PayloadDefinition::Units(config) =
+                &*self.definitions[&building.block.object_id()].borrow()
+            else {
+                unreachable!()
+            };
+            return config.should_consume(state, world, building, units, game);
+        }
+        self.block_should_consume(building, state)
+    }
+    fn block_should_consume(&self, building: &Building, state: &PayloadState) -> bool {
         match state {
             PayloadState::Producer(state) => {
-                let recipe = match &*self.definitions[&building.block.object_id()].borrow() {
-                    PayloadDefinition::SingleBlockProducer(block) => Some(block.result.clone()),
-                    PayloadDefinition::Constructor(_) => state.recipe.clone(),
+                let has_recipe = match &*self.definitions[&building.block.object_id()].borrow() {
+                    PayloadDefinition::SingleBlockProducer(_) => true,
+                    PayloadDefinition::Constructor(_) => state.recipe.is_some(),
                     _ => unreachable!(),
                 };
-                building.enabled && recipe.is_some() && state.payload.payload.is_none()
+                building.enabled && has_recipe && state.payload.payload.is_none()
             }
             PayloadState::Loader(state) => state.should_consume(),
             PayloadState::Unloader(state) => state.loader.should_consume(),
-            PayloadState::Units(state) => {
-                let PayloadDefinition::Units(config) =
-                    &*self.definitions[&building.block.object_id()].borrow()
-                else {
-                    unreachable!()
-                };
-                config.should_consume(state, world, building, units, game)
-            }
+            PayloadState::Units(_) => unreachable!("unit production uses the live game and units"),
             PayloadState::Extra(state) => {
                 let PayloadDefinition::Extra(config) =
                     &*self.definitions[&building.block.object_id()].borrow()
@@ -704,6 +708,10 @@ impl PayloadRuntime {
         state: &PayloadState,
         blocks: &BlockStore,
     ) -> Option<f32> {
+        if matches!(state, PayloadState::Producer(_) | PayloadState::Extra(_)) {
+            let power = blocks.resolve(&building.block).cons_power.as_ref()?.power();
+            return Some(power.requested_power(building, self.block_should_consume(building, state)));
+        }
         let definition = self.definitions.get(&building.block.object_id())?.borrow();
         let (loader, state) = match (&*definition, state) {
             (PayloadDefinition::Loader(loader), PayloadState::Loader(state)) => (loader, state),

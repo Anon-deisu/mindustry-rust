@@ -951,11 +951,7 @@ impl Weapon {
         };
         let angle = shoot_angle + world.rng.range(self.inaccuracy + bullet.inaccuracy);
         let mut spawn = BulletSpawn::new(self.bullet, unit.team, bullet_x, bullet_y, angle);
-        spawn.owner = Some(unit.id);
-        spawn.owner_unit = Some(unit.unit_ref());
-        spawn.set_weapon_shooter(unit);
-        spawn.owner_velocity = Some(unit.vel);
-        spawn.damage_multiplier = unit.damage_multiplier * frame.state.rules.unit_damage(unit.team);
+        spawn.set_weapon_owner(unit);
         spawn.velocity_scale = (1.0 - self.velocity_rnd)
             + world.rng.random_max(self.velocity_rnd)
             + self.extra_velocity;
@@ -964,13 +960,9 @@ impl Weapon {
         spawn.aim = Vec2::new(mount.aim_x, mount.aim_y);
         if let Some(WeaponTargetRef::Building(reference)) = &mount.target {
             // BulletType.create uses the targeted building's tile, not the predicted aim point.
-            let target =
-                world.resolve_building_ref_with_detached(units, reference, &[], &[unit], &[]);
-            spawn.aim_tile = Some(target.pos());
+            spawn.aim_building = Some(reference.clone());
         }
-        mount.bullet = combat
-            .create_with_owner(world, spawn, units, unit, frame)?
-            .map(|id| combat.bullet_ref(id).identity.clone());
+        mount.bullet = combat.create_with_owner(world, spawn, units, unit, frame)?;
         if self.continuous {
             if let Some(handle) = &mount.bullet {
                 let active = combat.captured_bullet_mut(handle);

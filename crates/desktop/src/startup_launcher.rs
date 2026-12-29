@@ -37,6 +37,7 @@ use winit::{
 };
 
 pub(super) struct NativeDisplay {
+    pub cursors: Rc<super::native_cursor::NativeCursors>,
     pub context: Rc<PossiblyCurrentContext>,
     pub surface: Rc<Surface<WindowSurface>>,
     pub window: Rc<Window>,
@@ -48,7 +49,9 @@ impl NativeDisplay {
     ) -> Result<(Rc<Self>, Rc<glow::Context>), Box<dyn Error>> {
         let icon = image::open(config.assets.join("icons/icon.png"))?.into_rgba8();
         let icon = Icon::from_rgba(icon.as_raw().clone(), icon.width(), icon.height())?;
+        let cursors = Rc::new(super::native_cursor::NativeCursors::load(&config.assets, event_loop)?);
         let attributes = Window::default_attributes()
+            .with_cursor(cursors.arrow())
             .with_title("Mindustry")
             .with_inner_size(LogicalSize::new(config.width, config.height))
             .with_maximized(config.maximized)
@@ -64,7 +67,8 @@ impl NativeDisplay {
                 configs
                     .max_by_key(|c| c.num_samples())
                     .expect("OpenGL configuration")
-            })?;
+            })
+            .map_err(|error| format!("Couldn't create window: {error}"))?;
         let window = window.expect("DisplayBuilder was given window attributes");
         let raw = window.window_handle()?.as_raw();
         let display = gl_config.display();
@@ -79,7 +83,8 @@ impl NativeDisplay {
                 config.gl.1,
             ))))
             .build(Some(raw));
-        let context = unsafe { display.create_context(&gl_config, &attributes)? };
+        let context = unsafe { display.create_context(&gl_config, &attributes) }
+            .map_err(|error| format!("Couldn't create window: {error}"))?;
         // A window can report a zero extent while it is being created (for
         // example when restored from a minimized state).  Winit/glutin
         // requires non zero surface dimensions, so keep the initial surface
@@ -97,6 +102,7 @@ impl NativeDisplay {
         };
         Ok((
             Rc::new(Self {
+                cursors,
                 context: Rc::new(context),
                 surface: Rc::new(surface),
                 window: Rc::new(window),
@@ -450,7 +456,7 @@ impl StartupLoader {
         assert_eq!(self.completed, self.tasks.len());
         self.render()?;
         self.gpu.take().unwrap().dispose(&self.gl);
-        eprintln!("Total time to load: {}ms", self.began.elapsed().as_millis());
+        crate::native_log::info!("Total time to load: {}ms", self.began.elapsed().as_millis());
         Ok(())
     }
 }
@@ -477,7 +483,7 @@ impl Future for YieldFrame {
 // System's default Windows heap is the Rust runtime heap, not process working
 // set or system RAM. The allocation statistic is queried, never synthesized.
 #[cfg(windows)]
-fn heap_bytes() -> Result<Option<u64>, Box<dyn Error>> {
+pub(super) fn heap_bytes() -> Result<Option<u64>, Box<dyn Error>> {
     #[repr(C)]
     struct NativeHeapSummary {
         size: u32,
@@ -507,8 +513,50 @@ fn heap_bytes() -> Result<Option<u64>, Box<dyn Error>> {
     }
     Ok(Some(summary.allocated as u64))
 }
-#[cfg(not(windows))]
-fn heap_bytes() -> Result<Option<u64>, Box<dyn Error>> {
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub(super) fn heap_bytes() -> Result<Option<u64>, Box<dyn Error>> {
+    // glibc's arena allocation count excludes its separately mmap'd blocks.
+    #[repr(C)]
+    struct MallInfo {
+        arena: usize,
+        ordblks: usize,
+        smblks: usize,
+        hblks: usize,
+        hblkhd: usize,
+        usmblks: usize,
+        fsmblks: usize,
+        uordblks: usize,
+        fordblks: usize,
+        keepcost: usize,
+    }
+    unsafe extern "C" {
+        fn mallinfo2() -> MallInfo;
+    }
+    let info = unsafe { mallinfo2() };
+    Ok(Some((info.uordblks + info.hblkhd) as u64))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn heap_bytes() -> Result<Option<u64>, Box<dyn Error>> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct MallocStatistics {
+        blocks_in_use: u32,
+        size_in_use: usize,
+        max_size_in_use: usize,
+        size_allocated: usize,
+    }
+    unsafe extern "C" {
+        fn malloc_zone_statistics(zone: *mut std::ffi::c_void, stats: *mut MallocStatistics);
+    }
+    let mut stats = MallocStatistics::default();
+    // A null zone asks libmalloc for the aggregate across all zones.
+    unsafe { malloc_zone_statistics(std::ptr::null_mut(), &mut stats) };
+    Ok(Some(stats.size_in_use as u64))
+}
+
+#[cfg(not(any(windows, target_os = "macos", all(target_os = "linux", target_env = "gnu"))))]
+pub(super) fn heap_bytes() -> Result<Option<u64>, Box<dyn Error>> {
     Ok(None)
 }
 

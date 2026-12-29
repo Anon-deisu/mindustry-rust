@@ -4,8 +4,8 @@
 use super::simulation_timers::{CombatTask, SimulationTask};
 use super::{
     bullet::{
-        BasicBulletType, Bullet, BulletBuilding, BulletContext, BulletDefinition, BulletTarget,
-        BulletTile, BulletType,
+        BasicBulletType, Bullet, BulletBuilding, BulletContext, BulletDefinition, BulletOwner,
+        BulletTarget, BulletTile, BulletType,
     },
     damage,
     mover::Mover,
@@ -20,36 +20,11 @@ use std::collections::BTreeMap;
 use std::io;
 mod context;
 mod mass_driver;
-use context::{CombatContext, CombatDrawQuery, SchedulingContext, SuppressionRuntime};
+use context::{CombatContext, CombatDrawQuery, SchedulingContext};
 
+/// Single-frame audio and screen effects. Gameplay callbacks use UnitFrameContext.
 #[derive(Debug)]
 pub enum CombatEvent {
-    Created {
-        id: EntityId,
-        bullet_type: ContentId,
-    },
-    Removed {
-        id: EntityId,
-        bullet_type: ContentId,
-        x: f32,
-        y: f32,
-        absorbed: bool,
-    },
-    EntityHit {
-        entity: EntityId,
-        bullet: EntityId,
-        damage: f32,
-        pierce_armor: bool,
-        armor_multiplier: f32,
-    },
-    BuildingBulletDestroyed {
-        building: EntityId,
-        bullet: EntityId,
-    },
-    UnitBulletDestroyed {
-        unit: EntityId,
-        bullet: EntityId,
-    },
     Sound {
         name: String,
         x: f32,
@@ -90,40 +65,21 @@ pub enum CombatEvent {
         intensity: f32,
         duration: f32,
     },
-    UnitCollision {
-        unit: EntityId,
-        bullet: EntityId,
-        x: f32,
-        y: f32,
-    },
-    UnitSpawned {
-        unit: EntityId,
-        unit_type: ContentId,
-        projectile_type: ContentId,
-    },
 }
 
 #[derive(Clone)]
 pub struct BulletSpawn {
     pub bullet_type: ContentId,
     pub team: TeamId,
-    pub owner: Option<EntityId>,
-    pub shooter: Option<EntityId>,
-    // Weapon passes an explicit shooter, which can be null on an unowned missile.
-    explicit_shooter: bool,
-    pub owner_unit: Option<super::unit_ref::UnitRef>,
-    pub shooter_unit: Option<super::unit_ref::UnitRef>,
-    pub owner_building: Option<crate::world::BuildingRef>,
-    pub shooter_building: Option<crate::world::BuildingRef>,
+    owner: Option<BulletOwner>,
+    pub(super) shooter: Option<BulletOwner>,
     pub position: Vec2,
     pub angle: f32,
     pub damage: f32,
-    pub damage_multiplier: f32,
     pub velocity_scale: f32,
     pub lifetime_scale: f32,
-    pub owner_velocity: Option<Vec2>,
     pub aim: Vec2,
-    pub aim_tile: Option<TilePosition>,
+    pub aim_building: Option<crate::world::BuildingRef>,
     pub mover: Option<Mover>,
     pub data_liquid: Option<ContentId>,
     pub data_bullet: Option<super::entity_pool::EntityHandle>,
@@ -140,44 +96,37 @@ impl BulletSpawn {
             team,
             owner: None,
             shooter: None,
-            explicit_shooter: false,
-            owner_unit: None,
-            shooter_unit: None,
-            owner_building: None,
-            shooter_building: None,
             position: Vec2::new(x, y),
             angle,
             damage: -1.0,
-            damage_multiplier: 1.0,
             velocity_scale: 1.0,
             lifetime_scale: 1.0,
-            owner_velocity: None,
             aim: Vec2::new(-1.0, -1.0),
-            aim_tile: None,
+            aim_building: None,
             mover: None,
             data_liquid: None,
             data_bullet: None,
             driver_data: None,
         }
     }
-    pub(crate) fn set_weapon_shooter(&mut self, unit: &super::Unit) {
+    /// The owner-only overload passes the same object as the shooter.
+    pub fn set_owner(&mut self, owner: Option<BulletOwner>) {
+        self.shooter = owner.clone();
+        self.owner = owner;
+    }
+    pub(crate) fn set_weapon_owner(&mut self, unit: &super::Unit) {
         use super::units::unit_controller::UnitControllerKind;
-        self.explicit_shooter = true;
-        self.shooter_unit = match &unit.controller {
-            UnitControllerKind::Missile { shooter } => shooter.clone(),
-            _ => Some(unit.unit_ref()),
+        self.owner = Some(unit.unit_ref().into());
+        // An unowned missile passes null explicitly to spawnUnit.
+        self.shooter = match &unit.controller {
+            UnitControllerKind::Missile { shooter } => shooter.clone().map(BulletOwner::Unit),
+            _ => self.owner.clone(),
         };
-        self.shooter = self.shooter_unit.as_ref().map(super::UnitRef::id);
     }
     fn child(parent: &Bullet, bullet_type: ContentId, x: f32, y: f32, angle: f32) -> Self {
         Self {
-            owner: parent.owner,
-            shooter: parent.shooter,
-            owner_unit: parent.owner_unit.clone(),
-            shooter_unit: parent.shooter_unit.clone(),
-            owner_building: parent.owner_building.clone(),
-            shooter_building: parent.shooter_building.clone(),
-            damage_multiplier: parent.owner_damage_multiplier,
+            owner: parent.owner.clone(),
+            shooter: parent.shooter.clone(),
             ..Self::new(bullet_type, parent.team, x, y, angle)
         }
     }
@@ -199,7 +148,6 @@ pub struct CombatWorld {
     pub bullet_types: Vec<BulletDefinition>,
     pub events: Vec<CombatEvent>,
     pub tile_damage_scratch: crate::arc::structs::IntFloatMap,
-    pub headless: bool,
     pub special_bullets: Option<crate::content::bullets::Bullets>,
     pub environment: CombatEnvironment,
     group: super::sync_group::EntityReferenceGroup<BulletGroupRef>,
@@ -218,7 +166,6 @@ impl Default for CombatWorld {
             bullet_types: Vec::new(),
             events: Vec::new(),
             tile_damage_scratch: crate::arc::structs::IntFloatMap::new(),
-            headless: false,
             special_bullets: None,
             environment: CombatEnvironment::default(),
             group: super::sync_group::EntityReferenceGroup::new(),
@@ -235,23 +182,14 @@ impl Default for CombatWorld {
 }
 #[derive(Clone, Copy)]
 pub struct CombatEnvironment {
-    pub env: i32,
-    pub fire: bool,
-    pub network_client: bool,
     pub heat: f32,
     pub delta: f32,
-    pub wave_team: TeamId,
 }
 impl Default for CombatEnvironment {
     fn default() -> Self {
-        let rules = crate::game::Rules::default();
         Self {
-            env: rules.env,
-            fire: rules.fire,
-            network_client: false,
             heat: 0.0,
             delta: 1.0,
-            wave_team: rules.wave_team,
         }
     }
 }
@@ -526,8 +464,6 @@ impl CombatWorld {
         let branch = super::lightning::LightningBranch {
             bullet_type,
             owner: None,
-            owner_unit: None,
-            owner_building: None,
             team,
             color,
             damage,
@@ -536,7 +472,6 @@ impl CombatWorld {
             rotation,
             length,
             hitter: false,
-            damage_multiplier: 1.0,
             collides_air: definition.collides_air,
             collides_ground: definition.collides_ground,
             pierce_cap: -1,
@@ -563,8 +498,6 @@ impl CombatWorld {
         let branch = super::lightning::LightningBranch {
             bullet_type: self.special_bullets.unwrap().damage_lightning,
             owner: None,
-            owner_unit: None,
-            owner_building: None,
             team,
             color,
             damage,
@@ -573,7 +506,6 @@ impl CombatWorld {
             rotation,
             length,
             hitter: false,
-            damage_multiplier: 1.0,
             collides_air: true,
             collides_ground: true,
             pierce_cap: -1,
@@ -583,22 +515,7 @@ impl CombatWorld {
         context.detached = detached;
         super::lightning::Lightning::create(&mut context, branch)
     }
-    pub fn set_environment(&mut self, rules: &crate::game::Rules, network_client: bool) {
-        self.environment = CombatEnvironment {
-            env: rules.env,
-            fire: rules.fire,
-            network_client,
-            wave_team: rules.wave_team,
-            ..self.environment
-        };
-    }
-    pub fn set_environment_state(
-        &mut self,
-        state: &crate::game::GameState,
-        delta: f32,
-        network_client: bool,
-    ) {
-        self.set_environment(&state.rules, network_client);
+    pub fn set_environment_state(&mut self, state: &crate::game::GameState, delta: f32) {
         self.environment.heat = state.env_attrs.get(crate::world::meta::Attribute::HEAT);
         self.environment.delta = delta;
     }
@@ -792,7 +709,7 @@ impl CombatWorld {
         spawn: BulletSpawn,
         units: &mut super::UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) -> io::Result<Option<EntityId>> {
+    ) -> io::Result<Option<super::entity_pool::EntityHandle>> {
         self.create_internal(world, spawn, units.reborrow(), frame, None, None)
     }
     pub fn create_with_units(
@@ -801,7 +718,7 @@ impl CombatWorld {
         spawn: BulletSpawn,
         units: &mut super::UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) -> io::Result<Option<EntityId>> {
+    ) -> io::Result<Option<super::entity_pool::EntityHandle>> {
         let access = units.reborrow();
         self.create_internal(world, spawn, access, frame, None, None)
     }
@@ -891,7 +808,7 @@ impl CombatWorld {
         if spawn.bullet_type == -1 {
             return Ok(());
         } // BulletType.createBullet's null type branch.
-        let id = self.create_internal(
+        let bullet = self.create_internal(
             world,
             spawn,
             units.reborrow(),
@@ -900,7 +817,7 @@ impl CombatWorld {
             detached_building.as_deref_mut(),
         )?;
         let mut event = crate::game::event_type::BulletCreateEvent::default();
-        event.set(id.map(|id| self.bullet_ref(id).identity.clone()));
+        event.set(bullet);
         frame.fire_combat_event(
             world,
             units,
@@ -918,7 +835,7 @@ impl CombatWorld {
         units: &mut super::UnitCombatAccess<'_>,
         owner: &mut super::Unit,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) -> io::Result<Option<EntityId>> {
+    ) -> io::Result<Option<super::entity_pool::EntityHandle>> {
         self.create_internal(world, spawn, units.reborrow(), frame, Some(owner), None)
     }
     pub fn create_with_building(
@@ -928,7 +845,7 @@ impl CombatWorld {
         units: &mut super::UnitCombatAccess<'_>,
         owner: &mut Building,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) -> io::Result<Option<EntityId>> {
+    ) -> io::Result<Option<super::entity_pool::EntityHandle>> {
         self.create_internal(world, spawn, units.reborrow(), frame, None, Some(owner))
     }
     pub fn create_with_detached(
@@ -939,7 +856,7 @@ impl CombatWorld {
         detached: Option<&mut super::Unit>,
         detached_building: Option<&mut Building>,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) -> io::Result<Option<EntityId>> {
+    ) -> io::Result<Option<super::entity_pool::EntityHandle>> {
         self.create_internal(
             world,
             spawn,
@@ -952,12 +869,12 @@ impl CombatWorld {
     fn create_internal<'u>(
         &mut self,
         world: &mut World,
-        mut spawn: BulletSpawn,
+        spawn: BulletSpawn,
         mut units: super::UnitCombatAccess<'u>,
         frame: &mut UnitFrameContext<'_, '_>,
         mut detached: Option<&'u mut super::Unit>,
         mut detached_building: Option<&'u mut Building>,
-    ) -> io::Result<Option<EntityId>> {
+    ) -> io::Result<Option<super::entity_pool::EntityHandle>> {
         let definition = self.bullet_types[spawn.bullet_type as usize].clone();
         if let BulletDefinition::Multi(multi) = &definition {
             return multi.create(&spawn, |child| {
@@ -979,73 +896,9 @@ impl CombatWorld {
         if definition.ignore_spawn_angle {
             angle = 0.0;
         }
-        {
-            let access = &units;
-            if spawn.owner_unit.is_none() && spawn.owner_building.is_none() {
-                spawn.owner_unit = spawn
-                    .owner
-                    .and_then(|id| {
-                        detached
-                            .as_deref()
-                            .filter(|unit| unit.id == id)
-                            .or_else(|| access.unit(id))
-                    })
-                    .map(super::Unit::unit_ref);
-            }
-            if spawn.shooter_unit.is_none() && spawn.shooter_building.is_none() {
-                spawn.shooter_unit = spawn
-                    .shooter
-                    .and_then(|id| {
-                        detached
-                            .as_deref()
-                            .filter(|unit| unit.id == id)
-                            .or_else(|| access.unit(id))
-                    })
-                    .map(super::Unit::unit_ref);
-            }
-        }
-        if let Some(reference) = &spawn.owner_unit {
-            spawn.owner = Some(reference.id());
-        }
-        if let Some(reference) = &spawn.shooter_unit {
-            spawn.shooter = Some(reference.id());
-        }
-        if spawn.owner_building.is_none() && spawn.owner_unit.is_none() {
-            spawn.owner_building = spawn
-                .owner
-                .and_then(|id| {
-                    detached_building
-                        .as_deref()
-                        .filter(|building| building.id == id)
-                        .or_else(|| world.buildings.get(&id))
-                })
-                .map(Building::object_ref);
-        }
-        if spawn.shooter_building.is_none() && spawn.shooter_unit.is_none() {
-            spawn.shooter_building = spawn
-                .shooter
-                .and_then(|id| {
-                    detached_building
-                        .as_deref()
-                        .filter(|building| building.id == id)
-                        .or_else(|| world.buildings.get(&id))
-                })
-                .map(Building::object_ref);
-        }
-        if let Some(reference) = &spawn.owner_building {
-            spawn.owner = Some(reference.id());
-        }
-        if let Some(reference) = &spawn.shooter_building {
-            spawn.shooter = Some(reference.id());
-        }
         if let Some(unit_type) = definition.spawn_unit {
             if !frame.services.net.client() {
-                let access = &mut units;
-                if spawn.shooter.is_none() && !spawn.explicit_shooter {
-                    spawn.shooter_unit = spawn.owner_unit.clone();
-                    spawn.shooter_building = spawn.owner_building.clone();
-                }
-                let unit = access.spawn_projectile(
+                let reference = units.spawn_projectile(
                     unit_type,
                     &spawn,
                     angle,
@@ -1053,25 +906,13 @@ impl CombatWorld {
                     detached_building.as_deref_mut(),
                     &mut super::unit_creation::UnitCreateContext { world, frame },
                 )?;
-                self.events.push(CombatEvent::UnitSpawned {
-                    unit,
-                    unit_type,
-                    projectile_type: spawn.bullet_type,
-                });
-                self.notify_unit_spawn(world, access, frame, &access.units[&unit].unit_ref())?;
+                self.notify_unit_spawn(world, &units, frame, &reference)?;
             }
             if definition.kill_shooter {
-                if spawn.owner.is_some() {
-                    self.kill_owner(
-                        world,
-                        &mut units,
-                        frame,
-                        spawn.owner_unit.as_ref(),
-                        spawn.owner_building.as_ref(),
-                        detached.as_deref_mut(),
-                        detached_building.as_deref_mut(),
-                    )?;
-                }
+                let mut context = CombatContext::new(self, world, units, frame);
+                context.detached = detached;
+                context.detached_building = detached_building;
+                context.kill_owner(spawn.owner.as_ref())?;
             }
             return Ok(None);
         }
@@ -1083,24 +924,11 @@ impl CombatWorld {
                 spawn.team,
             ),
         };
-        let id = bullet.id;
         bullet.type_id = spawn.bullet_type;
         bullet.team = spawn.team;
         bullet.time = 0.0;
-        bullet.owner = spawn.owner;
-        bullet.shooter = spawn.shooter.or(spawn.owner);
-        bullet.owner_unit = spawn.owner_unit;
-        bullet.owner_building = spawn.owner_building;
-        bullet.shooter_unit = if spawn.shooter.is_none() {
-            bullet.owner_unit.clone()
-        } else {
-            spawn.shooter_unit
-        };
-        bullet.shooter_building = if spawn.shooter.is_none() {
-            bullet.owner_building.clone()
-        } else {
-            spawn.shooter_building
-        };
+        bullet.owner = spawn.owner.clone();
+        bullet.shooter = spawn.shooter.or_else(|| spawn.owner.clone());
         bullet.x = spawn.position.x;
         bullet.y = spawn.position.y;
         bullet.origin_x = bullet.x;
@@ -1110,11 +938,21 @@ impl CombatWorld {
         bullet.aim_x = spawn.aim.x;
         bullet.aim_y = spawn.aim.y;
         if !(spawn.aim.x == -1.0 && spawn.aim.y == -1.0) {
-            bullet.aim_tile = spawn.aim_tile.or_else(|| {
-                world
+            bullet.aim_tile = match &spawn.aim_building {
+                Some(reference) => world
+                    .resolve_building_ref_with_detached(
+                        units.world,
+                        reference,
+                        detached_building.as_deref().as_slice(),
+                        detached.as_deref().as_slice(),
+                        &[],
+                    )
+                    .tile_ref_opt()
+                    .cloned(),
+                None => world
                     .tile_world(spawn.aim.x, spawn.aim.y)
-                    .map(|tile| tile.pos())
-            });
+                    .map(|tile| tile.object_ref()),
+            };
         }
         let velocity_random = if definition.velocity_scale_rand_min != 1.0
             || definition.velocity_scale_rand_max != 1.0
@@ -1140,22 +978,14 @@ impl CombatWorld {
                 1.0
             };
         bullet.lifetime = definition.lifetime * spawn.lifetime_scale * life_random;
-        if let Some(reference) = &bullet.owner_unit {
-            let access = &units;
-            let owner = access.resolve_ref(world, reference, detached.as_deref());
-            spawn.damage_multiplier =
-                owner.damage_multiplier * frame.state.rules.unit_damage(spawn.team);
-        } else {
-            if bullet.owner_building.is_some() {
-                spawn.damage_multiplier = frame.state.rules.block_damage(spawn.team);
-            }
-        }
+        let mut context = CombatContext::new(self, world, units, frame);
+        context.detached = detached;
+        context.detached_building = detached_building;
         bullet.damage = if spawn.damage < 0.0 {
             definition.damage
         } else {
             spawn.damage
-        } * spawn.damage_multiplier;
-        bullet.owner_damage_multiplier = spawn.damage_multiplier;
+        } * context.damage_multiplier(&bullet);
         bullet.building_damage_multiplier = definition.building_damage_multiplier;
         bullet.mover = spawn.mover;
         bullet.data_liquid = spawn.data_liquid;
@@ -1165,40 +995,28 @@ impl CombatWorld {
         if let Some(trail) = &mut bullet.trail {
             trail.clear();
         }
-        let mut context = CombatContext::new(self, world, units, frame);
-        context.detached = detached;
-        context.detached_building = detached_building;
         let result = bullet.add(&definition, &mut context);
         if let Err(error) = result {
             context.combat.store_bullet(bullet);
             return Err(error);
         }
-        if definition.keep_velocity {
-            let owner_velocity = if let Some(reference) = &bullet.owner_unit {
-                Some(
-                    context
-                        .units
-                        .resolve_ref(context.world, reference, context.detached.as_deref())
-                        .vel,
-                )
-            } else {
-                spawn.owner_velocity
-            };
-            if let Some(velocity) = owner_velocity {
-                let length = bullet.vel.len();
-                bullet.vel.add(velocity);
+        // Bullet.add may change bullet.owner; keepVelocity uses create's original owner.
+        if definition.keep_velocity && let Some(BulletOwner::Unit(reference)) = &spawn.owner {
+            let owner = context
+                .units
+                .resolve_ref(context.world, reference, context.detached.as_deref());
+            let length = bullet.vel.len();
+            bullet.vel.add(owner.vel);
+            if definition.scale_keep_velocity {
                 let new_length = bullet.vel.len();
-                if definition.scale_keep_velocity && new_length > 0.0 {
+                if new_length > 0.0 {
                     bullet.lifetime *= (length / new_length).min(1.0);
                 }
             }
         }
+        let reference = bullet.identity.clone();
         self.store_bullet(bullet);
-        self.events.push(CombatEvent::Created {
-            id,
-            bullet_type: spawn.bullet_type,
-        });
-        Ok(Some(id))
+        Ok(Some(reference))
     }
     fn notify_unit_spawn(
         &mut self,
@@ -1219,31 +1037,6 @@ impl CombatWorld {
         }
         Ok(())
     }
-    fn kill_owner(
-        &mut self,
-        world: &mut World,
-        units: &mut super::UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
-        owner_unit: Option<&super::unit_ref::UnitRef>,
-        owner_building: Option<&crate::world::BuildingRef>,
-        detached: Option<&mut super::Unit>,
-        detached_building: Option<&mut Building>,
-    ) -> io::Result<()> {
-        if let Some(reference) = owner_unit {
-            units.kill_ref(world, self, frame, reference, detached)?;
-        } else if let Some(reference) = owner_building {
-            crate::world::blocks::defense::block_unit_world::kill_building_ref(
-                world,
-                self,
-                units,
-                frame,
-                reference,
-                detached,
-                detached_building,
-            )?;
-        }
-        Ok(())
-    }
     /// Executed by Logic's one Arc Time.run queue, in original insertion order.
     pub fn run_task(
         &mut self,
@@ -1254,14 +1047,8 @@ impl CombatWorld {
     ) -> io::Result<()> {
         match task {
             CombatTask::Suppression(task) => {
-                let mut context = SuppressionRuntime {
-                    combat: self,
-                    world,
-                    units: super::UnitCombatAccess::new(units),
-                    detached: None,
-                    detached_building: None,
-                    frame,
-                };
+                let mut context =
+                    CombatContext::new(self, world, super::UnitCombatAccess::new(units), frame);
                 super::damage_suppression::run_particle(&mut context, task);
             }
             CombatTask::Explosion(task) => self.run_explosion_task(world, units, frame, task)?,
@@ -1301,13 +1088,15 @@ impl CombatWorld {
                 x,
                 y,
                 rotation,
-                angle_random,
             } => {
                 let bullet = self.captured_bullet_ref(&handle);
-                if bullet.added && bullet.type_id == bullet_type {
+                if bullet.added
+                    && bullet.type_id == bullet_type
+                    && let BulletDefinition::Laser(definition) =
+                        self.bullet_types[bullet_type as usize].clone()
+                {
                     let mut bullet = self.take_captured_bullet(&handle);
-                    let definition = self.bullet_types[bullet_type as usize].clone();
-                    let rotation = rotation + world.rng.range(angle_random);
+                    let rotation = rotation + world.rng.range(definition.lightning_angle_rand);
                     let length = definition.lightning_length
                         + world.rng.random_int_max(definition.lightning_length_rand);
                     let damage = if definition.lightning_damage < 0.0 {
@@ -1415,14 +1204,7 @@ impl CombatWorld {
         color: crate::arc::graphics::Color,
         frame: &mut UnitFrameContext<'_, '_>,
     ) {
-        let mut context = SuppressionRuntime {
-            combat: self,
-            world,
-            units: units.reborrow(),
-            detached: None,
-            detached_building: None,
-            frame,
-        };
+        let mut context = CombatContext::new(self, world, units.reborrow(), frame);
         super::damage_suppression::apply_suppression(
             &mut context,
             team,
@@ -1491,8 +1273,6 @@ impl CombatWorld {
                 let branch = super::lightning::LightningBranch {
                     bullet_type: self.special_bullets.unwrap().damage_lightning,
                     owner: None,
-                    owner_unit: None,
-                    owner_building: None,
                     team: crate::game::team::DERELICT,
                     color: crate::graphics::Pal::POWER,
                     damage: 3.0 + Mathf::pow(power, 0.35),
@@ -1501,7 +1281,6 @@ impl CombatWorld {
                     rotation,
                     length,
                     hitter: false,
-                    damage_multiplier: 1.0,
                     collides_air: true,
                     collides_ground: true,
                     pierce_cap: -1,
@@ -1771,11 +1550,10 @@ impl CombatWorld {
                             super::UnitCombatAccess::new(units),
                             frame,
                         );
-                        context.hit_units.borrow_mut().insert(target_id, reference);
-                        bullet.collision(&definition, &mut context, target, point.x, point.y)?;
+                        bullet.collision(&definition, &mut context, &reference, point.x, point.y)?;
                         super::damage_laser::LineDamageContext::unit_collision(
                             &mut context,
-                            target_id,
+                            &reference,
                             &mut bullet,
                             point.x,
                             point.y,

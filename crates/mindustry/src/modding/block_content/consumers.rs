@@ -178,7 +178,7 @@ pub(in crate::modding) fn read_concrete(
     let mut warnings = Vec::new();
     let result = read_object(class, value, registry, &mut warnings);
     for warning in warnings {
-        eprintln!("{warning}");
+        crate::arc::util::log::warn!("{warning}");
     }
     result
 }

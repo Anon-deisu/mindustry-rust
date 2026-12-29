@@ -99,7 +99,7 @@ pub fn draw_building_plans(
         let mut commands = request.draw_list();
         commands.z = Layer::PLANS - 1.0;
         let namespace = format!("builder-plan-{}", request.unit.id());
-        let mut plans = PlanRenderer::new(world, renderer, options, &namespace);
+        let mut plans = PlanRenderer::new(world, units, renderer, options, &namespace);
         if plan.breaking {
             let block = world.resolve_block(&plan.tile(world).unwrap().block);
             Drawf::selected(

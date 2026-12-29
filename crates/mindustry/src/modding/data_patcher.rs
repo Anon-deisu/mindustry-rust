@@ -75,6 +75,7 @@ pub trait PatchWorldLifecycle {
         world: &mut World,
         units: &mut UnitWorld,
         combat: &mut CombatWorld,
+        effects: &mut crate::entities::effect::EffectSystem,
         registry: &ContentRegistry,
         planets: &mut Planets,
         sector_presets: &mut SectorPresets,
@@ -88,6 +89,7 @@ pub struct PatchContext<'a> {
     pub world: &'a mut World,
     pub units: Option<&'a mut UnitWorld>,
     pub combat: Option<&'a mut CombatWorld>,
+    pub effects: Option<&'a mut crate::entities::effect::EffectSystem>,
     pub weather: Option<&'a mut crate::entities::WeatherWorld>,
     pub registry: &'a mut ContentRegistry,
     pub planets: &'a mut Planets,
@@ -110,6 +112,7 @@ impl<'a> PatchContext<'a> {
             world: &mut logic.world,
             units: Some(&mut logic.units),
             combat: Some(&mut logic.combat),
+            effects: Some(&mut logic.effects),
             weather: Some(&mut logic.weather),
             registry,
             planets,
@@ -299,7 +302,7 @@ impl<'a> PatchContext<'a> {
         let mut visited = Vec::new();
         let mut receiver = PatchReceiver::Content(target.clone());
         for part in path {
-            let (next, reset) = self.with_field(&target, &local, registry, |field| {
+            let (next, sector, reset) = self.with_field(&target, &local, registry, |field| {
                 if let Some(consumer) = field.consumer_ref() {
                     receiver = PatchReceiver::Consumer(consumer.clone());
                 }
@@ -308,7 +311,11 @@ impl<'a> PatchContext<'a> {
                 } else {
                     None
                 };
-                Ok((field.content_target(), reset))
+                let sector = match &field {
+                    Field::Campaign(field) => field.sector_target(),
+                    _ => None,
+                };
+                Ok((field.content_target(), sector, reset))
             })?;
             // DataPatcher.resolve(array, index) captures the original array
             // slot even when the final receiver is a stack or its content.
@@ -321,6 +328,15 @@ impl<'a> PatchContext<'a> {
                 receiver = PatchReceiver::Content(target.clone());
                 local.clear();
                 visited.push(target.clone());
+            } else if let Some(sector) = sector {
+                // Sector isn't a Content. Address its owning array for reset
+                // without enqueueing a Planet.afterPatch callback.
+                target = PatchTarget::Other(ContentKey {
+                    content_type: ContentType::Planet,
+                    id: sector.planet,
+                });
+                receiver = PatchReceiver::Content(target.clone());
+                local = vec!["sectors".into(), sector.id.to_string()];
             }
             local.push(part.clone());
         }
@@ -747,6 +763,9 @@ impl DataPatcher {
             }
         }
         context.registry.set_current_mod(None);
+        if let Some(effects) = context.effects.as_deref_mut() {
+            effects.sync_inline_effects(context.registry)?;
+        }
         pending.retain(|value| !content[value.asset_index].errored);
         let declared_units = context.registry.count(ContentType::Unit);
         for value in &pending {
@@ -785,6 +804,9 @@ impl DataPatcher {
                                 ),
                             );
                         }
+                    }
+                    if let Some(effects) = context.effects.as_deref_mut() {
+                        unit.init_tread_effect(effects);
                     }
                     unit.init_gameplay(combat);
                     units.estimate_dps(id, &combat.bullet_types);
@@ -930,6 +952,9 @@ impl DataPatcher {
             report.applied_assets += 1;
             index += 1;
         }
+        if let Some(effects) = context.effects.as_deref_mut() {
+            effects.sync_inline_effects(context.registry)?;
+        }
         self.initialize_new_bullets(context, initialized_bullets);
         context.refresh_ammo_views();
         for content in &self.after_callbacks {
@@ -1027,7 +1052,7 @@ impl DataPatcher {
                 });
             })
             .inspect_err(|error| {
-                if !error.contains("@NoPatch") {
+                if !error.contains("@NoPatch") && !error.contains("cannot be edited") {
                     report.unimplemented.push(error.clone());
                 }
             })?;
@@ -1047,7 +1072,7 @@ impl DataPatcher {
                 ))
             })
             .inspect_err(|error| {
-                if !error.contains("@NoPatch") {
+                if !error.contains("@NoPatch") && !error.contains("cannot be edited") {
                     report.unimplemented.push(format!(
                         "{}#{}.{}: {error}",
                         key.content_type.name(),
@@ -1289,7 +1314,7 @@ impl DataPatcher {
                 ),
             };
             if let Err(error) = result {
-                eprintln!("Failed to un-apply patch: {error}");
+                crate::arc::util::log::error!("Failed to un-apply patch: {error}");
             }
         }
         // Attribute reset runs last: dotted paths still need their patch IDs.
@@ -1502,6 +1527,7 @@ pub fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> 
                         context.world,
                         units,
                         combat,
+                        context.effects.as_deref_mut().unwrap(),
                         context.registry,
                         context.planets,
                         context.sector_presets,
@@ -2182,6 +2208,7 @@ mod campaign_tests {
             world: &mut base.world,
             units: Some(&mut units),
             combat: None,
+            effects: None,
             weather: None,
             registry: &mut loader.registry,
             planets: &mut base.planets,
@@ -2252,6 +2279,7 @@ mod campaign_tests {
             world: &mut world,
             units: None,
             combat: None,
+            effects: None,
             weather: None,
             registry: &mut registry,
             planets: &mut planets,

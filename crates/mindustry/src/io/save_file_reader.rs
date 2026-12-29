@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/io/SaveFileReader.java
 use super::data::{Reads, Writes};
+use crate::core::Logic;
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 
@@ -184,16 +185,17 @@ pub fn read_string_map<R: Read>(input: &mut Reads<R>) -> io::Result<BTreeMap<Str
 }
 
 pub trait CustomChunk {
-    fn write(&self, output: &mut Writes<&mut dyn Write>) -> io::Result<()>;
-    fn read(&mut self, input: &mut Reads<&mut dyn Read>) -> io::Result<()>;
+    fn write(&mut self, output: &mut dyn Write, logic: &Logic) -> io::Result<()>;
+    fn read(&mut self, input: &mut dyn Read, logic: &mut Logic) -> io::Result<()>;
     fn read_with_length(
         &mut self,
-        input: &mut Reads<&mut dyn Read>,
+        input: &mut dyn Read,
         _length: i32,
+        logic: &mut Logic,
     ) -> io::Result<()> {
-        self.read(input)
+        self.read(input, logic)
     }
-    fn should_write(&self) -> bool {
+    fn should_write(&self, _logic: &Logic) -> bool {
         true
     }
     fn write_net(&self) -> bool {

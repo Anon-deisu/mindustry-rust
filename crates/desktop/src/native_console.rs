@@ -1,7 +1,10 @@
 // Source: core/src/mindustry/ui/fragments/ConsoleFragment.java
 // Source: core/src/mindustry/Vars.java (loadLogger)
 // Source: core/src/mindustry/mod/Scripts.java
-use super::Application;
+use super::{
+    Application,
+    native_log::{self, Level},
+};
 use mindustry::{
     core::logic::LogicEvent,
     game::event_type::Trigger,
@@ -19,29 +22,28 @@ use std::{error::Error, io};
 
 pub(super) fn append_script_logs(console: &mut ConsoleFragment, logs: Vec<ScriptLog>) {
     for log in logs {
-        eprintln!("[{}] {}: {}", log.level, log.source, log.message);
-        let tag = match log.level.as_str() {
-            "debug" => "[green][D][]",
-            "info" => "[royal][I][]",
-            "warn" => "[yellow][W][]",
-            "err" => "[scarlet][E][]",
-            _ => "",
+        let level = match log.level.as_str() {
+            "debug" => Level::Debug,
+            "info" => Level::Info,
+            "warn" => Level::Warn,
+            "err" => Level::Error,
+            _ => Level::None,
         };
-        console.add_message(format!("{tag} [{}]: {}", log.source, log.message));
+        native_log::log(level, format_args!("[{}]: {}", log.source, log.message));
     }
+    native_log::flush_console(console);
 }
 
 impl Application {
+    pub(super) fn console_field_contains(&self, point: [f32; 2]) -> bool {
+        self.ui.menu.console_shown && self.console.field_contains(point)
+    }
+
     fn console_has_other_focus(&self) -> bool {
         self.ui.chat.shown
             || self.ui.config.has_keyboard_focus()
             || self.native_dialog_text_field_id().is_some()
-            || self.ui.menus.editing_text()
             || self.ui.loading.captures_input()
-            || self.ui.join.shown
-            || self.ui.host.shown
-            || self.ui.load_dialog.shown
-            || self.ui.save_dialog.shown
             || self.ui.schematics.shown
     }
 
@@ -109,6 +111,7 @@ impl Application {
     }
 
     pub(super) fn submit_console(&mut self, text: &str) {
+        native_log::flush_console(&mut self.console);
         if let Some(code) = self.console.submit(text) {
             let output = match self.run_console_script(&code) {
                 Ok(output) => output,
@@ -127,6 +130,10 @@ impl Application {
                 let mut scripts = Scripts::new()?;
                 let assets = self.config.assets.clone();
                 scripts.load_global(&assets, &mut self.script_host(scripts.event_hub()))?;
+                mindustry::modding::script_host::register_simulation_events(
+                    &self.simulation_events,
+                    scripts.event_hub(),
+                );
                 scripts
             }
         };
@@ -140,8 +147,9 @@ impl Application {
 
     pub(super) fn pump_script_events(&mut self) -> io::Result<()> {
         let Some(mut scripts) = self.scripts.take() else {
+            native_log::flush_console(&mut self.console);
             // A console created later must not receive events from before it existed.
-            self.logic.events.clear();
+            self.logic.clear_script_events();
             return Ok(());
         };
         let result = scripts.pump_events(&mut self.script_host(scripts.event_hub()));
@@ -155,7 +163,7 @@ impl Application {
         result.map_err(io::Error::other)
     }
 
-    fn script_host(&mut self, hub: HostEventHub) -> GameHost<'_> {
+    pub(super) fn script_host(&mut self, hub: HostEventHub) -> GameHost<'_> {
         let mut host = GameHost::new(
             &mut self.logic,
             &self.content,

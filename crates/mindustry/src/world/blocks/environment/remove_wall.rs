@@ -57,7 +57,7 @@ impl RemoveWall {
         let overlay = world.resolve_tile(tile).overlay.clone();
         let wall_ore = world.floor(&overlay).unwrap().wall_ore;
         if wall_ore {
-            world.set_overlay_on_tile_with_context(tile, air, access, frame);
+            world.set_overlay_on_tile_with_context(tile, air, access, frame)?;
         }
         Ok(())
     }

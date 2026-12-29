@@ -427,6 +427,7 @@ pub struct MapPatchContext<'a> {
     pub cache: &'a mut crate::modding::data_asset_cache::DataAssetCache,
     pub units: Option<&'a mut crate::entities::UnitWorld>,
     pub combat: Option<&'a mut crate::entities::CombatWorld>,
+    pub effects: Option<&'a mut crate::entities::effect::EffectSystem>,
     pub weather: Option<&'a mut crate::entities::WeatherWorld>,
     pub planets: &'a mut crate::content::Planets,
     pub sector_presets: &'a mut crate::content::SectorPresets,
@@ -469,6 +470,7 @@ pub fn load_map_patched(
         context,
         Some(&mut *access.world),
         Some(combat),
+        Some(&mut *frame.effects),
     )?;
     install_document_with_header(
         file,
@@ -495,7 +497,8 @@ pub fn apply_document_patches(
 ) -> io::Result<()> {
     let units = context.units.take();
     let combat = context.combat.take();
-    apply_document_patches_with_owners(world, registry, document, context, units, combat)
+    let effects = context.effects.take();
+    apply_document_patches_with_owners(world, registry, document, context, units, combat, effects)
 }
 
 fn apply_document_patches_with_owners(
@@ -505,6 +508,7 @@ fn apply_document_patches_with_owners(
     context: MapPatchContext<'_>,
     units: Option<&mut crate::entities::UnitWorld>,
     combat: Option<&mut CombatWorld>,
+    effects: Option<&mut crate::entities::effect::EffectSystem>,
 ) -> io::Result<()> {
     let mut assets = read_document_patches(document, context.cache, context.random_uuid)?;
     if let Some(on_load) = context.on_load {
@@ -514,6 +518,7 @@ fn apply_document_patches_with_owners(
         world,
         units,
         combat,
+        effects,
         weather: context.weather,
         registry,
         planets: context.planets,
@@ -582,14 +587,6 @@ pub(super) fn apply_loaded_patches(
         ));
     }
     Ok(())
-}
-
-pub struct MapEntityContext<'a> {
-    pub units: &'a mut crate::entities::UnitWorld,
-    pub rules: &'a crate::game::Rules,
-    pub header: &'a ContentHeader,
-    pub time: f32,
-    pub read_buildings: Option<&'a mut Vec<crate::world::building_ref::BuildingRef>>,
 }
 
 /// SaveReadState's map-to-entities phase retains only mapper, clock and object
@@ -816,39 +813,22 @@ pub fn install_stored_map(
                     )
                 })?;
                 let mut input = Reads::new(saved.data.as_slice());
-                let mut entity_context = MapEntityContext {
-                    units: &mut *access.world,
-                    rules: &frame.state.rules,
-                    header,
+                let mut reader = super::entity_save::EntityReader {
                     time: entities.as_ref().map_or(world.time, |context| context.time),
-                    read_buildings: None,
+                    world,
+                    units: &mut *access.world,
+                    frame,
+                    registry,
+                    header,
                 };
                 super::building_save::read_building_all(
                     &mut input,
-                    world,
-                    registry,
-                    header,
-                    &frame.state.rules,
+                    &mut reader,
                     id,
                     saved.revision,
                     version <= 3,
-                    Some(&mut entity_context),
                 )?;
-                // ConveyorBuild.read performs one updateTile before the map
-                // loader rebuilds proximity. Only the owning tile reads data.
-                let building = &world.buildings[&id];
-                if matches!(
-                    world.logistics.states.get_ref(&building.reference),
-                    Some(crate::world::blocks::distribution::runtime::LogisticsState::Conveyor(_))
-                ) {
-                    world.update_logistics_building(
-                        building.tile,
-                        access.world.last_delta,
-                        combat,
-                        access,
-                        frame,
-                    )?;
-                }
+                world.update_conveyor_after_read(id, combat, access, frame)?;
                 if input.position() as usize != saved.data.len() {
                     return Err(io::Error::new(
                         io::ErrorKind::Unsupported,

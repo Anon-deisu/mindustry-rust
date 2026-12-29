@@ -31,7 +31,7 @@ pub struct Building {
     pub cdump: i32,
     pub rotation: i32,
     pub enabled: bool,
-    pub last_disabler: Option<TilePosition>,
+    pub last_disabler: Option<super::BuildingRef>,
     pub last_accessed: Option<String>,
     pub visual_liquid: f32,
     pub visible_flags: i64,
@@ -166,6 +166,7 @@ impl Building {
     }
     pub fn bind_tile_ref(&mut self, tile: super::TileRef) {
         self.tile = tile.pos();
+        self.reference.set_pos(self.tile);
         self.tile_reference = Some(tile);
     }
     pub fn pos(&self) -> TilePosition {
@@ -307,11 +308,9 @@ impl Building {
         content: ConsumerContext<'_>,
         inputs: ConsumptionInputs,
     ) {
-        let inputs = inputs.with_block_consumers(block);
         for consumer in &block.consumers {
-            consumer.trigger_with_multiplier(self, content, inputs.multiplier);
+            consumer.trigger_with_inputs(self, content, &inputs);
         }
-        inputs.trigger(self);
     }
     pub fn can_consume(&self) -> bool {
         self.potential_efficiency > 0.0
@@ -391,7 +390,6 @@ impl Building {
         inputs: ConsumptionInputs,
         extra: impl FnOnce(&Building) -> f32,
     ) -> Option<Box<ConsumptionPass>> {
-        let inputs = inputs.with_block_consumers(block);
         self.update_consumption_internal(
             block,
             delta,
@@ -463,7 +461,7 @@ impl Building {
             delta,
             state,
             content,
-            inputs.with_block_consumers(block),
+            inputs,
             extra.map(|value| move |_: &Building| value),
             multiplier,
         )
@@ -495,7 +493,7 @@ impl Building {
         extra: Option<impl FnOnce(&Building) -> f32>,
         multiplier: impl FnOnce(&mut Building),
     ) -> bool {
-        if (!block.has_consumers && !inputs.has_consumers() && extra.is_none()) || state.cheating {
+        if (!block.has_consumers && extra.is_none()) || state.cheating {
             self.potential_efficiency = if self.enabled && state.production_valid {
                 1.0
             } else {
@@ -531,32 +529,16 @@ impl Building {
             min_efficiency = crate::arc::math::Mathf::min(min_efficiency, result);
         }
         for consumer in &block.non_optional_consumers {
-            let result = if consumer.dynamic_input_covered(inputs) {
-                consumer.efficiency_with_multiplier(self, delta, state, content, inputs.multiplier)
-            } else {
-                0.0
-            };
-            if !consumer.is_power() && result <= 0.0000001 {
+            let result = consumer.efficiency_with_inputs(self, delta, state, content, inputs);
+            if block.cons_power.as_ref() != Some(consumer) && result <= 0.0000001 {
                 self.should_consume_power = false;
             }
             min_efficiency = crate::arc::math::Mathf::min(min_efficiency, result);
         }
         for consumer in &block.optional_consumers {
-            let result = if consumer.dynamic_input_covered(inputs) {
-                consumer.efficiency_with_multiplier(self, delta, state, content, inputs.multiplier)
-            } else {
-                0.0
-            };
+            let result = consumer.efficiency_with_inputs(self, delta, state, content, inputs);
             self.optional_efficiency =
                 crate::arc::math::Mathf::min(self.optional_efficiency, result);
-        }
-        if inputs.has_consumers() {
-            let result =
-                inputs.efficiency(self, delta, state.trigger_valid, state.efficiency_scale);
-            if result <= 0.0000001 {
-                self.should_consume_power = false;
-            }
-            min_efficiency = crate::arc::math::Mathf::min(min_efficiency, result);
         }
         self.efficiency = min_efficiency;
         self.optional_efficiency =
@@ -569,23 +551,32 @@ impl Building {
         multiplier(self);
         update && self.efficiency > 0.0
     }
-    pub fn module_bitmask(&self) -> u8 {
+    fn module_bitmask(&self, valid_disabler: bool) -> u8 {
         u8::from(self.items.is_some())
             | (u8::from(self.power.is_some()) << 1)
             | (u8::from(self.liquids.is_some()) << 2)
             | 8
             | (u8::from(self.time_scale != 1.0) << 4)
-            | (u8::from(self.last_disabler.is_some()) << 5)
+            | (u8::from(valid_disabler) << 5)
     }
-    pub fn write_base<W: Write>(&self, out: &mut W, fog: bool) -> io::Result<()> {
+    pub fn write_base<'a, W: Write>(
+        &self,
+        out: &mut W,
+        fog: bool,
+        world: &crate::core::World,
+        resolve: impl FnOnce(&super::BuildingRef) -> &'a Building,
+    ) -> io::Result<()> {
         let visibility = fog && self.visible_flags != 0;
+        let disabler = self.last_disabler.as_ref().map(resolve).filter(|building| {
+            world.building_is_valid(building)
+        });
         out.write_all(&self.health.to_be_bytes())?;
         out.write_all(&[
             self.rotation as u8 | 0x80,
             self.team,
             if visibility { 4 } else { 3 },
             u8::from(self.enabled),
-            self.module_bitmask(),
+            self.module_bitmask(disabler.is_some()),
         ])?;
         if let Some(module) = &self.items {
             module.write(out)?;
@@ -600,8 +591,8 @@ impl Building {
             out.write_all(&self.time_scale.to_be_bytes())?;
             out.write_all(&self.time_scale_duration.to_be_bytes())?;
         }
-        if let Some(disabler) = self.last_disabler {
-            out.write_all(&disabler.to_be_bytes())?;
+        if let Some(disabler) = disabler {
+            out.write_all(&disabler.pos().to_be_bytes())?;
         }
         out.write_all(&[
             (self.efficiency.clamp(0.0, 1.0) * 255.0) as u8,
@@ -616,14 +607,16 @@ impl Building {
         &mut self,
         input: &mut R,
         block: &Block,
+        tiles: &super::Tiles,
         counts: (usize, usize),
     ) -> io::Result<()> {
-        self.read_base_mapped(input, block, counts, Some, Some)
+        self.read_base_mapped(input, block, tiles, counts, Some, Some)
     }
     pub fn read_base_mapped<R: Read>(
         &mut self,
         input: &mut R,
         block: &Block,
+        tiles: &super::Tiles,
         counts: (usize, usize),
         mut item_map: impl FnMut(ContentId) -> Option<ContentId>,
         mut liquid_map: impl FnMut(ContentId) -> Option<ContentId>,
@@ -642,7 +635,7 @@ impl Building {
         let rot = byte(input)?;
         self.team = byte(input)?;
         self.rotation = (rot & 0x7f) as i32;
-        let mut bits = self.module_bitmask();
+        let mut bits = self.module_bitmask(self.last_disabler.is_some());
         let mut version = 0;
         let legacy = rot & 0x80 == 0;
         if !legacy {
@@ -682,7 +675,7 @@ impl Building {
         if bits & 32 != 0 {
             let mut b = [0; 4];
             input.read_exact(&mut b)?;
-            self.last_disabler = Some(i32::from_be_bytes(b));
+            self.last_disabler = tiles.getp(i32::from_be_bytes(b)).and_then(|tile| tile.build.clone());
         }
         if version <= 2 {
             byte(input)?;

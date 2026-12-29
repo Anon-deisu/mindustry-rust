@@ -39,6 +39,9 @@ rules! {
     wait_enemies: bool = false,
     attack_mode: bool = false,
     editor: bool = false,
+    // Session-only view of GameState.playtesting_map for block callbacks.
+    // Unlike editor, this is never written to Rules JSON or sent over the wire.
+    playtesting: bool = false,
     derelict_repair: bool = true,
     can_game_over: bool = true,
     core_capture: bool = false,
@@ -150,7 +153,7 @@ impl Rules {
         registry: &crate::content::ContentRegistry,
         blocks: &crate::world::BlockStore,
     ) -> Result<Self, String> {
-        Self::from_json(&self.to_json(registry, blocks)?, registry)
+        crate::io::json_io::copy(self, registry, blocks)
     }
     /// Transfers map-only content fields after patched content is loaded.
     pub fn retain_content_fields(
@@ -258,64 +261,89 @@ impl Rules {
     }
 }
 
-#[derive(Clone, Debug, serde::Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct TeamRule {
-    pub ai_core_spawn: bool,
-    pub protect_cores: bool,
-    pub check_placement: bool,
-    pub cheat: bool,
-    pub fill_items: bool,
-    pub infinite_resources: bool,
-    pub prebuild_ai: bool,
-    pub build_ai: bool,
-    pub build_ai_tier: f32,
-    pub rts_ai: bool,
-    pub rts_min_squad: i32,
-    pub rts_max_squad: i32,
-    pub rts_min_weight: f32,
-    pub unit_factory_activation_delay: f32,
-    pub unit_build_speed_multiplier: f32,
-    pub unit_damage_multiplier: f32,
-    pub unit_crash_damage_multiplier: f32,
-    pub unit_mine_speed_multiplier: f32,
-    pub unit_cost_multiplier: f32,
-    pub unit_health_multiplier: f32,
-    pub block_health_multiplier: f32,
-    pub block_damage_multiplier: f32,
-    pub build_speed_multiplier: f32,
-    pub extra_core_build_radius: f32,
+macro_rules! team_rule {
+    ($($name:ident: $ty:ident = $default:expr => $key:literal,)*) => {
+        #[derive(Clone, Debug)]
+        pub struct TeamRule { $(pub $name: $ty,)* }
+
+        impl Default for TeamRule {
+            fn default() -> Self {
+                Self { $($name: $default,)* }
+            }
+        }
+
+        impl serde::Serialize for TeamRule {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeMap;
+                // Arc compares against the no-argument constructor, not the
+                // team-specific rule. Float.equals distinguishes signed zero.
+                let prototype = Self::default();
+                let mut map = serializer.serialize_map(None)?;
+                $(
+                    if team_rule!(@diff self, prototype, $name, $ty) {
+                        team_rule!(@write map, self, $name, $key, $ty);
+                    }
+                )*
+                map.end()
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for TeamRule {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                use super::json_fields::JsonField;
+                let fields = <serde_json::Map<String, serde_json::Value> as serde::Deserialize>
+                    ::deserialize(deserializer)?;
+                let mut rule = Self::default();
+                for (key, value) in fields {
+                    match key.as_str() {
+                        $($key => rule.$name = <$ty>::read(&value, $key)
+                            .map_err(serde::de::Error::custom)?,)*
+                        _ => {}
+                    }
+                }
+                Ok(rule)
+            }
+        }
+    };
+    (@diff $this:ident, $prototype:ident, $field:ident, f32) => {
+        $this.$field.to_bits() != $prototype.$field.to_bits()
+    };
+    (@diff $this:ident, $prototype:ident, $field:ident, $ty:ident) => {
+        $this.$field != $prototype.$field
+    };
+    (@write $map:ident, $this:ident, $field:ident, $key:literal, f32) => {
+        $map.serialize_entry($key, &crate::io::json_value::float_json($this.$field))?
+    };
+    (@write $map:ident, $this:ident, $field:ident, $key:literal, $ty:ident) => {
+        $map.serialize_entry($key, &$this.$field)?
+    };
 }
 
-impl Default for TeamRule {
-    fn default() -> Self {
-        Self {
-            ai_core_spawn: true,
-            protect_cores: true,
-            check_placement: true,
-            cheat: false,
-            fill_items: false,
-            infinite_resources: false,
-            prebuild_ai: false,
-            build_ai: false,
-            build_ai_tier: 1.0,
-            rts_ai: false,
-            rts_min_squad: 4,
-            rts_max_squad: 50,
-            rts_min_weight: 1.2,
-            unit_factory_activation_delay: 0.0,
-            unit_build_speed_multiplier: 1.0,
-            unit_damage_multiplier: 1.0,
-            unit_crash_damage_multiplier: 1.0,
-            unit_mine_speed_multiplier: 1.0,
-            unit_cost_multiplier: 1.0,
-            unit_health_multiplier: 1.0,
-            block_health_multiplier: 1.0,
-            block_damage_multiplier: 1.0,
-            build_speed_multiplier: 1.0,
-            extra_core_build_radius: 0.0,
-        }
-    }
+team_rule! {
+    ai_core_spawn: bool = true => "aiCoreSpawn",
+    protect_cores: bool = true => "protectCores",
+    check_placement: bool = true => "checkPlacement",
+    cheat: bool = false => "cheat",
+    fill_items: bool = false => "fillItems",
+    infinite_resources: bool = false => "infiniteResources",
+    prebuild_ai: bool = false => "prebuildAi",
+    build_ai: bool = false => "buildAi",
+    build_ai_tier: f32 = 1.0 => "buildAiTier",
+    rts_ai: bool = false => "rtsAi",
+    rts_min_squad: i32 = 4 => "rtsMinSquad",
+    rts_max_squad: i32 = 50 => "rtsMaxSquad",
+    rts_min_weight: f32 = 1.2 => "rtsMinWeight",
+    unit_factory_activation_delay: f32 = 0.0 => "unitFactoryActivationDelay",
+    unit_build_speed_multiplier: f32 = 1.0 => "unitBuildSpeedMultiplier",
+    unit_damage_multiplier: f32 = 1.0 => "unitDamageMultiplier",
+    unit_crash_damage_multiplier: f32 = 1.0 => "unitCrashDamageMultiplier",
+    unit_mine_speed_multiplier: f32 = 1.0 => "unitMineSpeedMultiplier",
+    unit_cost_multiplier: f32 = 1.0 => "unitCostMultiplier",
+    unit_health_multiplier: f32 = 1.0 => "unitHealthMultiplier",
+    block_health_multiplier: f32 = 1.0 => "blockHealthMultiplier",
+    block_damage_multiplier: f32 = 1.0 => "blockDamageMultiplier",
+    build_speed_multiplier: f32 = 1.0 => "buildSpeedMultiplier",
+    extra_core_build_radius: f32 = 0.0 => "extraCoreBuildRadius",
 }
 
 impl TeamRule {
@@ -326,67 +354,6 @@ impl TeamRule {
             rule.check_placement = false;
         }
         rule
-    }
-}
-
-impl serde::Serialize for TeamRule {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-        // JsonIO uses Arc Json's default prototypes. TeamRule's prototype is
-        // its no-argument constructor, not the team-specific constructor.
-        let prototype = Self::default();
-        let mut map = serializer.serialize_map(None)?;
-        macro_rules! field {
-            ($member:ident, $name:literal) => {
-                if self.$member != prototype.$member {
-                    map.serialize_entry($name, &self.$member)?;
-                }
-            };
-            ($member:ident, $name:literal, float) => {
-                // Java Float.equals distinguishes signed zero. All prototype
-                // values are finite, so an actual NaN always differs as well.
-                if self.$member.to_bits() != prototype.$member.to_bits() {
-                    map.serialize_entry($name, &self.$member)?;
-                }
-            };
-        }
-        field!(ai_core_spawn, "aiCoreSpawn");
-        field!(protect_cores, "protectCores");
-        field!(check_placement, "checkPlacement");
-        field!(cheat, "cheat");
-        field!(fill_items, "fillItems");
-        field!(infinite_resources, "infiniteResources");
-        field!(prebuild_ai, "prebuildAi");
-        field!(build_ai, "buildAi");
-        field!(build_ai_tier, "buildAiTier", float);
-        field!(rts_ai, "rtsAi");
-        field!(rts_min_squad, "rtsMinSquad");
-        field!(rts_max_squad, "rtsMaxSquad");
-        field!(rts_min_weight, "rtsMinWeight", float);
-        field!(
-            unit_factory_activation_delay,
-            "unitFactoryActivationDelay",
-            float
-        );
-        field!(
-            unit_build_speed_multiplier,
-            "unitBuildSpeedMultiplier",
-            float
-        );
-        field!(unit_damage_multiplier, "unitDamageMultiplier", float);
-        field!(
-            unit_crash_damage_multiplier,
-            "unitCrashDamageMultiplier",
-            float
-        );
-        field!(unit_mine_speed_multiplier, "unitMineSpeedMultiplier", float);
-        field!(unit_cost_multiplier, "unitCostMultiplier", float);
-        field!(unit_health_multiplier, "unitHealthMultiplier", float);
-        field!(block_health_multiplier, "blockHealthMultiplier", float);
-        field!(block_damage_multiplier, "blockDamageMultiplier", float);
-        field!(build_speed_multiplier, "buildSpeedMultiplier", float);
-        field!(extra_core_build_radius, "extraCoreBuildRadius", float);
-        map.end()
     }
 }
 

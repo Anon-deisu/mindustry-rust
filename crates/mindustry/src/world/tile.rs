@@ -85,8 +85,8 @@ pub struct Tile {
 
 impl crate::core::World {
     /// Flammability includes the shared inventory of the center building.
-    pub fn tile_flammability(&self, position: TilePosition) -> f32 {
-        let tile = self.tile_at(position).unwrap();
+    pub fn tile_flammability(&self, reference: &TileRef, units: &crate::entities::UnitWorld) -> f32 {
+        let tile = self.resolve_tile(reference);
         let block = self.resolve_block(&tile.block);
         if block.is_air() {
             return self
@@ -95,9 +95,10 @@ impl crate::core::World {
                 .liquid_drop
                 .map_or(0.0, |liquid| self.liquids[liquid as usize].flammability);
         }
-        let Some(building) = tile.build_id().and_then(|id| self.buildings.get(&id)) else {
+        let Some(reference) = &tile.build else {
             return 0.0;
         };
+        let building = self.resolve_building_ref(units, reference, None);
         let mut result = 0.0;
         if block.has_items && building.items.as_ref().unwrap().total() > 0 {
             result += building

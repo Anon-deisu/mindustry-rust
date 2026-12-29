@@ -3,7 +3,7 @@
 // Source: Arc/arc-core/src/arc/struct/StringMap.java (of)
 use super::{
     data::{Reads, Writes},
-    json_reader,
+    json_io, json_reader,
     save_file_reader::{read_string_map, write_string_map},
 };
 use crate::{
@@ -17,7 +17,7 @@ use crate::{
     entities::{UnitWorld, comp::Player},
     game::{GameState, GameStats, Rules, Waves, team::DERELICT},
     maps::Map,
-    type_::{MapLocales, SectorId},
+    type_::SectorId,
     world::{BlockStore, meta::env},
 };
 use std::{
@@ -129,13 +129,11 @@ pub fn build_metadata(
         ("wavetime", float_to_java_string(state.wavetime)),
         (
             "stats",
-            serde_json::to_string(&state.stats.to_json(registry, blocks).map_err(invalid)?)
-                .map_err(invalid)?,
+            json_io::write_value(&state.stats.to_json(registry, blocks).map_err(invalid)?),
         ),
         (
             "rules",
-            serde_json::to_string(&state.rules.to_json(registry, blocks).map_err(invalid)?)
-                .map_err(invalid)?,
+            json_io::write(&state.rules, registry, blocks).map_err(invalid)?,
         ),
         (
             "sectorPreset",
@@ -143,15 +141,15 @@ pub fn build_metadata(
         ),
         (
             "locales",
-            serde_json::to_string(&state.map_locales).map_err(invalid)?,
+            json_io::write_value(&serde_json::to_value(&state.map_locales)?),
         ),
         (
             "mods",
-            serde_json::to_string(context.mods).map_err(invalid)?,
+            json_io::write_value(&serde_json::to_value(context.mods)?),
         ),
         (
             "controlGroups",
-            serde_json::to_string(&groups).map_err(invalid)?,
+            json_io::write_value(&serde_json::to_value(groups)?),
         ),
         ("width", context.width.to_string()),
         ("height", context.height.to_string()),
@@ -265,10 +263,8 @@ pub fn apply_metadata(
         registry,
     )
     .map_err(invalid)?;
-    state.map_locales = serde_json::from_value::<MapLocales>(parse_json(
-        tags.get("locales").map_or("{}", String::as_str),
-    )?)
-    .map_err(invalid)?;
+    state.map_locales = json_io::read_strings(tags.get("locales").map_or("{}", String::as_str))
+        .map_err(invalid)?;
     let pending = PendingRules {
         rule_string: Some(tags.get("rules").cloned().unwrap_or_else(|| "{}".into())),
     };

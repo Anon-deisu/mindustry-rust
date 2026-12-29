@@ -32,6 +32,7 @@ pub struct CampaignContentOwners<'a> {
     pub presets: &'a mut SectorPresets,
     pub loadouts: &'a crate::content::Loadouts,
     pub waves: &'a mut crate::game::Waves,
+    pub settings: &'a crate::arc::settings::Settings,
     pub assets: Option<&'a Path>,
     pub file_tree: Option<&'a crate::core::FileTree>,
     pub build: i32,
@@ -43,6 +44,45 @@ pub struct PendingContent {
     pub asset_index: usize,
     pub fields: Vec<(String, Jval)>,
     pub warnings: Vec<String>,
+}
+
+struct Declaration {
+    fields: Vec<(String, Jval)>,
+    team: Option<crate::TeamId>,
+}
+
+impl Declaration {
+    fn parse(asset: &ContentAsset) -> Result<Option<Self>, String> {
+        // ContentParser.parse escapes '#' in .json files before the Jval pass.
+        let escaped;
+        let text = if asset.base.path.ends_with(".json") {
+            escaped = asset.data.replace('#', "\\#");
+            &escaped
+        } else {
+            &asset.data
+        };
+        let mut fields = match parse_hjson_document(text).map_err(|error| error.to_string())? {
+            Jval::Object(fields) => fields,
+            Jval::String(_)
+                if matches!(
+                    asset.content_type,
+                    ContentType::Planet | ContentType::Sector
+                ) =>
+            {
+                return Ok(None);
+            }
+            _ => return Err("Content JSON must be an object, not a single value.".into()),
+        };
+        // TeamEntry parses and removes its selector before readBundle even
+        // when an existing entry is being edited.
+        let team = if asset.content_type == ContentType::Team {
+            let selector = take_value(&mut fields, "team").ok_or("Team field missing.")?;
+            Some(parse_team(&selector)?.id)
+        } else {
+            None
+        };
+        Ok(Some(Self { fields, team }))
+    }
 }
 
 pub struct ContentParser;
@@ -124,20 +164,16 @@ impl ContentParser {
                 }));
             }
             ContentType::Sector => {
-                field_i32(fields, "sector", 0)?;
-                if !fields.iter().any(|(key, _)| key == "sector") {
-                    return Err("SectorPresets must have a sector number".into());
+                if !fields
+                    .iter()
+                    .any(|(key, value)| key == "sector" && matches!(value, Jval::Number(_)))
+                {
+                    return Err("SectorPresets must have a sector number.".into());
                 }
-                let rules = take_value(fields, "rules")
-                    .map(parse_rule_setter)
-                    .transpose()?;
                 let id = registry
                     .register(kind, name)
                     .map_err(|error| error.to_string())?;
                 let mut preset = SectorPreset::new(id, name, None);
-                if let Some(rules) = rules {
-                    preset.rule_setter = Some(rules);
-                }
                 metadata(&mut preset.unlockable, asset, origin, fields)?;
                 fields.retain(|(key, _)| !matches!(key.as_str(), "type" | "map" | "file"));
                 campaign.presets.all.push(preset);
@@ -160,8 +196,10 @@ impl ContentParser {
         combat: Option<&mut CombatWorld>,
     ) -> Result<PendingContent, String> {
         let name = format!("dp-{}", asset.base.name);
+        let declaration = Declaration::parse(asset)?.ok_or("Content must be a JSON object")?;
         Self::declare_named(
             asset,
+            declaration,
             asset_index,
             &name,
             ModOrigin::DataPatch,
@@ -175,6 +213,7 @@ impl ContentParser {
 
     fn declare_named(
         asset: &mut ContentAsset,
+        declaration: Declaration,
         asset_index: usize,
         name: &str,
         origin: ModOrigin,
@@ -184,11 +223,7 @@ impl ContentParser {
         mut campaign: Option<&mut CampaignContentOwners<'_>>,
         combat: Option<&mut CombatWorld>,
     ) -> Result<PendingContent, String> {
-        let Jval::Object(mut fields) =
-            parse_hjson_document(&asset.data).map_err(|error| error.to_string())?
-        else {
-            return Err("Content must be a JSON object".into());
-        };
+        let Declaration { mut fields, team } = declaration;
         for (name, value) in &fields {
             if name == "name" || name == "description" {
                 string(value)?;
@@ -249,14 +284,16 @@ impl ContentParser {
                 }));
             }
             ContentType::Liquid => {
-                let cell = match class.as_deref() {
-                    None | Some("Liquid") | Some("liquid") => false,
-                    Some("CellLiquid") | Some("cellLiquid") => true,
-                    Some(value) => {
-                        return Err(format!(
-                            "Concrete liquid class '{value}' has no typed parser"
-                        ));
-                    }
+                let class = super::block_content::resolve_nested(
+                    class.as_deref().unwrap_or(""),
+                    "Liquid",
+                    &mut warnings,
+                    registry,
+                );
+                let cell = match class {
+                    "Liquid" => false,
+                    "CellLiquid" => true,
+                    _ => return Err(format!("Class '{class}' is not a Liquid")),
                 };
                 let id = registry
                     .register(ContentType::Liquid, name)
@@ -281,6 +318,7 @@ impl ContentParser {
                     .register(ContentType::Status, name)
                     .map_err(|error| error.to_string())?;
                 let mut value = StatusEffect::new(id, name);
+                value.init_block = Some(init_status_from_json);
                 metadata(&mut value.unlockable, asset, origin, &mut fields)?;
                 // StatusEffect declarations may carry the same optional
                 // `type: StatusEffect` marker as Java content files.
@@ -333,21 +371,27 @@ impl ContentParser {
                 }));
             }
             ContentType::Weather => {
+                let class = class.as_deref().ok_or(
+                    "You are missing a \"type\". It must be added before the file can be parsed.",
+                )?;
+                let class = super::block_content::resolve_nested(
+                    class,
+                    "ParticleWeather",
+                    &mut warnings,
+                    registry,
+                );
+                let create: fn(crate::ContentId, &str) -> Weather = match class {
+                    "ParticleWeather" => |id, name| ParticleWeather::new(id, name),
+                    "RainWeather" => |id, name| RainWeather::new(id, name),
+                    "SolarFlare" => |id, name| SolarFlare::new(id, name),
+                    "MagneticStorm" => |id, name| MagneticStorm::new(id, name),
+                    "Weather" => |id, name| Weather::new(id, name),
+                    _ => return Err(format!("Class '{class}' is not a Weather")),
+                };
                 let id = registry
                     .register(ContentType::Weather, name)
                     .map_err(|error| error.to_string())?;
-                let mut value = match class.as_deref() {
-                    None | Some("ParticleWeather") | Some("particle") | Some("particleWeather") => {
-                        ParticleWeather::new(id, name)
-                    }
-                    Some("RainWeather") | Some("rain") | Some("rainWeather") => {
-                        RainWeather::new(id, name)
-                    }
-                    Some("SolarFlare") | Some("solarFlare") => SolarFlare::new(id, name),
-                    Some("MagneticStorm") | Some("magneticStorm") => MagneticStorm::new(id, name),
-                    Some("Weather") | Some("weather") => Weather::new(id, name),
-                    Some(value) => return Err(format!("Invalid weather type: '{value}'")),
-                };
+                let mut value = create(id, name);
                 metadata(&mut value.unlockable, asset, origin, &mut fields)?;
                 fields.retain(|(key, _)| key != "type");
                 registry.bind_weather(value);
@@ -357,18 +401,12 @@ impl ContentParser {
                 }));
             }
             ContentType::Team => {
-                let team_value = fields
-                    .iter()
-                    .find(|(key, _)| key == "team")
-                    .map(|(_, value)| value)
-                    .ok_or("Team field missing")?;
-                let team = parse_team(team_value)?;
                 let id = registry
                     .register(ContentType::Team, name)
                     .map_err(|error| error.to_string())?;
-                let mut value = TeamEntry::new(id, name, team.id);
+                let mut value = TeamEntry::new(id, name, team.unwrap());
                 metadata(&mut value.unlockable, asset, origin, &mut fields)?;
-                fields.retain(|(key, _)| key != "team" && key != "type");
+                fields.retain(|(key, _)| key != "type");
                 registry.bind_team_entry(value);
                 asset.content = Some(PatchTarget::Other(ContentKey {
                     content_type: ContentType::Team,
@@ -404,159 +442,12 @@ impl ContentParser {
         world: &mut World,
         units: Option<&mut UnitWorld>,
         registry: &mut ContentRegistry,
-        mut campaign: Option<&mut CampaignContentOwners<'_>>,
+        campaign: Option<&mut CampaignContentOwners<'_>>,
         combat: Option<&mut CombatWorld>,
     ) -> Result<PendingContent, String> {
-        let name = file.file_stem().unwrap().to_string_lossy();
-        let full_name = format!("{}-{name}", loaded.name);
-        let mut asset = ContentAsset::new(&file.to_string_lossy(), content_type, json);
-        let declaration = parse_hjson_document(&asset.data).map_err(|error| error.to_string())?;
-        let Jval::Object(declaration_fields) = &declaration else {
-            if matches!(content_type, ContentType::Planet | ContentType::Sector) {
-                let Jval::String(reference_name) = declaration else {
-                    return Err("Content must be a JSON object or content-name string".into());
-                };
-                let id = registry
-                    // Java ContentParser.locate prefers a vanilla/name match,
-                    // then tries the current mod-prefixed content name.
-                    .id(content_type, &reference_name)
-                    .or_else(|| registry.id(content_type, &registry.transform_name(&reference_name)))
-                    .ok_or_else(|| {
-                        format!("Unknown {} content '{reference_name}'", content_type.name())
-                    })?;
-                let key = ContentKey { content_type, id };
-                return Ok(PendingContent {
-                    key,
-                    target: PatchTarget::Other(key),
-                    asset_index: 0,
-                    fields: Vec::new(),
-                    warnings: Vec::new(),
-                });
-            }
-            return Err("Content must be a JSON object".into());
-        };
-        let explicit_block_type = content_type == ContentType::Block
-            && declaration_fields.iter().any(|(name, _)| name == "type");
-        let registered = registry
-            .id(content_type, &name)
-            .or_else(|| registry.id(content_type, &full_name));
-        let existing = (content_type != ContentType::Planet)
-            .then_some(registered)
-            .flatten();
-        if let Some(id) = existing.filter(|_| !explicit_block_type) {
-            let Jval::Object(mut fields) =
-                parse_hjson_document(&asset.data).map_err(|error| error.to_string())?
-            else {
-                return Err("Content must be a JSON object".into());
-            };
-            let key = ContentKey { content_type, id };
-            let target = if content_type == ContentType::Block {
-                PatchTarget::Block(registry.block_reference(id))
-            } else {
-                PatchTarget::Other(key)
-            };
-            match content_type {
-                ContentType::Planet => {
-                    let campaign = campaign
-                        .as_deref_mut()
-                        .ok_or("Planet replacement requires campaign owners")?;
-                    let planet = campaign
-                        .planets
-                        .all
-                        .get_mut(id as usize)
-                        .ok_or("Planet exists in registry but has no live definition")?;
-                    planet.minfo.source_file = Some(file.to_owned());
-                    read_metadata(&mut planet.unlockable, &mut fields)?;
-                }
-                ContentType::Sector => {
-                    let campaign = campaign
-                        .as_deref_mut()
-                        .ok_or("Sector replacement requires campaign owners")?;
-                    let preset = campaign
-                        .presets
-                        .all
-                        .get_mut(id as usize)
-                        .ok_or("Sector exists in registry but has no live definition")?;
-                    preset.minfo.source_file = Some(file.to_owned());
-                    read_metadata(&mut preset.unlockable, &mut fields)?;
-                    if let Some(rules) = take_value(&mut fields, "rules") {
-                        preset.rule_setter = Some(parse_rule_setter(rules)?);
-                    }
-                }
-                ContentType::Weather => {
-                    registry
-                        .with_weather_mut(id, |weather| {
-                            weather.minfo.source_file = Some(file.to_owned());
-                            read_metadata(&mut weather.unlockable, &mut fields)
-                        })
-                        .ok_or("Missing weather owner")??;
-                }
-                ContentType::Team => {
-                    registry
-                        .with_team_entry_mut(id, |entry| {
-                            entry.minfo.source_file = Some(file.to_owned());
-                            read_metadata(&mut entry.unlockable, &mut fields)
-                        })
-                        .ok_or("Missing team entry owner")??;
-                }
-                _ => {
-                    let value = unlockable_mut(world, units, &target)?;
-                    // Replacements preserve the definition's original mod ownership.
-                    value.minfo.source_file = Some(file.to_owned());
-                    read_metadata(value, &mut fields)?;
-                }
-            }
-            if content_type == ContentType::Team {
-                if let Some(index) = fields.iter().position(|(key, _)| key == "team") {
-                    fields.remove(index);
-                }
-            }
-            // Java's existing-content parsers either strip `type` explicitly
-            // (UnitType) or let reflective readFields ignore it.  The typed
-            // Rust pass reports unknown fields, so discard constructor markers
-            // before deferred reads.  `template` is likewise constructor-only
-            // for a newly declared UnitType and is ignored on overrides.
-            if matches!(
-                content_type,
-                ContentType::Item
-                    | ContentType::Liquid
-                    | ContentType::Status
-                    | ContentType::Weather
-                    | ContentType::Unit
-                    | ContentType::Team
-                    | ContentType::Planet
-                    | ContentType::Sector
-            ) {
-                fields.retain(|(key, _)| {
-                    key != "type" && (content_type != ContentType::Unit || key != "template")
-                });
-            }
-            return Ok(PendingContent {
-                key,
-                target,
-                asset_index: 0,
-                fields,
-                warnings: Vec::new(),
-            });
-        }
-        let mut pending = Self::declare_named(
-            &mut asset,
-            0,
-            &full_name,
-            ModOrigin::Mod {
-                name: loaded.name.clone(),
-                display_name: loaded.meta.display_name.clone().unwrap(),
-            },
-            world,
-            units,
-            registry,
-            campaign,
-            combat,
-        )?;
-        if explicit_block_type && registered.is_some() {
-            pending.warnings.insert(0, format!("{full_name} re-declares a type and is interpreted as a new block; omit type to override an existing block"));
-        }
-        Ok(pending)
+        Self::declare_mod_with_bundle(
+            loaded, file, content_type, json, world, units, registry, None, campaign, combat,
+        )
     }
 
     pub fn declare_mod_with_bundle(
@@ -567,203 +458,147 @@ impl ContentParser {
         world: &mut World,
         mut units: Option<&mut UnitWorld>,
         registry: &mut ContentRegistry,
-        bundle: Option<&mut crate::ui::Bundle>,
+        mut bundle: Option<&mut crate::ui::Bundle>,
         mut campaign: Option<&mut CampaignContentOwners<'_>>,
         combat: Option<&mut CombatWorld>,
     ) -> Result<PendingContent, String> {
-        if matches!(content_type, ContentType::Planet | ContentType::Sector)
-            && matches!(
-                parse_hjson_document(&json).map_err(|error| error.to_string())?,
-                Jval::String(_)
-            )
-        {
-            // Planet/Sector string references use locate() and have no
-            // localized fields to feed through readBundle.
-            return Self::declare_mod(
-                loaded,
-                file,
-                content_type,
-                json,
-                world,
-                units,
-                registry,
-                campaign,
-                combat,
-            );
-        }
-        let Some(bundle) = bundle else {
-            return Self::declare_mod(
-                loaded,
-                file,
-                content_type,
-                json,
-                world,
-                units,
-                registry,
-                campaign,
-                combat,
-            );
-        };
         let name = file.file_stem().unwrap().to_string_lossy();
         let full_name = format!("{}-{name}", loaded.name);
+        let mut asset = ContentAsset::new(&file.to_string_lossy(), content_type, json);
         let existing = registry
             .id(content_type, &name)
-            .or_else(|| registry.id(content_type, &full_name));
-        let entry_name = match existing {
-            Some(id) => registry.name(content_type, id).unwrap(),
-            None => &full_name,
+            .or_else(|| registry.id(content_type, &full_name))
+            .map(|id| {
+                if content_type == ContentType::Block {
+                    PatchTarget::Block(registry.block_reference(id))
+                } else {
+                    PatchTarget::Other(ContentKey { content_type, id })
+                }
+            });
+        let Some(mut declaration) = Declaration::parse(&asset)? else {
+            // Both campaign string parsers call locate(type, name): the file
+            // stem is the lookup key, not the string stored inside the file.
+            let target = existing.ok_or_else(|| {
+                format!("Unknown {} content '{name}'", content_type.name())
+            })?;
+            edit_metadata(
+                world, units, registry, campaign, &target, |value| {
+                    value.minfo.source_file = Some(file.to_owned());
+                    Ok(())
+                },
+            )?;
+            return Ok(PendingContent {
+                key: target.key(),
+                target,
+                asset_index: 0,
+                fields: Vec::new(),
+                warnings: Vec::new(),
+            });
         };
-        let prefix = format!("{content_type}.{entry_name}.");
-        let Jval::Object(mut fields) =
-            parse_hjson_document(&json).map_err(|error| error.to_string())?
-        else {
-            return Err("Content must be a JSON object".into());
-        };
-        let block = content_type == ContentType::Block;
-        let existing_block_reference = if block {
-            existing.map(|id| registry.block_reference(id))
-        } else {
-            None
-        };
-        for field in ["name", "description"] {
-            if let Some((_, value)) = fields.iter().find(|(key, _)| key == field) {
-                let key = format!("{prefix}{field}");
-                let text = string(value)?;
-                if bundle.get(&key).is_none() {
-                    put_base_bundle(bundle, key, text.clone());
-                    // readBundle mutates the existing content before an explicit
-                    // type can select a distinct new mod-prefixed Block.
-                    if block {
-                        if let Some(reference) = &existing_block_reference {
-                            let content = &mut world.resolve_block_mut(reference).content;
+
+        // readBundle runs before a new constructor, even for an explicit
+        // block redeclaration or a planet sharing an existing planet's name.
+        // Keys supplied by a locale or earlier mod must not be overwritten.
+        if let Some(bundle) = bundle.as_deref_mut() {
+            let entry_name = match &existing {
+                Some(target) => registry.name(content_type, target.key().id).unwrap(),
+                None => &full_name,
+            };
+            for field in ["name", "description"] {
+                let Some(value) = take_value(&mut declaration.fields, field) else {
+                    continue;
+                };
+                let key = format!("{content_type}.{entry_name}.{field}");
+                if bundle.get(&key).is_some() {
+                    continue;
+                }
+                let text = string(&value)?;
+                put_base_bundle(bundle, key, text.clone());
+                if let Some(target) = &existing {
+                    edit_metadata(
+                        world,
+                        units.as_deref_mut(),
+                        registry,
+                        campaign.as_deref_mut(),
+                        target,
+                        |content| {
                             if field == "name" {
                                 content.localized_name = text;
                             } else {
                                 content.description = Some(text);
                             }
-                        }
-                    } else if let Some(id) = existing.filter(|_| {
-                        matches!(content_type, ContentType::Planet | ContentType::Sector)
-                    }) {
-                        // Java readBundle updates the located content object as
-                        // a side effect before parsing. Planet object
-                        // declarations deliberately construct a new mod
-                        // planet, but a missing base bundle key still updates
-                        // the vanilla Planet found by locate(). SectorPreset
-                        // declarations replace that same existing owner.
-                        let campaign = campaign.as_deref_mut().ok_or_else(|| {
-                            format!("{content_type} bundle localization requires campaign owners")
-                        })?;
-                        let unlockable = if content_type == ContentType::Planet {
-                            &mut campaign.planets.all[id as usize].unlockable
-                        } else {
-                            &mut campaign.presets.all[id as usize].unlockable
-                        };
-                        if field == "name" {
-                            unlockable.localized_name = text;
-                        } else {
-                            unlockable.description = Some(text);
-                        }
-                    }
+                            Ok(())
+                        },
+                    )?;
                 }
             }
         }
-        let json = if block {
-            fields.retain(|(key, _)| key != "name" && key != "description");
-            Jval::Object(fields).to_plain()
-        } else {
-            json
-        };
-        let pending = Self::declare_mod(
-            loaded,
-            file,
-            content_type,
-            json,
+
+        let explicit_block_type = content_type == ContentType::Block
+            && declaration.fields.iter().any(|(field, _)| field == "type");
+        if content_type != ContentType::Planet
+            && !explicit_block_type
+            && let Some(target) = existing.as_ref()
+        {
+            let mut fields = declaration.fields;
+            if content_type == ContentType::Status {
+                let units = units.as_deref_mut().ok_or("Missing status owner")?;
+                units.status_effects[target.key().id as usize].init_block =
+                    Some(init_status_from_json);
+            }
+            edit_metadata(
+                world, units, registry, campaign, target, |content| {
+                    // A replacement keeps the existing definition's mod owner.
+                    content.minfo.source_file = Some(file.to_owned());
+                    read_metadata(content, &mut fields)
+                },
+            )?;
+            fields.retain(|(key, _)| {
+                key != "type" && (content_type != ContentType::Unit || key != "template")
+            });
+            if let (Some(bundle), PatchTarget::Block(reference)) = (bundle, target) {
+                super::block_content::environment::localize(world, reference, bundle);
+            }
+            return Ok(PendingContent {
+                key: target.key(),
+                target: target.clone(),
+                asset_index: 0,
+                fields,
+                warnings: Vec::new(),
+            });
+        }
+
+        let mut pending = Self::declare_named(
+            &mut asset,
+            declaration,
+            0,
+            &full_name,
+            ModOrigin::Mod {
+                name: loaded.name.clone(),
+                display_name: loaded.meta.display_name.clone().unwrap(),
+            },
             world,
             units.as_deref_mut(),
             registry,
             campaign.as_deref_mut(),
             combat,
         )?;
-        if let PatchTarget::Block(reference) = &pending.target {
-            super::block_content::environment::localize(world, reference, bundle);
+        if explicit_block_type && existing.is_some() {
+            pending.warnings.insert(0, format!("{full_name} re-declares a type and is interpreted as a new block; omit type to override an existing block"));
         }
-        // Existing Block metadata was handled by readBundle above. Merely
-        // changing speed must not reset a prior mod's localizedName.
-        let existing_block = matches!((&existing_block_reference, &pending.target),
-            (Some(existing), PatchTarget::Block(reference)) if existing == reference
-        );
-        if !existing_block {
-            let localized_prefix = if block {
-                let value = unlockable_mut(world, units.as_deref_mut(), &pending.target)?;
-                format!("{content_type}.{}.", value.name)
-            } else {
-                prefix
-            };
-            if content_type == ContentType::Weather {
-                registry
-                    .with_weather_mut(pending.key.id, |weather| {
-                        if let Some(name) = bundle.get(&format!("{localized_prefix}name")) {
-                            weather.localized_name = name.into();
-                        }
-                        if let Some(description) =
-                            bundle.get(&format!("{localized_prefix}description"))
-                        {
-                            weather.description = Some(description.into());
-                        }
-                    })
-                    .ok_or("Missing weather owner")?;
-            } else if content_type == ContentType::Team {
-                registry
-                    .with_team_entry_mut(pending.key.id, |entry| {
-                        if let Some(name) = bundle.get(&format!("{localized_prefix}name")) {
-                            entry.localized_name = name.into();
-                        }
-                        if let Some(description) =
-                            bundle.get(&format!("{localized_prefix}description"))
-                        {
-                            entry.description = Some(description.into());
-                        }
-                    })
-                    .ok_or("Missing team entry owner")?;
-            } else if matches!(content_type, ContentType::Planet | ContentType::Sector) {
-                let campaign = campaign.as_deref_mut().ok_or_else(|| {
-                    format!("{content_type} localization requires campaign owners")
-                })?;
-                if content_type == ContentType::Planet {
-                    // Planet's ContentParser is intentionally different from
-                    // SectorPreset: an object declaration always constructs a
-                    // new mod-prefixed Planet even if locate() found a vanilla
-                    // planet. Java readBundle still uses the located planet's
-                    // key, then removes name/description before constructing
-                    // the new object. The constructor therefore resolves its
-                    // own full-name bundle key (or falls back to that name).
-                    let value = &mut campaign.planets.all[pending.key.id as usize].unlockable;
-                    let own_prefix = format!("{content_type}.{}.", value.name);
-                    value.localized_name = bundle
-                        .get(&format!("{own_prefix}name"))
-                        .unwrap_or(&value.name)
-                        .to_owned();
-                    value.description = bundle
-                        .get(&format!("{own_prefix}description"))
-                        .map(str::to_owned);
-                } else {
-                    let value = &mut campaign.presets.all[pending.key.id as usize].unlockable;
-                    if let Some(name) = bundle.get(&format!("{localized_prefix}name")) {
-                        value.localized_name = name.into();
-                    }
-                    if let Some(description) = bundle.get(&format!("{localized_prefix}description")) {
-                        value.description = Some(description.into());
-                    }
-                }
-            } else {
-                let value = unlockable_mut(world, units, &pending.target)?;
-                if let Some(name) = bundle.get(&format!("{localized_prefix}name")) {
-                    value.localized_name = name.into();
-                }
-                if let Some(description) = bundle.get(&format!("{localized_prefix}description")) {
-                    value.description = Some(description.into());
-                }
+        if let Some(bundle) = bundle {
+            // Only a freshly constructed UnlockableContent reads its own
+            // bundle keys and saved unlock state. Patching the object above
+            // must not reset a localizedName supplied by an earlier mod.
+            let settings = campaign.as_deref().map(|owners| owners.settings);
+            edit_metadata(
+                world, units, registry, campaign, &pending.target, |content| {
+                    content.load_services(bundle, settings);
+                    Ok(())
+                },
+            )?;
+            if let PatchTarget::Block(reference) = &pending.target {
+                super::block_content::environment::localize(world, reference, bundle);
             }
         }
         Ok(pending)
@@ -860,68 +695,18 @@ impl ContentParser {
                             );
                         }
                         if let Some(value) = take_value(&mut remaining, "unlockedOnLand") {
-                            let values = match value {
-                                Jval::Array(values) => values,
-                                Jval::Null => Vec::new(),
-                                _ => return Err("Planet.unlockedOnLand must be an array".into()),
-                            };
-                            planet.unlocked_on_land = values
-                                .iter()
-                                .map(|value| {
-                                    let name = string(value)?;
-                                    let transformed = registry.transform_name(&name);
-                                    [
-                                        ContentType::Block,
-                                        ContentType::Item,
-                                        ContentType::Unit,
-                                        ContentType::Liquid,
-                                        ContentType::Planet,
-                                    ]
-                                    .into_iter()
-                                    .find_map(|kind| {
-                                        let id = registry
-                                            .id(kind, &name)
-                                            .or_else(|| registry.id(kind, &transformed))?;
-                                        Some(if kind == ContentType::Block {
-                                            crate::ctype::ContentValue::Block(
-                                                registry.block_reference(id),
-                                            )
-                                        } else {
-                                            crate::ctype::ContentValue::Other(ContentKey {
-                                                content_type: kind,
-                                                id,
-                                            })
-                                        })
-                                    })
-                                        .ok_or_else(|| {
-                                            format!("Unknown planet unlockedOnLand content '{name}'")
-                                        })
-                                })
-                                .collect::<Result<Vec<_>, String>>()?;
+                            super::patch_campaign::read_unlockables(
+                                &mut planet.unlocked_on_land,
+                                &value,
+                                registry,
+                            )?;
                         }
                         if let Some(value) = take_value(&mut remaining, "sectorCaptureReplacements") {
-                            let entries = match value {
-                                Jval::Object(entries) => entries,
-                                Jval::Null => Vec::new(),
-                                _ => return Err("Planet.sectorCaptureReplacements must be an object".into()),
-                            };
-                            planet.sector_capture_replacements = entries
-                                .iter()
-                                .map(|(from, to)| {
-                                    let to = string(to)?;
-                                    let transformed_from = registry.transform_name(from);
-                                    let from = registry
-                                        .id(ContentType::Block, &transformed_from)
-                                        .or_else(|| registry.id(ContentType::Block, from))
-                                        .ok_or_else(|| format!("Unknown block '{from}' in sectorCaptureReplacements"))?;
-                                    let transformed_to = registry.transform_name(&to);
-                                    let to = registry
-                                        .id(ContentType::Block, &transformed_to)
-                                        .or_else(|| registry.id(ContentType::Block, &to))
-                                        .ok_or_else(|| format!("Unknown block '{to}' in sectorCaptureReplacements"))?;
-                                    Ok((registry.block_reference(from), registry.block_reference(to)))
-                                })
-                                .collect::<Result<_, String>>()?;
+                            super::patch_campaign::read_replacements(
+                                &mut planet.sector_capture_replacements,
+                                &value,
+                                registry,
+                            )?;
                         }
                         Self::read_fields(
                             &mut CampaignFields::Planet(planet),
@@ -1104,6 +889,20 @@ fn read_unit_field(
 ) -> Result<(), String> {
     match name {
         "requirements" | "controller" | "aiController" | "defaultController" | "waves" => Ok(()),
+        // ContentParser reads protected fields; runtime DataPatcher cannot edit them.
+        "buildTime" => Field::F32Cell(&unit.build_time).assign(value, registry),
+        "totalRequirements" => {
+            Field::OptionalItemStacks(unit.total_requirements.get_mut()).assign(value, registry)
+        }
+        "cachedRequirements" => {
+            Field::OptionalItemStacks(unit.cached_requirements.get_mut()).assign(value, registry)
+        }
+        "firstRequirements" => {
+            let mut stacks = None;
+            Field::OptionalItemStacks(&mut stacks).assign(value, registry)?;
+            *unit.first_requirements.get_mut() = stacks.map(Into::into);
+            Ok(())
+        }
         "abilities" => super::patch_abilities::read_abilities(
             &mut unit.abilities, value, registry, combat, warnings,
         ),
@@ -1290,13 +1089,19 @@ fn take_value(fields: &mut Vec<(String, Jval)>, name: &str) -> Option<Jval> {
 fn take_i32(fields: &mut Vec<(String, Jval)>, name: &str) -> Result<Option<i32>, String> {
     take_value(fields, name)
         .map(|value| match value {
-            Jval::Number(number) => number
-                .as_i64()
-                .and_then(|value| i32::try_from(value).ok())
-                .ok_or_else(|| format!("{name} must be a 32-bit integer")),
+            Jval::Number(number) => Ok(json_integer(&number)),
+            Jval::String(text) => text.parse().map_err(|_| format!("{name} must be a number")),
+            Jval::Bool(value) => Ok(i32::from(value)),
             _ => Err(format!("{name} must be a number")),
         })
         .transpose()
+}
+
+// JsonValue.asInt narrows a Java long or casts a double towards zero.
+fn json_integer(value: &serde_json::Number) -> i32 {
+    value
+        .as_i64()
+        .map_or_else(|| value.as_f64().unwrap() as i32, |n| n as i32)
 }
 
 fn take_f32(fields: &mut Vec<(String, Jval)>, name: &str) -> Result<Option<f32>, String> {
@@ -1528,7 +1333,7 @@ fn parse_surface_mesh_loader(
         return Err("Meshes must be objects".into());
     }
     Ok(parse_mesh_spec(value, registry).unwrap_or_else(|error| {
-        eprintln!("Error loading planet mesh: {error}");
+        crate::arc::util::log::error!("Error loading planet mesh: {error}");
         crate::type_::planet::PlanetMeshSpec::Sphere { divisions: 2 }
     }))
 }
@@ -1654,7 +1459,7 @@ fn parse_cloud_mesh_loader(
         return Err("Meshes must be objects".into());
     }
     Ok(parse_cloud_specs(value, registry).unwrap_or_else(|error| {
-        eprintln!("Error loading planet cloud mesh: {error}");
+        crate::arc::util::log::error!("Error loading planet cloud mesh: {error}");
         Vec::new()
     }))
 }
@@ -1740,7 +1545,7 @@ fn parse_rule_setter(value: Jval) -> Result<RuleSetter, String> {
         // reading directly into the live Rule object so successful fields
         // before the bad field keep their ordinary JsonIO semantics.
         if let Err(error) = rules.read_json_fields(&value, registry) {
-            eprintln!("Error reading campaign rules: {error}");
+            crate::arc::util::log::error!("Error reading campaign rules: {error}");
         }
         Ok(())
     })))
@@ -1751,7 +1556,7 @@ fn parse_campaign_rules(value: Jval) -> Result<crate::game::CampaignRules, Strin
         .map_err(|error| format!("Planet campaign rules: {error}"))
 }
 
-fn parse_music_names(value: Jval) -> Result<Option<Vec<String>>, String> {
+pub(super) fn parse_music_names(value: Jval) -> Result<Option<Vec<String>>, String> {
     match value {
         Jval::Null => Ok(None),
         Jval::Array(values) => values
@@ -1830,7 +1635,7 @@ fn parse_schematic(
     Ok(Rc::new(RefCell::new(schematic)))
 }
 
-fn parse_planet_generator(
+pub(super) fn parse_planet_generator(
     value: &Jval,
 ) -> Result<Option<crate::type_::PlanetGeneratorKind>, String> {
     match value {
@@ -1867,23 +1672,48 @@ fn parse_planet_generator(
 }
 
 pub(crate) fn parse_team(value: &Jval) -> Result<&'static crate::game::Team, String> {
-    let id: crate::TeamId = match value {
-        Jval::Number(number) => number
-            .as_i64()
-            .ok_or("Team number must be an integer")?
-            .try_into()
-            .map_err(|_| "Team number outside Team.all")?,
+    match value {
+        Jval::Number(number) => {
+            let id = json_integer(number);
+            if id < 0 || id as usize >= crate::game::Team::all().len() {
+                return Err(format!("Unknown team: {number}"));
+            }
+            Ok(crate::game::Team::get(id))
+        }
         Jval::String(name) => crate::game::Team::base_teams()
             .iter()
             .find(|team| team.name == *name)
-            .map(|team| team.id)
-            .ok_or_else(|| format!("Unknown team: {name}"))?,
-        _ => return Err("Team must either be a string or a number".into()),
-    };
-    if usize::from(id) >= crate::game::Team::all().len() {
-        return Err(format!("Unknown team: {id}"));
+            .ok_or_else(|| format!("Unknown team: {name}")),
+        _ => Err("Team must either be a string or a number".into()),
     }
-    Ok(crate::game::Team::get(i32::from(id)))
+}
+
+fn edit_metadata(
+    world: &mut World,
+    units: Option<&mut UnitWorld>,
+    registry: &ContentRegistry,
+    campaign: Option<&mut CampaignContentOwners<'_>>,
+    target: &PatchTarget,
+    edit: impl FnOnce(&mut UnlockableContent) -> Result<(), String>,
+) -> Result<(), String> {
+    let key = target.key();
+    match key.content_type {
+        ContentType::Weather => registry
+            .with_weather_mut(key.id, |weather| edit(&mut weather.unlockable))
+            .ok_or("Missing weather owner")?,
+        ContentType::Team => registry
+            .with_team_entry_mut(key.id, |entry| edit(&mut entry.unlockable))
+            .ok_or("Missing team entry owner")?,
+        ContentType::Planet => {
+            let campaign = campaign.ok_or("Planet metadata requires campaign owners")?;
+            edit(&mut campaign.planets.all[key.id as usize].unlockable)
+        }
+        ContentType::Sector => {
+            let campaign = campaign.ok_or("Sector metadata requires campaign owners")?;
+            edit(&mut campaign.presets.all[key.id as usize].unlockable)
+        }
+        _ => edit(unlockable_mut(world, units, target)?),
+    }
 }
 
 fn metadata(
@@ -1953,9 +1783,6 @@ pub(crate) fn read_field(
     match (field, value) {
         (Field::Object(object), Jval::Object(children)) => {
             ContentParser::read_fields(object, children, registry, warnings)
-        }
-        (Field::Color(color), Jval::Object(children)) => {
-            ContentParser::read_fields(color, children, registry, warnings)
         }
         (field @ (Field::ContentVec(..) | Field::Engines(_)), value) => match sequence_add(value) {
             Some(add) => field.append(add, registry),
@@ -2038,6 +1865,27 @@ pub(crate) fn initialize_post(
     Ok(())
 }
 
+// ContentParser installs this in place of StatusEffect's original init(Runnable).
+// Relations established by earlier IDs are already visible when it runs.
+fn init_status_from_json(all: &mut [StatusEffect], id: crate::ContentId) {
+    use crate::{content::StatusEffects, type_::{StatusDamage, StatusTransition}};
+    for other in std::mem::take(&mut all[id as usize].opposites) {
+        StatusEffects::link_opposites(all, id, other);
+    }
+    for other in std::mem::take(&mut all[id as usize].affinities) {
+        StatusEffects::link_affinity(
+            all,
+            id,
+            other,
+            StatusTransition::Damage {
+                amount: StatusDamage::Transition,
+                piercing: true,
+                wave_trigger: None,
+            },
+        );
+    }
+}
+
 pub(crate) fn initialize_init(
     world: &mut World,
     units: Option<&mut UnitWorld>,
@@ -2059,31 +1907,7 @@ pub(crate) fn initialize_init(
         }
         ContentType::Status => {
             let units = units.ok_or("Missing status owner")?;
-            let effect = &units.status_effects[key.id as usize];
-            let opposites: Vec<_> = effect.opposites.iter().copied().collect();
-            let affinities: Vec<_> = effect.affinities.iter().copied().collect();
-            for other in opposites {
-                units.status_effects[key.id as usize]
-                    .trans(other, crate::type_::StatusTransition::Opposite);
-                units.status_effects[other as usize]
-                    .opposites
-                    .insert(key.id);
-                units.status_effects[other as usize]
-                    .trans(key.id, crate::type_::StatusTransition::Opposite);
-            }
-            for other in affinities {
-                units.status_effects[other as usize]
-                    .affinities
-                    .insert(key.id);
-                units.status_effects[key.id as usize].trans(
-                    other,
-                    crate::type_::StatusTransition::Damage {
-                        amount: crate::type_::StatusDamage::Transition,
-                        piercing: true,
-                        wave_trigger: None,
-                    },
-                );
-            }
+            StatusEffect::init(&mut units.status_effects, key.id);
         }
         // UnitType.init runs after bullet registration in the progression or
         // patch pass. It determines leg/naval movement before caching path types.

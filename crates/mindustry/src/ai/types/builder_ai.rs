@@ -121,18 +121,6 @@ impl BuilderAI {
         fallback.base_mut().bind_unit_object(unit);
         Some(fallback)
     }
-    pub(crate) fn needs_ground_field(
-        controller: Option<&Self>,
-        unit: &Unit,
-        definition: &UnitType,
-        state: &GameState,
-    ) -> bool {
-        Self::use_fallback(unit, state)
-            && match controller.and_then(|ai| ai.fallback.as_ref()) {
-                Some(fallback) => matches!(fallback, BuilderFallback::Ground(_)),
-                None => Self::fallback_kind(unit, definition, state) == BuilderFallbackKind::Ground,
-            }
-    }
     pub fn fallback_kind(
         unit: &Unit,
         definition: &UnitType,
@@ -173,29 +161,9 @@ impl BuilderAI {
             {
                 return true;
             }
-            context
-                .state
-                .teams
-                .get(team)
-                .unwrap()
-                .buildings()
-                .iter()
-                .any(|id| {
-                    let building = &world.buildings[id];
-                    world.resolve_block(&building.block).attacks
-                        && world
-                            .defense
-                            .range(building, &context.combat.bullet_types)
-                            .is_some_and(|range| {
-                                Rect::new(
-                                    building.x - range,
-                                    building.y - range,
-                                    range * 2.0,
-                                    range * 2.0,
-                                )
-                                .overlaps(rect)
-                            })
-                })
+            world
+                .block_indexer
+                .any_turret(world, &context.combat.bullet_types, team, rect)
         })
     }
     pub fn update_targeting(
@@ -235,7 +203,7 @@ impl BuilderAI {
             );
         } else if !definition.flying {
             unit.look_at(
-                unit.pref_rotation(definition, world),
+                unit.pref_rotation(definition, world, context.state),
                 definition,
                 context.delta,
             );

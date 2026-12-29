@@ -79,10 +79,14 @@ impl super::Application {
                     map.tags["steamid"],
                 ))?;
             }
-            EditorMapsCommand::ConfirmImport { source, conflict } => {
+            EditorMapsCommand::ConfirmImport {
+                source,
+                conflict,
+                show_after_import,
+            } => {
                 let result = (|| {
                     self.remove_editor_catalog_map(&conflict)?;
-                    self.import_editor_catalog_map(&source)
+                    self.import_editor_catalog_map(&source, show_after_import)
                 })();
                 if let Err(error) = result {
                     self.show_editor_map_error(error.as_ref());
@@ -100,6 +104,7 @@ impl super::Application {
         self.reset_logic()?;
         self.logic.state.rules = mindustry::game::Rules::default();
         self.ui.editor.begin_edit(&mut self.logic.world);
+        self.editor_presence_shown();
         self.ui.editor.editor.tags.insert("name".into(), name);
         self.fire_native_ui_event(&mut mindustry::game::event_type::MapMakeEvent)?;
         self.map_render_dirty = true;
@@ -130,6 +135,7 @@ impl super::Application {
                 &mut frame,
             )
         })?;
+        self.editor_presence_shown();
         self.map_render_dirty = true;
         Ok(())
     }
@@ -137,6 +143,7 @@ impl super::Application {
     pub(super) fn try_import_editor_catalog_map(
         &mut self,
         path: &Path,
+        show_after_import: bool,
     ) -> Result<(), Box<dyn Error>> {
         if mindustry::io::map_io::is_image(path) {
             self.ui.show_error_message("@editor.errorimage");
@@ -179,15 +186,20 @@ impl super::Application {
                     path.to_owned(),
                     conflict.clone(),
                     map.name().to_owned(),
+                    show_after_import,
                 );
             }
         } else {
-            self.import_editor_catalog_map(path)?;
+            self.import_editor_catalog_map(path, show_after_import)?;
         }
         Ok(())
     }
 
-    fn import_editor_catalog_map(&mut self, source: &Path) -> Result<(), Box<dyn Error>> {
+    fn import_editor_catalog_map(
+        &mut self,
+        source: &Path,
+        show_after_import: bool,
+    ) -> Result<(), Box<dyn Error>> {
         let data = self.ui.settings.settings.get_data_directory();
         let imported = mindustry::maps::maps::import_map(
             &mut self.ui.custom.list.maps,
@@ -197,6 +209,7 @@ impl super::Application {
             &self.content,
             self.version.build,
         )?;
+        let selected = show_after_import.then(|| imported.map.clone());
         let reference = imported.map.reference();
         let name = format!("map-preview:{}", reference.object_id());
         let renderer = &mut self.native.as_mut().unwrap().renderer;
@@ -234,11 +247,14 @@ impl super::Application {
                     Ok(())
                 })();
                 if let Err(error) = result {
-                    eprintln!("[Maps] {error}");
+                    crate::native_log::error!("[Maps] {error}");
                 }
             })?;
         self.refresh_editor_maps();
         self.ui.editor_maps.list.show();
+        if let Some(map) = selected {
+            self.ui.editor_maps.show_map(map);
+        }
         Ok(())
     }
 
@@ -260,7 +276,7 @@ impl super::Application {
     }
 
     pub(super) fn show_editor_map_error(&mut self, error: &dyn Error) {
-        eprintln!("[Maps] {error}");
+        crate::native_log::error!("[Maps] {error}");
         let message = error.to_string();
         if message == "Outdated legacy map format" {
             self.ui.show_error_message("@editor.errornot");

@@ -19,6 +19,7 @@ use crate::{
         blocks::campaign::{
             LaunchPad, LaunchPadBuild, LaunchPayload, launch_pad::LaunchPadContext,
         },
+        building_ref::BuildingRefTarget,
         consumers::ConsumerContext,
     },
 };
@@ -119,15 +120,32 @@ impl World {
         frame: &mut UnitFrameContext<'_, '_>,
     ) {
         let id = self.build_at(position).unwrap().id;
-        let reference = self.buildings[&id].object_ref();
-        let block = self.buildings[&id].block.clone();
+        self.update_launch_pad_target(BuildingRefTarget::Live(id), delta, frame);
+    }
+
+    pub(super) fn update_launch_pad_target(
+        &mut self,
+        target: BuildingRefTarget<'_>,
+        delta: f32,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        let (building, state) = match target {
+            BuildingRefTarget::Live(id) => {
+                let building = self.buildings.get_mut(&id).unwrap();
+                let state = self.logistics.states.get_ref_mut(&building.reference).unwrap();
+                (building, state)
+            }
+            BuildingRefTarget::Payload(payload) => (
+                &mut payload.build,
+                payload.logistics.as_deref_mut().unwrap(),
+            ),
+        };
+        let block = building.block.clone();
         let definition = self.logistics.definitions[&block.object_id()].borrow();
         let LogisticsBlock::LaunchPad(config) = &*definition else {
             unreachable!()
         };
-        let LogisticsState::LaunchPad(state) =
-            self.logistics.states.get_ref_mut(&reference).unwrap()
-        else {
+        let LogisticsState::LaunchPad(state) = state else {
             unreachable!()
         };
         let mut context = LiveLaunchContext {
@@ -142,7 +160,7 @@ impl World {
         state.update(
             config,
             self.blocks.resolve(&block),
-            self.buildings.get_mut(&id).unwrap(),
+            building,
             ConsumerContext {
                 items: &self.items,
                 liquids: &self.liquids,

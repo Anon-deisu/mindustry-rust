@@ -17,7 +17,7 @@ use mindustry::{
         draw::{FontKind, TextureRegion},
         unit_icons::RgbaImage,
     },
-    ui::fonts::{ContentGlyph, ContentIcons, icon_code, icon_font},
+    ui::fonts::{ContentGlyph, ContentIcons, icon_code, icon_font, iconc_code},
 };
 use std::{
     cell::RefCell,
@@ -514,7 +514,7 @@ impl Fonts {
     }
 
     pub fn large_icon_glyph(&self, name: &str) -> Result<Option<RasterGlyph>, Box<dyn Error>> {
-        let ch = icon_code(name).unwrap_or('\u{f8d4}');
+        let ch = iconc_code(name).unwrap_or('\u{f8d4}');
         if !self.icon_large.has(ch) {
             return Ok(None);
         }

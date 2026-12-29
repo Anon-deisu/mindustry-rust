@@ -1,20 +1,22 @@
 // Source: core/src/mindustry/input/InputHandler.java
+// Source: core/src/mindustry/entities/Units.java:340-355
 use super::{
     DesktopInputEvent, command_selection_queries::is_commandable_building, placement::Placement,
     placement_chain, placement_hooks,
 };
 use crate::{
     ContentId, EntityId, TilePosition,
+    arc::util::Interval,
     core::{World, runtime_context::UnitFrameContext},
     ctype::{ContentRef, UnlockContext},
     entities::{
-        CombatWorld, UnitCombatAccess, UnitWorld,
+        CombatWorld, UnitCombatAccess, UnitRef, UnitWorld,
         comp::Player,
         entity_pool::EntityHandle,
         units::{BuildPlan, BuildPlanRef},
     },
     game::Teams,
-    net::{rpc::RpcPacket, rpc_schema::RpcId},
+    net::payload_calls::call_transfer_inventory,
     ui::fragments::block_config_fragment::{BlockConfigFragment, BuildingConfigContext},
     world::{
         TILE_SIZE,
@@ -23,25 +25,10 @@ use crate::{
 };
 use std::collections::HashSet;
 
-#[derive(Clone, Debug)]
-pub enum InputEvent {
-    Withdraw {
-        building: EntityId,
-        player: EntityId,
-        item: ContentId,
-        requested: i32,
-    },
-    Deposit {
-        building: EntityId,
-        player: EntityId,
-        item: ContentId,
-        amount: i32,
-    },
-}
-
 pub struct InputHandler {
     pub block: Option<ContentRef>,
     pub controlled_type: Option<ContentId>,
+    control_interval: Interval,
     pub control_groups: Vec<Option<Vec<i32>>>,
     pub logic_cutscene: bool,
     input_locks: Vec<Box<dyn Fn() -> bool>>,
@@ -71,13 +58,13 @@ pub struct InputHandler {
     pub item_deposit_cooldown: f32,
     pub line_plans: Vec<BuildPlanRef>,
     pub select_plans: Vec<BuildPlanRef>,
-    pub events: Vec<InputEvent>,
 }
 impl Default for InputHandler {
     fn default() -> Self {
         Self {
             block: None,
             controlled_type: None,
+            control_interval: Interval::default(),
             control_groups: vec![None; 10],
             logic_cutscene: false,
             input_locks: Vec::new(),
@@ -106,7 +93,6 @@ impl Default for InputHandler {
             item_deposit_cooldown: 0.0,
             line_plans: Vec::new(),
             select_plans: Vec::new(),
-            events: Vec::new(),
         }
     }
 }
@@ -142,19 +128,66 @@ impl InputHandler {
         player.ping_time = 0.0;
     }
 
-    pub fn update_controlled_type(
+    pub(super) fn update_controlled_unit(
         &mut self,
-        player: &Player,
-        world: &World,
-        units: &UnitWorld,
+        player_handle: &EntityHandle,
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
-    ) {
+    ) -> std::io::Result<()> {
+        let player = frame.players.resolve_handle(player_handle);
         if !player.dead(world, units) {
             self.recent_respawn_timer -= delta / 70.0;
             if self.recent_respawn_timer <= 0.0 && !player.just_switched_from_current_unit() {
                 self.controlled_type = Some(player.unit(world, units).unwrap().type_id);
             }
+        } else if let Some(unit_type) = self.controlled_type
+            && units.unit_type(unit_type).player_controllable
+            && let Some(unit) = Self::closest_control_unit(player, unit_type, world, units, |unit| {
+                super::remote_control::player_controllable(world, units, unit)
+            })
+            && (!frame.services.net.client() || self.control_interval.get_first(70.0, world.time))
+        {
+            self.recent_respawn_timer = 1.0;
+            super::remote_control::call_unit_control(
+                frame,
+                world,
+                units,
+                combat,
+                Some(player_handle.id()),
+                Some(&unit),
+            )?;
         }
+        Ok(())
+    }
+
+    /// Units.closest without a range scans Groups.unit and keeps the first tie.
+    fn closest_control_unit(
+        player: &Player,
+        unit_type: ContentId,
+        world: &World,
+        units: &UnitWorld,
+        eligible: impl Fn(&UnitRef) -> bool,
+    ) -> Option<UnitRef> {
+        let mut closest = None;
+        let mut closest_distance = 0.0;
+        for index in 0..units.unit_group.size() {
+            let reference = units.unit_group.index(index);
+            let unit = units.resolve_ref(world, &reference, None);
+            if unit.team != player.team || unit.type_id != unit_type || unit.is_player()
+                || unit.dead || !eligible(&reference)
+            {
+                continue;
+            }
+            let distance = (unit.x - player.x).powi(2) + (unit.y - player.y).powi(2);
+            if closest.is_none() || distance < closest_distance {
+                closest = Some(reference);
+                closest_distance = distance;
+            }
+        }
+        closest
     }
 
     /// Keep the preview queue in lockstep with the active builder, as
@@ -298,27 +331,10 @@ impl InputHandler {
             return Ok(());
         }
         let current = frame.players.resolve_handle(player);
-        let (team, x, y) = (current.team, current.x, current.y);
-        let mut closest = None;
-        let mut closest_distance = 0.0;
-        let group = units.unit_group.clone();
-        let mut index = 0;
-        while index < group.size() {
-            let reference = group.index(index);
-            index += 1;
-            let unit = units.resolve_ref(world, &reference, None);
-            if unit.is_player() || unit.type_id != controlled_type || unit.dead || unit.team != team
-            {
-                continue;
-            }
-            let distance = (unit.x - x).powi(2) + (unit.y - y).powi(2);
-            if closest.is_none() || distance < closest_distance {
-                closest = Some(reference);
-                closest_distance = distance;
-            }
-        }
+        let mut closest =
+            Self::closest_control_unit(current, controlled_type, world, units, |_| true);
         if closest.is_none() && controlled_type == crate::content::UnitTypes::BLOCK {
-            if let Some(id) = world.build_world(x, y).map(|building| building.id) {
+            if let Some(id) = world.build_world(current.x, current.y).map(|building| building.id) {
                 closest = crate::core::runtime_context::RuntimePlayerUnitResolver
                     .controllable_block_unit(world, units, id, &frame.state.rules)?;
             }
@@ -337,7 +353,7 @@ impl InputHandler {
                 drop(units.take_controller_ref(world, &reference));
                 units.resolve_ref_mut(world, &reference, None).controller =
                     crate::entities::units::unit_controller::UnitControllerKind::Player(
-                        player.id(),
+                        player.clone(),
                     );
                 frame.set_player_unit(world, units, player, Some(reference))?;
             }
@@ -428,192 +444,6 @@ impl InputHandler {
         false
     }
 
-    /// Authoritative requestItem/takeItems path. Network RPC validation is
-    /// performed by the server before invoking the same inventory mutation.
-    pub fn request_item(
-        &mut self,
-        world: &mut World,
-        units: &mut UnitWorld,
-        player_handle: &EntityHandle,
-        building: EntityId,
-        item: ContentId,
-        amount: i32,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> std::io::Result<i32> {
-        let Some(build) = world.buildings.get(&building) else {
-            return Ok(0);
-        };
-        let reference = build.object_ref();
-        self.request_item_ref(world, units, player_handle, &reference, item, amount, frame)
-    }
-
-    pub fn request_item_ref(
-        &mut self,
-        world: &mut World,
-        units: &mut UnitWorld,
-        player_handle: &EntityHandle,
-        building: &crate::world::BuildingRef,
-        item: ContentId,
-        amount: i32,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> std::io::Result<i32> {
-        let build = world.resolve_building_ref(units, building, None);
-        if amount <= 0 {
-            return Ok(0);
-        }
-        if frame.services.net.client() {
-            frame
-                .services
-                .net
-                .send_rpc(&RpcPacket::new(RpcId::RequestItem, |out| {
-                    out.write_i32(build.tile)?;
-                    out.write_i16(item)?;
-                    out.write_i32(amount)
-                })?)?;
-            return Ok(0);
-        }
-        let player = frame.players.resolve_handle(player_handle);
-        if !crate::game::Teams::can_interact(player.team, build.team)
-            || (player.x - build.x).powi(2) + (player.y - build.y).powi(2)
-                > Self::ITEM_TRANSFER_RANGE.powi(2)
-            || player.dead(world, units)
-        {
-            return Ok(0);
-        }
-        let reference = building.clone();
-        let target_unit = player.unit(world, units).unwrap().unit_ref();
-        let definition = units.unit_type_ref(player.unit(world, units).unwrap().type_id);
-        let accepted = player
-            .unit(world, units)
-            .unwrap()
-            .max_accepted(item, &definition)
-            .min(amount);
-        let removed = crate::world::blocks::distribution::stack_refs::remove_stack_ref(
-            world,
-            &mut UnitCombatAccess::new(units),
-            frame,
-            &reference,
-            item,
-            accepted,
-            None,
-            None,
-        );
-        if removed > 0 {
-            units
-                .resolve_ref_mut(world, &target_unit, None)
-                .add_item(item, removed, &definition);
-            use crate::entities::{
-                comp::miner_comp::MiningTask, simulation_timers::SimulationTask,
-            };
-            for index in 0..(removed / 3).clamp(1, 8) {
-                world.timers.run(
-                    index as f32 * 3.0,
-                    SimulationTask::Mining(MiningTask::TakeEffect {
-                        building: reference.clone(),
-                        unit: target_unit.clone(),
-                        item,
-                    }),
-                );
-            }
-        }
-        self.events.push(InputEvent::Withdraw {
-            building: building.current_id(),
-            player: frame.players.resolve_handle(player_handle).id,
-            item,
-            requested: amount,
-        });
-        Ok(removed)
-    }
-
-    /// transferInventory/transferItemTo share the canonical building subclass
-    /// acceptStack/handleStack dispatch, including turret ammunition.
-    pub fn transfer_inventory(
-        &mut self,
-        world: &mut World,
-        units: &mut UnitWorld,
-        player_handle: &EntityHandle,
-        building: EntityId,
-        combat: &mut CombatWorld,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> std::io::Result<i32> {
-        let player = frame.players.resolve_handle(player_handle);
-        let Some(build) = world.buildings.get(&building) else {
-            return Ok(0);
-        };
-        if (player.x - build.x).powi(2) + (player.y - build.y).powi(2)
-            > Self::ITEM_TRANSFER_RANGE.powi(2)
-            || build.items.is_none()
-            || player.dead(world, units)
-            || !world.allow_deposit(build, &frame.state.rules)
-        {
-            return Ok(0);
-        }
-        if frame.services.net.client() {
-            frame
-                .services
-                .net
-                .send_rpc(&RpcPacket::new(RpcId::TransferInventory, |out| {
-                    out.write_i32(build.tile)
-                })?)?;
-            return Ok(0);
-        }
-        let reference = build.object_ref();
-        let unit = player.unit(world, units).unwrap();
-        let (item, amount, x, y, team) = (
-            unit.stack.item,
-            unit.stack.amount,
-            unit.x,
-            unit.y,
-            unit.team,
-        );
-        let accepted = crate::world::blocks::distribution::stack_refs::accept_stack_ref(
-            world,
-            &UnitCombatAccess::new(units),
-            frame,
-            &reference,
-            item,
-            amount,
-            Some(team),
-            None,
-            None,
-        );
-        let unit = player.unit_mut(world, units).unwrap();
-        unit.stack.amount = (unit.stack.amount - accepted).max(0);
-        use crate::entities::{comp::miner_comp::MiningTask, simulation_timers::SimulationTask};
-        for index in 0..(accepted / 3).clamp(1, 8) {
-            world.timers.run(
-                index as f32 * 3.0,
-                SimulationTask::Mining(MiningTask::DepositEffect {
-                    building: reference.clone(),
-                    item,
-                    amount: accepted,
-                    x,
-                    y,
-                }),
-            );
-        }
-        if accepted > 0 {
-            crate::world::blocks::distribution::stack_refs::handle_stack_ref(
-                world,
-                combat,
-                &mut UnitCombatAccess::new(units),
-                frame,
-                &reference,
-                item,
-                accepted,
-                Some(team),
-                None,
-                None,
-            )?;
-        }
-        self.events.push(InputEvent::Deposit {
-            building,
-            player: frame.players.resolve_handle(player_handle).id,
-            item,
-            amount: accepted,
-        });
-        Ok(accepted)
-    }
     pub fn drop_item(
         &mut self,
         world: &mut World,
@@ -710,7 +540,7 @@ impl InputHandler {
     ) -> bool {
         self.can_tap_player_in_range(x, y, player, world, units, Self::PLAYER_SELECT_RANGE)
     }
-    pub(super) fn can_tap_player_in_range(
+    pub(crate) fn can_tap_player_in_range(
         &self,
         x: f32,
         y: f32,
@@ -838,7 +668,8 @@ impl InputHandler {
             if world.allow_deposit(build, &frame.state.rules)
                 && self.can_deposit_item(build, world, &frame.state.rules)
             {
-                self.transfer_inventory(world, units, player_handle, id, combat, frame)?;
+                let reference = build.object_ref();
+                call_transfer_inventory(frame, world, units, combat, player_handle, &reference)?;
                 self.item_deposit_cooldown = frame.state.rules.item_deposit_cooldown;
             }
         } else {

@@ -198,28 +198,7 @@ impl EffectPreviewGeometry for Renderer {
                 stroke,
                 closed,
             } => {
-                let count = if *closed {
-                    points.len()
-                } else {
-                    points.len().saturating_sub(1)
-                };
-                for i in 0..count {
-                    let a = points[i];
-                    let b = points[(i + 1) % points.len()];
-                    let dx = b[0] - a[0];
-                    let dy = b[1] - a[1];
-                    let len = dx.hypot(dy);
-                    if len == 0.0 {
-                        continue;
-                    }
-                    let o = [-dy / len * stroke * 0.5, dx / len * stroke * 0.5];
-                    out.extend([
-                        [a[0] + o[0], a[1] + o[1]],
-                        [a[0] - o[0], a[1] - o[1]],
-                        [b[0] - o[0], b[1] - o[1]],
-                        [b[0] + o[0], b[1] + o[1]],
-                    ]);
-                }
+                super::render_lines::polyline(points, *stroke, *closed, |quad| out.extend(quad));
             }
             Primitive::NinePatch {
                 region,

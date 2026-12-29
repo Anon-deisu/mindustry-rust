@@ -21,7 +21,7 @@ use super::{
 use crate::{
     EntityId,
     ai::{
-        ControlPathfinder,
+        ControlPathfinder, UnitGroup,
         control_pathfinder::ControlPathGrid,
         unit_command::UnitCommand,
         unit_stance::{StanceBits, UnitStance, UnitStances},
@@ -190,18 +190,22 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
             _ => None,
         }
     }
-    fn formation_offset(&self, group: usize, index: usize) -> Option<Vec2> {
-        self.units.ai.groups[group].offset(index)
-    }
-    fn update_group_raycast(&mut self, unit: &Unit, group: usize, index: usize, destination: Vec2) {
+    fn update_group_raycast(
+        &self,
+        unit: &Unit,
+        group: &mut UnitGroup,
+        index: usize,
+        destination: Vec2,
+    ) {
+        let member = self.units.resolve_ref(self.world, &group.units[index], Some(unit));
         let grid = ControlPathGrid::for_unit(
             self.world,
             &self.frame.state.rules,
             &self.frame.paths.pathfinder.tiles,
-            unit,
-            self.units.unit_type(unit.type_id),
+            member,
+            self.units.unit_type(member.type_id),
         );
-        self.units.ai.groups[group].update_raycast(index, destination, &grid);
+        group.update_raycast(index, destination, &grid);
     }
     fn attack_target_position(&self, target: &CommandTarget, unit: &Unit) -> Vec2 {
         target.movement_position(&self.ai(), Some(unit))

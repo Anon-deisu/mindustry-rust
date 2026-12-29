@@ -48,6 +48,24 @@ impl PerfCounter {
         Self::StateUpdate,
         Self::Other,
     ];
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Frame => "frame",
+            Self::Update => "update",
+            Self::Other => "other",
+            Self::StateUpdate => "stateUpdate",
+            Self::EntityMisc => "entityMisc",
+            Self::EntityUpdate => "entityUpdate",
+            Self::BuildingUpdate => "buildingUpdate",
+            Self::PowerUpdate => "powerUpdate",
+            Self::UnitUpdate => "unitUpdate",
+            Self::UnitPhysicsAsync => "unitPhysicsAsync",
+            Self::UnitPhysicsWait => "unitPhysicsWait",
+            Self::BulletUpdate => "bulletUpdate",
+            Self::Ui => "ui",
+            Self::Render => "render",
+        }
+    }
 }
 
 pub struct Counter {
@@ -138,11 +156,13 @@ impl Counter {
 
 pub struct PerfCounters {
     pub counters: [Counter; 14],
+    frame_id: i64,
 }
 impl Default for PerfCounters {
     fn default() -> Self {
         Self {
             counters: std::array::from_fn(|_| Counter::default()),
+            frame_id: 0,
         }
     }
 }
@@ -155,5 +175,58 @@ impl std::ops::Index<PerfCounter> for PerfCounters {
 impl std::ops::IndexMut<PerfCounter> for PerfCounters {
     fn index_mut(&mut self, counter: PerfCounter) -> &mut Counter {
         &mut self.counters[counter as usize]
+    }
+}
+
+impl PerfCounters {
+    pub fn begin(&mut self, counter: PerfCounter) {
+        self.counters[counter as usize].begin(self.frame_id);
+    }
+    pub fn end(&mut self, counter: PerfCounter) {
+        self.counters[counter as usize].end(self.frame_id, 0);
+    }
+    pub fn end_excluding(&mut self, counter: PerfCounter, excluded: PerfCounter) {
+        let subtract = self[excluded].latest_value_ns();
+        self.counters[counter as usize].end(self.frame_id, subtract);
+    }
+    pub fn add(&mut self, counter: PerfCounter, nanos: i64) {
+        self.counters[counter as usize].add(nanos, self.frame_id);
+    }
+
+    // Source: core/src/mindustry/ClientLauncher.java
+    /// With a frame cap the native event loop waits *between* redraws instead
+    /// of sleeping inside update(). Close that sample once the actual wait ends.
+    pub fn begin_client_update(&mut self, frame_id: i64) {
+        if self[PerfCounter::Update].begin_time.is_some() {
+            self.end_client_update();
+        }
+        self.frame_id = frame_id;
+        self.begin(PerfCounter::Update);
+    }
+
+    pub fn end_client_update(&mut self) {
+        use PerfCounter::*;
+        self.end(Update);
+        let mut remaining = self[Update].latest_value_ns();
+        for counter in PerfCounter::DISPLAYED {
+            if counter != Other {
+                remaining -= self[counter].latest_value_ns();
+            }
+        }
+        self.add(Other, remaining);
+        for counter in &mut self.counters {
+            counter.check_update(self.frame_id);
+        }
+    }
+
+    /// The desktop draw list submits the UI tail in the same pass as the
+    /// world. Attribute that tail to UI once, not to both render and UI.
+    pub fn finish_drawing(&mut self, submitted_ui_nanos: u64) {
+        use PerfCounter::*;
+        let frame = self.frame_id;
+        self[Render].part_value -= submitted_ui_nanos;
+        self[Ui].part_value += submitted_ui_nanos;
+        self[Render].finish_parts(frame);
+        self[Ui].finish_parts(frame);
     }
 }

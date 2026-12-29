@@ -76,7 +76,7 @@ impl super::Application {
                     ) {
                         // LogicDialog.show logs malformed saved code and opens
                         // its empty canvas, retaining the real processor target.
-                        eprintln!("[Logic] {error}");
+                        crate::native_log::error!("[Logic] {error}");
                     }
                     self.sync_native_modal_pause()?;
                     self.refresh_logic_clipboard()?;
@@ -119,6 +119,7 @@ impl super::Application {
                 // PausedDialog's hidden callback assigns the edited copy first.
                 // A failed transmission must not roll back the local Rules.
                 self.logic.state.rules = self.ui.take_game_rules();
+                self.logic.state.rules.playtesting = self.logic.state.playtesting_map.is_some();
                 mindustry::net::call::set_rules(
                     &mut self.net,
                     &self.logic.state.rules,
@@ -155,15 +156,6 @@ impl super::Application {
                 self.native.as_ref().unwrap().renderer.content_icons(),
             )?;
         }
-        if (self.ui.database.shown || self.ui.mod_content.shown) && self.ui.content_info.shown {
-            // The new modal covers the content image, firing its original
-            // HandCursorListener exit even when the pointer has not moved.
-            self.native
-                .as_ref()
-                .unwrap()
-                .window
-                .set_cursor(winit::window::CursorIcon::Default);
-        }
         Ok(())
     }
 
@@ -182,6 +174,14 @@ impl super::Application {
                 // LogicDialog hidden consumer compresses/configures its code.
                 self.ui.logic_dialog.begin_hidden();
                 self.sync_native_modal_pause()?;
+                for dialog in [&mut self.ui.editor.generate, &mut self.ui.editor.info_generate] {
+                    if dialog.editing_logic() {
+                        self.ui.logic_dialog.canvas.validate_text()?;
+                        dialog.finish_logic(self.ui.logic_dialog.edited_code());
+                        self.ui.logic_dialog.applied();
+                        return Ok(());
+                    }
+                }
                 if self.ui.editor.objectives.editing_logic() {
                     self.ui.logic_dialog.canvas.validate_text()?;
                     let code = self.ui.logic_dialog.edited_code();
@@ -218,6 +218,19 @@ impl super::Application {
                     }
                 }
                 self.ui.logic_dialog.applied();
+            }
+            LogicDialogAction::Sound(action) => {
+                use mindustry::ui::logic::l_canvas::SoundAction;
+                if let Some(audio) = &mut self.audio {
+                    let canvas = &mut self.ui.logic_dialog.canvas;
+                    match action {
+                        SoundAction::Open(id) => canvas.show_sounds(id, audio.logic_sound_choices()),
+                        SoundAction::Preview(id) => {
+                            canvas.preview_sound(|previous| audio.preview_logic_sound(previous, id));
+                        }
+                        SoundAction::Stop(id) => audio.stop_logic_sound(id),
+                    }
+                }
             }
             LogicDialogAction::SelectEffect(statement) => {
                 self.ui.effects_statement = Some(statement);

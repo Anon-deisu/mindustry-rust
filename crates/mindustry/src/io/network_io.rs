@@ -11,7 +11,7 @@ use super::{
     data::{Reads, Writes},
     data_patches,
     entity_save::EntityWriter,
-    json_io, json_reader,
+    json_io,
     map_io::{self, MapReadState},
     player_serialization::{self, PlayerUnitResolver},
     save_file_reader::{read_string_map, write_string_map},
@@ -144,7 +144,9 @@ pub fn write_world(
         &json_io::write(&logic.state.rules, context.registry, &logic.world.blocks)
             .map_err(invalid)?,
     )?;
-    output.write_utf(&serde_json::to_string(&logic.state.map_locales).map_err(invalid)?)?;
+    output.write_utf(&json_io::write_value(&serde_json::to_value(
+        &logic.state.map_locales,
+    )?))?;
     let tags = logic
         .state
         .map
@@ -217,9 +219,8 @@ pub fn read_world(
     read_patches(logic, &mut input, context)?;
 
     logic.state.rules = json_io::read(&input.read_utf()?, context.registry).map_err(invalid)?;
-    let locales =
-        json_reader::parse(&input.read_utf()?.replace("io.anuke.", "")).map_err(invalid)?;
-    logic.state.map_locales = serde_json::from_value(locales).map_err(invalid)?;
+    logic.state.rules.objectives.bind_texture_buildings(&logic.world);
+    logic.state.map_locales = json_io::read_strings(&input.read_utf()?).map_err(invalid)?;
     let tags = read_string_map(&mut input)?;
     logic.state.map = Map::from_tags(tags.into_iter().collect(), context.custom_map_directory);
     logic.state.wave = input.read_i32()?;
@@ -401,7 +402,7 @@ pub fn read_world(
         )?,
     }
     logic.refresh_team_stats();
-    logic.state.markers = MapMarkers::read(&mut input, context.registry)?;
+    logic.state.markers = MapMarkers::read(&mut input, context.registry, &logic.world)?;
     context.custom_chunks.read(&mut input, logic)
 }
 

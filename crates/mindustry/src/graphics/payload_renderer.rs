@@ -140,6 +140,7 @@ impl<'w, 'r, B: PayloadGraphics> PayloadRenderer<'w, 'r, B> {
             &context,
             &mut regions,
             draw,
+            &random,
             &mut |carrier, _regions, draw| {
                 if !carrier.payloads.is_empty() {
                     let mut payload = carrier.payloads.remove(0);

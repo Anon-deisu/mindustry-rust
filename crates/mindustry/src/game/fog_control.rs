@@ -2,6 +2,7 @@
 use super::{Rules, Team};
 use crate::{
     TeamId,
+    entities::CombatWorld,
     io::data::{Reads, Writes},
 };
 use std::collections::HashMap;
@@ -94,6 +95,15 @@ impl FogData {
     }
 }
 
+/// Tile changes track the occupant, not its current radius. Turrets and
+/// radars signal radius changes through forceUpdate at their own update point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FogBuilding {
+    object: u64,
+    tile: crate::TilePosition,
+    team: TeamId,
+}
+
 #[derive(Clone, Debug)]
 pub struct FogControl {
     pub width: i32,
@@ -104,7 +114,7 @@ pub struct FogControl {
     pub loaded_static: bool,
     pub just_loaded: bool,
     last_entity_update_index: usize,
-    known_buildings: HashMap<crate::EntityId, FogEvent>,
+    known_buildings: HashMap<crate::EntityId, FogBuilding>,
     known_units: HashMap<crate::EntityId, TeamId>,
 }
 impl Default for FogControl {
@@ -134,15 +144,25 @@ impl FogControl {
     }
     /// WorldLoadEvent runs before entities/custom chunks are read. Only the
     /// already loaded Groups.build members seed static fog at this point.
-    pub fn world_load_static(&mut self, world: &crate::core::World, rules: &Rules) {
+    pub fn world_load_static(
+        &mut self,
+        world: &crate::core::World,
+        combat: &CombatWorld,
+        rules: &Rules,
+    ) {
         if rules.fog && rules.static_fog {
-            self.push_static_blocks(world);
+            self.push_static_blocks(world, combat, rules);
             self.update_static();
             self.loaded_static = true;
-            self.known_buildings = current_building_events(world);
+            self.known_buildings = current_buildings(world);
         }
     }
-    fn push_static_blocks(&mut self, world: &crate::core::World) -> Vec<FogEvent> {
+    fn push_static_blocks(
+        &mut self,
+        world: &crate::core::World,
+        combat: &CombatWorld,
+        rules: &Rules,
+    ) -> Vec<FogEvent> {
         self.fog
             .get_or_insert_with(|| Box::new(std::array::from_fn(|_| None)));
         let mut events = Vec::new();
@@ -153,7 +173,7 @@ impl FogControl {
                 .flags
                 .contains(&crate::world::meta::BlockFlag::HasFogRadius)
             {
-                let event = building_event(world, id);
+                let event = building_event(world, id, combat, rules);
                 self.ensure_team(event.team());
                 self.static_events.push(event);
                 events.push(event);
@@ -364,6 +384,7 @@ impl FogControl {
         &mut self,
         world: &mut crate::core::World,
         units: &mut crate::entities::unit_world::UnitWorld,
+        combat: &CombatWorld,
         state: &super::GameState,
         now_ms: i64,
         player_team: Option<TeamId>,
@@ -372,11 +393,11 @@ impl FogControl {
         use crate::world::meta::BlockFlag;
         let rules = &state.rules;
         let campaign = state.is_campaign();
-        let current_buildings = current_building_events(world);
+        let current_buildings = current_buildings(world);
         self.fog
             .get_or_insert_with(|| Box::new(std::array::from_fn(|_| None)));
         if rules.static_fog && !self.loaded_static {
-            for event in self.push_static_blocks(world) {
+            for event in self.push_static_blocks(world, combat, rules) {
                 if player_team == Some(event.team()) {
                     render_event(event);
                 }
@@ -388,39 +409,38 @@ impl FogControl {
         // These transitions correspond to the source's tile change/pre-change listeners.
         let changed: Vec<_> = current_buildings
             .iter()
-            .filter(|(id, event)| self.known_buildings.get(*id) != Some(*event))
-            .map(|(&id, &event)| (id, event))
+            .filter(|(id, building)| self.known_buildings.get(*id) != Some(*building))
+            .map(|(&id, &building)| (id, building.team))
             .collect();
         let removed: Vec<_> = self
             .known_buildings
             .iter()
             .filter(|(id, _)| !current_buildings.contains_key(*id))
-            .map(|(_, &event)| event)
+            .map(|(_, building)| building.team)
             .collect();
-        for event in removed {
-            if let Some(data) = self.data_mut(event.team()) {
+        for team in removed {
+            if let Some(data) = self.data_mut(team) {
                 data.dynamic_updated = true;
             }
         }
-        for (id, event) in changed {
+        for (id, team) in changed {
             if let Some(previous) = self.known_buildings.get(&id).copied() {
-                if let Some(data) = self.data_mut(previous.team()) {
+                if let Some(data) = self.data_mut(previous.team) {
                     data.dynamic_updated = true;
                 }
             }
-            let players = state
-                .teams
-                .get(event.team())
-                .map_or(0, |data| data.players.len());
-            if !Team::get(i32::from(event.team())).is_only_ai(rules, campaign, players) {
-                self.ensure_team(event.team()).dynamic_updated = true;
-                self.push_event(
-                    event,
-                    rules.static_fog,
-                    false,
-                    player_team,
-                    &mut render_event,
-                );
+            let players = state.teams.get(team).map_or(0, |data| data.players.len());
+            if !Team::get(i32::from(team)).is_only_ai(rules, campaign, players) {
+                self.ensure_team(team).dynamic_updated = true;
+                if rules.static_fog {
+                    self.push_event(
+                        building_event(world, id, combat, rules),
+                        true,
+                        false,
+                        player_team,
+                        &mut render_event,
+                    );
+                }
             }
         }
         self.known_buildings = current_buildings;
@@ -496,7 +516,7 @@ impl FogControl {
                         .block_indexer
                         .flagged(team, BlockFlag::HasFogRadius)
                         .iter()
-                        .map(|&id| building_event(world, id)),
+                        .map(|&id| building_event(world, id, combat, rules)),
                 );
                 dynamic.extend(unit_events);
             }
@@ -521,6 +541,9 @@ impl FogControl {
     ) -> bool {
         if build.team == viewer || !rules.fog {
             return false;
+        }
+        if let Some(hidden) = world.defense.in_fog_to(build, viewer) {
+            return hidden;
         }
         let block = world.resolve_block(&build.block);
         let x = build.tile_x();
@@ -631,17 +654,22 @@ impl FogControl {
     }
 }
 
-fn building_event(world: &crate::core::World, id: crate::EntityId) -> FogEvent {
+fn building_event(
+    world: &crate::core::World,
+    id: crate::EntityId,
+    combat: &CombatWorld,
+    rules: &Rules,
+) -> FogEvent {
     let building = &world.buildings[&id];
     FogEvent::new(
         building.tile_x(),
         building.tile_y(),
-        crate::arc::math::Mathf::round(world.fog_radius(id)),
+        crate::arc::math::Mathf::round(world.fog_radius(id, combat, rules)),
         building.team,
     )
 }
 
-fn current_building_events(world: &crate::core::World) -> HashMap<crate::EntityId, FogEvent> {
+fn current_buildings(world: &crate::core::World) -> HashMap<crate::EntityId, FogBuilding> {
     world
         .buildings
         .values()
@@ -651,7 +679,13 @@ fn current_building_events(world: &crate::core::World) -> HashMap<crate::EntityI
                 .flags
                 .contains(&crate::world::meta::BlockFlag::HasFogRadius)
         })
-        .map(|building| (building.id, building_event(world, building.id)))
+        .map(|building| {
+            (building.id, FogBuilding {
+                object: building.object_id,
+                tile: building.tile,
+                team: building.team,
+            })
+        })
         .collect()
 }
 

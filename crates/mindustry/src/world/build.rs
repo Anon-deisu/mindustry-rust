@@ -578,7 +578,6 @@ impl Build {
             return Ok(None);
         }
         let original_tile = world.raw_tile(x, y).object_ref();
-        let builder = unit.map(UnitRef::id);
         if let Some(existing) = world.build(x, y) {
             let id = existing.id;
             let receiver = existing.object_ref();
@@ -609,8 +608,8 @@ impl Build {
                     access,
                     combat,
                     &mut crate::game::event_type::BuildRotateEvent {
-                        build: id,
-                        unit: builder,
+                        build: receiver,
+                        unit: unit.cloned(),
                         previous: previous_rotation,
                     },
                     detached.as_deref_mut(),
@@ -823,7 +822,7 @@ mod tests {
             tile.block = reference;
             tile.build = Some(building.object_ref());
             world.buildings.insert(id, building);
-            index.add_index(&world, world.raw_tile(x, 7));
+            index.add_index(&world, world.raw_tile(x, 7), &[]);
         }
         world.block_indexer = index;
         let units = UnitWorld::new(

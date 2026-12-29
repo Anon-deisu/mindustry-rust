@@ -7,6 +7,7 @@
 // Source: core/src/mindustry/world/blocks/distribution/ItemBridge.java
 // Source: core/src/mindustry/world/blocks/distribution/MassDriver.java
 // Source: core/src/mindustry/world/blocks/distribution/DirectionBridge.java
+// Source: core/src/mindustry/world/blocks/campaign/LandingPad.java
 // Source: core/src/mindustry/world/blocks/payloads/PayloadMassDriver.java
 use crate::{
     TeamId,
@@ -171,6 +172,7 @@ pub fn draw_item_select(
             &*config,
             LogisticsBlock::ItemSource(_)
                 | LogisticsBlock::LiquidSource(_)
+                | LogisticsBlock::LandingPad(_)
                 | LogisticsBlock::Sorter(_)
                 | LogisticsBlock::DuctRouter(_)
                 | LogisticsBlock::StackRouter(_)
@@ -185,6 +187,7 @@ pub fn draw_item_select(
                 );
             };
             match state {
+                LogisticsState::LandingPad(state) => draw_item(state.config, draw),
                 LogisticsState::Sorter(state) => draw_item(state.sort_item, draw),
                 LogisticsState::DuctRouter(state) => draw_item(state.sort_item, draw),
                 LogisticsState::StackRouter(state) => draw_item(state.router.sort_item, draw),
@@ -324,7 +327,7 @@ mod tests {
             world.buildings.insert(x, building);
         }
         let mut index = std::mem::take(&mut world.block_indexer);
-        index.world_loaded(world);
+        index.world_loaded(world, &logic.combat.bullet_types);
         world.block_indexer = index;
         for (phase_heat, count) in [(0.0, 0), (0.5, 4)] {
             world.defense.states.insert(

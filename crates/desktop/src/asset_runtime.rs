@@ -88,7 +88,7 @@ impl TextureStreamer {
                             match read_png(&png, MAX_IMAGE_SIZE as u32, &name) {
                                 Ok(image) => TextureStreamUpdate::Add { name, image },
                                 Err(error) => {
-                                    eprintln!("Invalid server-provided image data for '{name}': {error}");
+                                    crate::native_log::error!("Invalid server-provided image data for '{name}': {error}");
                                     TextureStreamUpdate::Rejected
                                 }
                             }
@@ -356,7 +356,7 @@ impl DataAssetRuntime for NativeAssetRuntime<'_> {
             let mut rgba = match decoded {
                 Ok(image) => image,
                 Err(error) => {
-                    eprintln!("Invalid patch image '{}': {error}", asset.base.path);
+                    crate::native_log::error!("Invalid patch image '{}': {error}", asset.base.path);
                     continue;
                 }
             };
@@ -375,7 +375,7 @@ impl DataAssetRuntime for NativeAssetRuntime<'_> {
                 &mut main
             };
             if let Err(error) = packer.pack(name, rgba) {
-                eprintln!("Invalid patch image '{}': {error}", asset.base.path);
+                crate::native_log::error!("Invalid patch image '{}': {error}", asset.base.path);
             }
         }
         self.state.manager(&self.owner).images = Some(self.renderer.begin_patch_atlas());

@@ -1131,9 +1131,7 @@ pub fn after_destroyed_base(
             building.y,
             Mathf::random_seed_max(building.id as i64, 360.0),
         );
-        spawn.owner = Some(building.id);
-        spawn.owner_building = Some(reference.clone());
-        spawn.damage_multiplier = frame.state.rules.block_damage(building.team);
+        spawn.set_owner(Some(reference.clone().into()));
         combat.create_with_detached(
             world,
             spawn,
@@ -1496,12 +1494,7 @@ pub fn change_team_base(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    let (previous, id, position, has_power) = (
-        building.team,
-        building.id,
-        building.tile,
-        building.power.is_some(),
-    );
+    let (previous, has_power) = (building.team, building.power.is_some());
     if previous == next {
         return Ok(());
     }
@@ -1534,7 +1527,12 @@ pub fn change_team_base(
     }
     if valid {
         let mut indexer = std::mem::take(&mut world.block_indexer);
-        indexer.add_index(world, world.resolve_tile(&source_tile));
+        indexer.add_index_with(
+            world,
+            world.resolve_tile(&source_tile),
+            &combat.bullet_types,
+            detached_building.as_deref(),
+        );
         world.block_indexer = indexer;
         let mut event = BuildTeamChangeEvent::default();
         event.set(previous, reference.clone());
@@ -1546,24 +1544,23 @@ pub fn change_team_base(
             detached_building.as_deref_mut(),
         )?;
         let status_damage = |id: ContentId| access.world.status_effects[id as usize].damage;
-        let building_solid = |building: &Building| {
-            world
-                .defense
-                .check_solid(building)
-                .unwrap_or_else(|| building.check_solid())
-        };
+        let building_solid = |building: &Building| world.building_solid(building);
         let adapter = crate::ai::WorldPathAdapter {
             world,
             rules: &frame.state.rules,
             status_damage: &status_damage,
             building_solid: &building_solid,
         };
-        frame.paths.update_tile(
-            &adapter,
-            world.resolve_tile(&source_tile),
-            &mut access.world.ai.control_pathfinder,
-            frame.services.net.client(),
-        );
+        let tile = world.resolve_tile(&source_tile);
+        let control = &mut access.world.ai.control_pathfinder;
+        let client = frame.services.net.client();
+        if let Some(detached) = detached_building.as_deref() {
+            frame
+                .paths
+                .update_tile_with_detached(&adapter, tile, detached, control, client);
+        } else {
+            frame.paths.update_tile(&adapter, tile, control, client);
+        }
         world.update_building_proximity_ref(reference, combat, &mut access, frame)?;
     }
     check_allow_update(

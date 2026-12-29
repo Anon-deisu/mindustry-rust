@@ -1,11 +1,22 @@
-// Source: core/src/mindustry/graphics/Shaders.java (SurfaceShader)
+// Source: core/src/mindustry/graphics/Shaders.java
+// Source: core/src/mindustry/core/Renderer.java
+// Source: core/assets/shaders/shield.frag
+// Source: core/assets/shaders/buildbeam.frag
 // Source: core/assets/shaders/{water,mud,cryofluid,tar,slag,arkycite,space}.frag
-//! CacheLayer surface passes.  Floor commands are rendered into this effect
-//! framebuffer and the matching original shader is then blitted back onto the
-//! active scene target.
+//! Floor layers, build beams and shields share Renderer.effectBuffer.
 use glow::HasContext;
-use mindustry::graphics::cache_layer::SurfaceShader;
+use mindustry::graphics::{
+    Layer,
+    cache_layer::{CacheLayer, SurfaceShader},
+};
 use std::{collections::HashMap, error::Error, path::Path};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum EffectShader {
+    Floor(SurfaceShader),
+    BuildBeam,
+    Shield,
+}
 
 struct Pass {
     program: glow::Program,
@@ -19,7 +30,7 @@ pub(super) struct SurfaceGpu {
     size: [u32; 2],
     vao: glow::VertexArray,
     vertices: glow::Buffer,
-    passes: HashMap<SurfaceShader, Pass>,
+    passes: HashMap<EffectShader, Pass>,
 }
 
 impl SurfaceGpu {
@@ -54,13 +65,32 @@ impl SurfaceGpu {
                 gl.uniform_1_i32(gl.get_uniform_location(program, "u_stars").as_ref(), 1);
             }
             passes.insert(
-                kind,
+                EffectShader::Floor(kind),
                 Pass {
                     program,
                     noise,
                     stars,
                 },
             );
+        }
+        for (kind, name) in [
+            (EffectShader::Shield, "shield"),
+            (EffectShader::BuildBeam, "buildbeam"),
+        ] {
+            let fragment = std::fs::read_to_string(files.get(&format!("shaders/{name}.frag")))?;
+            let program = match crate::planet_gpu::program(gl, &vertex, &fragment, true) {
+                Ok(program) => program,
+                Err(error) if kind == EffectShader::Shield => {
+                    eprintln!("[ShieldShader] {error}");
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            unsafe {
+                gl.use_program(Some(program));
+                gl.uniform_1_i32(gl.get_uniform_location(program, "u_texture").as_ref(), 0);
+            }
+            passes.insert(kind, Pass { program, noise: None, stars: None });
         }
         unsafe {
             let vao = gl.create_vertex_array()?;
@@ -97,6 +127,22 @@ impl SurfaceGpu {
                 passes,
             })
         }
+    }
+
+    pub(super) fn shader_for(&self, layer: Option<i32>, z: f32) -> Option<EffectShader> {
+        if let Some(shader) = layer.and_then(CacheLayer::shader_for_id) {
+            return Some(EffectShader::Floor(shader));
+        }
+        // Draw.drawRange enqueues begin and end before the actual commands
+        // at their respective Z positions. The upper bound is exclusive.
+        let pass = if (Layer::BUILD_BEAM - 1.0..Layer::BUILD_BEAM + 1.0).contains(&z) {
+            EffectShader::BuildBeam
+        } else if (Layer::SHIELDS - 1.0..Layer::SHIELDS + 1.0).contains(&z) {
+            EffectShader::Shield
+        } else {
+            return None;
+        };
+        self.passes.contains_key(&EffectShader::Shield).then_some(pass)
     }
 
     fn load_texture(
@@ -191,11 +237,12 @@ impl SurfaceGpu {
     pub(super) fn blit(
         &self,
         gl: &glow::Context,
-        shader: SurfaceShader,
+        shader: EffectShader,
         target: Option<glow::Framebuffer>,
         extent: [u32; 2],
         camera: [f32; 4],
         time: f32,
+        ui_scale: f32,
     ) {
         let pass = &self.passes[&shader];
         unsafe {
@@ -214,26 +261,34 @@ impl SurfaceGpu {
             gl.bind_vertex_array(Some(self.vao));
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(self.texture));
-            gl.uniform_2_f32(
-                gl.get_uniform_location(pass.program, "u_campos").as_ref(),
-                camera[0] - camera[2] / 2.,
-                camera[1] - camera[3] / 2.,
-            );
-            gl.uniform_2_f32(
-                gl.get_uniform_location(pass.program, "u_ccampos").as_ref(),
-                camera[0],
-                camera[1],
-            );
-            gl.uniform_2_f32(
-                gl.get_uniform_location(pass.program, "u_resolution")
-                    .as_ref(),
-                camera[2],
-                camera[3],
-            );
-            gl.uniform_1_f32(
-                gl.get_uniform_location(pass.program, "u_time").as_ref(),
-                time,
-            );
+            let uniform = |key| gl.get_uniform_location(pass.program, key);
+            let [x, y, width, height] = camera;
+            let left = x - width / 2.0;
+            let bottom = y - height / 2.0;
+            match shader {
+                EffectShader::BuildBeam | EffectShader::Shield => {
+                    gl.uniform_1_f32(uniform("u_dp").as_ref(), ui_scale);
+                    gl.uniform_1_f32(uniform("u_time").as_ref(), time / ui_scale);
+                    gl.uniform_2_f32(uniform("u_offset").as_ref(), left, bottom);
+                    gl.uniform_2_f32(uniform("u_texsize").as_ref(), width, height);
+                    gl.uniform_2_f32(uniform("u_invsize").as_ref(), 1.0 / width, 1.0 / height);
+                }
+                EffectShader::Floor(SurfaceShader::Space) => {
+                    gl.uniform_2_f32(uniform("u_campos").as_ref(), x, y);
+                    gl.uniform_2_f32(uniform("u_ccampos").as_ref(), x, y);
+                    gl.uniform_2_f32(
+                        uniform("u_resolution").as_ref(),
+                        self.size[0] as f32,
+                        self.size[1] as f32,
+                    );
+                    gl.uniform_1_f32(uniform("u_time").as_ref(), time);
+                }
+                EffectShader::Floor(_) => {
+                    gl.uniform_2_f32(uniform("u_campos").as_ref(), left, bottom);
+                    gl.uniform_2_f32(uniform("u_resolution").as_ref(), width, height);
+                    gl.uniform_1_f32(uniform("u_time").as_ref(), time);
+                }
+            }
             if let Some(texture) = pass.noise.or(pass.stars) {
                 gl.active_texture(glow::TEXTURE1);
                 gl.bind_texture(glow::TEXTURE_2D, Some(texture));

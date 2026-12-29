@@ -8,11 +8,16 @@ use crate::{
         math::Interp,
         util::{TaskQueue, Time},
     },
-    content::ContentRegistry,
-    core::simulation_events::SimulationEvents,
+    content::{ContentRegistry, StatusEffects},
+    core::simulation_events::{SimulationEventBus, SimulationEventContext, SimulationEvents},
     ctype::{ContentType, ContentValue, UnlockableContent},
     entities::application_tasks::ApplicationTask,
-    game::{Objective, event_type::UnlockEvent},
+    game::{
+        Objective,
+        event_type::{
+            SectorCaptureEvent, SectorInvasionEvent, SectorLoseEvent, UnlockEvent, WaveEvent,
+        },
+    },
     graphics::{
         Layer,
         draw::{DrawList, FontKind, align},
@@ -20,7 +25,7 @@ use crate::{
     ui::{
         dialogs::research_dialog::CampaignView,
         element::{TextMetrics, WHITE},
-        fonts::icon_code,
+        fonts::{ContentIcons, icon_code},
         fragments::hud_fragment::label_text,
         icon_draw,
     },
@@ -50,6 +55,15 @@ struct VisibleToast {
 // SectorComplete against that tree in the scene, preserving subsequent requests.
 enum Pending {
     CheckResearch(ContentId),
+    Guardian {
+        name: String,
+        waves: i32,
+    },
+    Sector {
+        icon: &'static str,
+        key: &'static str,
+        name: String,
+    },
     Show(Toast),
 }
 
@@ -92,6 +106,97 @@ impl HudToasts {
 }
 
 impl Announcements {
+    pub fn register_hud_events(&self, events: &SimulationEventBus) {
+        let owner = self.clone();
+        events.on(&EventListener::<SimulationEvents, WaveEvent>::new(
+            move |_, context, _| {
+                let state = &mut *context.state;
+                if state.is_menu() {
+                    return Ok(());
+                }
+                let wave = state.wave;
+                let win_wave = if state.rules.win_wave > 0 {
+                    state.rules.win_wave
+                } else {
+                    i32::MAX
+                };
+                for index in (wave - 1)..=(wave + 10).min(win_wave - 2) {
+                    for group in &mut state.rules.spawns {
+                        if group.effect == Some(StatusEffects::BOSS) && group.get_spawned(index) > 0
+                        {
+                            let waves = index + 2 - wave;
+                            if matches!(waves, 1 | 2 | 5 | 10) {
+                                let name =
+                                    context.units.world.unit_type(group.unit_type).name.clone();
+                                owner
+                                    .0
+                                    .borrow_mut()
+                                    .hud_toasts
+                                    .pending
+                                    .push(Pending::Guardian { name, waves });
+                            }
+                            // Only the nearest guardian can trigger a warning this wave.
+                            return Ok(());
+                        }
+                    }
+                }
+                Ok(())
+            },
+        ));
+        let owner = self.clone();
+        events.on(&EventListener::<SimulationEvents, SectorCaptureEvent>::new(
+            move |_, context, event| {
+                let key = event.sector;
+                let sector = &context.planets[key.planet as usize].sectors[key.id as usize];
+                if sector.is_being_played(context.state, context.net.client()) {
+                    owner.announce("@sector.capture.current".into(), 5.0);
+                } else {
+                    owner.sector_toast(context, key, "ok", "sector.capture");
+                }
+                Ok(())
+            },
+        ));
+        let owner = self.clone();
+        events.on(&EventListener::<SimulationEvents, SectorLoseEvent>::new(
+            move |_, context, event| {
+                owner.sector_toast(context, event.sector, "warning", "sector.lost");
+                Ok(())
+            },
+        ));
+        let owner = self.clone();
+        events.on(
+            &EventListener::<SimulationEvents, SectorInvasionEvent>::new(
+                move |_, context, event| {
+                    owner.sector_toast(context, event.sector, "warning", "sector.attacked");
+                    Ok(())
+                },
+            ),
+        );
+    }
+
+    fn sector_toast(
+        &self,
+        context: &SimulationEventContext<'_>,
+        sector: crate::type_::SectorId,
+        icon: &'static str,
+        key: &'static str,
+    ) {
+        if context.state.is_menu() {
+            return;
+        }
+        let planet = &context.planets[sector.planet as usize];
+        let sector = &planet.sectors[sector.id as usize];
+        let name = sector.name(
+            planet,
+            sector.preset.map(|id| &context.presets[id as usize]),
+        );
+        self.0
+            .borrow_mut()
+            .hud_toasts
+            .pending
+            .push(Pending::Sector { icon, key, name });
+    }
+
     pub fn has_toast(&self) -> bool {
         Time::time_since_millis(self.0.borrow().hud_toasts.last_toast) < SPACING_MS
     }
@@ -169,6 +274,27 @@ impl Announcements {
         for request in pending {
             match request {
                 Pending::Show(toast) => self.schedule_toast(tasks, toast),
+                Pending::Guardian { name, waves } => {
+                    let key = if waves == 1 {
+                        "wave.guardianwarn.one"
+                    } else {
+                        "wave.guardianwarn"
+                    };
+                    let warning = view.campaign.bundle.format(key, &[&waves.to_string()]);
+                    let icon = view.icons.unicode_str(&name);
+                    self.show_toast(
+                        tasks,
+                        icon_code("warning").unwrap(),
+                        format!("{icon} {warning}"),
+                    );
+                }
+                Pending::Sector { icon, key, name } => {
+                    self.show_toast(
+                        tasks,
+                        icon_code(icon).unwrap(),
+                        view.campaign.bundle.format(key, &[&name]),
+                    );
+                }
                 Pending::CheckResearch(preset) if !in_menu => {
                     for &id in &view.campaign.tree.all {
                         let node = view.campaign.tree.get(id);
@@ -202,6 +328,7 @@ impl Announcements {
 pub struct HudToastView<'a> {
     pub campaign: CampaignView<'a>,
     pub registry: &'a ContentRegistry,
+    pub icons: &'a ContentIcons,
     pub metrics: &'a dyn TextMetrics,
     pub glyph_size: &'a dyn Fn(char) -> f32,
     pub viewport: [f32; 2],

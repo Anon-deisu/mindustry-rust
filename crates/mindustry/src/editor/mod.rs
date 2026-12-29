@@ -1,4 +1,5 @@
 pub mod draw_operation;
+pub(crate) mod editor_gestures;
 pub mod editor_renderer;
 mod editor_sprite_cache;
 pub mod editor_tile;

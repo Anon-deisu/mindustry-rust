@@ -30,6 +30,7 @@ arboard = { version = "=3.6.1", default-features = false }
 zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }
 rfd = "=0.15.4"
 socket2 = "=0.6.1"
+if-addrs = "=0.15.0"
 regex = "=1.12.2"
 regress = "=0.10.5"
 boa_engine = { version = "=0.20.0", default-features = false, features = ["annex-b"] }

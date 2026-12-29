@@ -79,6 +79,11 @@ impl super::Application {
         if self.ui.menu.platform.mobile && self.mobile_hit(self.input.pointer).is_some() {
             return true;
         }
+        if button == Key::MouseRight && self.logic.state.is_editor() && self.ui.hud.shown()
+            && self.ui.hud.editor_blocks.clickable_at(self.input.pointer)
+        {
+            return true;
+        }
         let left = button == Key::MouseLeft;
         if left && self.ui.inventory.consumes_pointer_down(self.input.pointer) {
             return true;

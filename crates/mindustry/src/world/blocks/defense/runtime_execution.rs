@@ -226,11 +226,7 @@ impl DefenseRuntime {
         };
         Wall::post_collision(
             &config,
-            &mut WallBulletRef {
-                bullet,
-                definition,
-                owner_building: reference.clone(),
-            },
+            &mut WallBulletRef { bullet, definition },
             &mut context,
         )
         .map(Some)

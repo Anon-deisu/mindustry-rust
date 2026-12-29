@@ -144,7 +144,7 @@ impl PrebuildAI {
             );
         } else if !definition.flying {
             unit.look_at(
-                unit.pref_rotation(definition, world),
+                unit.pref_rotation(definition, world, context.state),
                 definition,
                 context.delta,
             );

@@ -243,7 +243,7 @@ impl MobileInput {
         if ctx.scene.has_mouse {
             return Ok(());
         }
-        let cursor_pos = cursor.pos();
+        let cursor = cursor.object_ref();
         call_input(
             ctx.frame,
             ctx.world,
@@ -251,7 +251,7 @@ impl MobileInput {
             ctx.combat,
             Some(ctx.player.id()),
             InputCall::TileTap {
-                tile: Some(cursor_pos),
+                tile: Some(cursor.clone()),
             },
         )?;
         if !ctx.dead() {
@@ -319,7 +319,7 @@ impl MobileInput {
             self.control_or_mine(
                 point,
                 (x, y),
-                cursor_pos,
+                cursor.pos(),
                 building,
                 screen,
                 count,

@@ -613,7 +613,7 @@ impl PlanetRenderer {
         alpha: f32,
         global_time: f32,
     ) -> MeshData {
-        color.a = (color.a + 0.3 + (global_time / 5.0).sin().abs() * 0.3) * alpha;
+        color.a = (color.a + 0.3 + crate::arc::math::Mathf::absin(global_time, 5.0, 0.3)) * alpha;
         let mut mesh = MeshData::new(MeshPrimitive::Triangles);
         let grid = planet.grid.as_ref().unwrap();
         let corners = &sector.tile.corners;

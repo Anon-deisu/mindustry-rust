@@ -12,6 +12,7 @@
 // Source: core/assets/shaders/cubemap.vert
 // Source: core/assets/shaders/cubemap.frag
 // Source: core/assets/bloomshaders/*
+// Source: Arc/arc-core/src/arc/graphics/g2d/Bloom.java
 //! Native GPU consumer of the canonical CPU planet renderer. Source shaders are
 //! loaded from the shipped assets and translated only from GLSL ES syntax to 330.
 use glow::HasContext;
@@ -138,11 +139,11 @@ impl PlanetAllocation {
     }
 }
 
-struct Target {
-    framebuffer: glow::Framebuffer,
-    texture: glow::Texture,
+pub(crate) struct Target {
+    pub(crate) framebuffer: glow::Framebuffer,
+    pub(crate) texture: glow::Texture,
     depth: Option<glow::Renderbuffer>,
-    size: [u32; 2],
+    pub(crate) size: [u32; 2],
 }
 
 /// PlaneBatch3D's textured vertices retain clip-space W, so icon UVs use the
@@ -226,7 +227,7 @@ impl PlaneBatch {
     }
 }
 impl Target {
-    fn new(gl: &glow::Context, depth: bool) -> Result<Self, String> {
+    pub(crate) fn new(gl: &glow::Context, depth: bool) -> Result<Self, String> {
         unsafe {
             let texture = gl.create_texture()?;
             gl.bind_texture(glow::TEXTURE_2D, Some(texture));
@@ -250,7 +251,7 @@ impl Target {
             })
         }
     }
-    fn bind(&mut self, gl: &glow::Context, size: [u32; 2]) -> Result<(), String> {
+    pub(crate) fn bind(&mut self, gl: &glow::Context, size: [u32; 2]) -> Result<(), String> {
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.framebuffer));
             if self.size != size {
@@ -291,14 +292,14 @@ impl Target {
                 }
                 let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
                 if status != glow::FRAMEBUFFER_COMPLETE {
-                    return Err(format!("Planet framebuffer incomplete: {status:#x}"));
+                    return Err(format!("Framebuffer incomplete: {status:#x}"));
                 }
             }
             gl.viewport(0, 0, size[0] as i32, size[1] as i32);
             Ok(())
         }
     }
-    fn dispose(&self, gl: &glow::Context) {
+    pub(crate) fn dispose(&self, gl: &glow::Context) {
         unsafe {
             gl.delete_texture(self.texture);
             gl.delete_framebuffer(self.framebuffer);
@@ -307,6 +308,14 @@ impl Target {
             }
         }
     }
+}
+
+/// Bloom selects its shaders when constructed, independently of later changes
+/// to the final pass's blending flag (PlanetRenderer switches it per scene).
+#[derive(Clone, Copy)]
+pub(crate) enum BloomPass {
+    Planet { draw_skybox: bool },
+    World { passes: i32, intensity: f32 },
 }
 
 pub struct PlanetGpu {
@@ -320,6 +329,7 @@ pub struct PlanetGpu {
     threshold: glow::Program,
     alpha_threshold: glow::Program,
     blur: glow::Program,
+    alpha_blur: glow::Program,
     composite: glow::Program,
     alpha_composite: glow::Program,
     atmosphere: GpuMesh,
@@ -361,7 +371,8 @@ impl PlanetGpu {
         let sky_program = shader("cubemap.vert", "cubemap.frag")?;
         let threshold = bloom("screenspace.vert", "threshold.frag")?;
         let alpha_threshold = bloom("screenspace.vert", "alpha_threshold.frag")?;
-        let blur = bloom("blurspace.vert", "alpha_gaussian.frag")?;
+        let blur = bloom("blurspace.vert", "gaussian.frag")?;
+        let alpha_blur = bloom("blurspace.vert", "alpha_gaussian.frag")?;
         let composite = bloom("screenspace.vert", "bloom.frag")?;
         let alpha_composite = bloom("screenspace.vert", "alpha_bloom.frag")?;
         let atmosphere = GpuMesh::new(gl, &build_solid_hex(Color::WHITE, 2, 1.5))?;
@@ -430,6 +441,7 @@ impl PlanetGpu {
             threshold,
             alpha_threshold,
             blur,
+            alpha_blur,
             composite,
             alpha_composite,
             atmosphere,
@@ -522,12 +534,10 @@ impl PlanetGpu {
         }
         Ok(())
     }
-    /// Render before the 2D dialog projection/icon pass. The caller restores its
-    /// sprite shader/VAO after this method, just as Arc Draw.flush does upstream.
-    pub fn render(
+    /// Capture the skybox before Trigger.universeDraw.
+    pub(crate) fn begin_universe(
         &mut self,
         gl: &glow::Context,
-        _renderer: &PlanetRenderer,
         scene: &PlanetScene,
     ) -> Result<(), Box<dyn Error>> {
         let size = scene.camera.viewport;
@@ -556,6 +566,22 @@ impl PlanetGpu {
                 gl.depth_mask(true);
             }
         }
+        Ok(())
+    }
+
+    pub(crate) fn finish_universe(
+        &mut self,
+        gl: &glow::Context,
+        scene: &PlanetScene,
+        target: Option<glow::Framebuffer>,
+    ) -> Result<(), Box<dyn Error>> {
+        let size = scene.camera.viewport;
+        // The intervening universeDraw event may have used a 2D SpriteBatch.
+        unsafe {
+            gl.enable(glow::DEPTH_TEST);
+            gl.enable(glow::CULL_FACE);
+            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+        }
         // Source interface sector fills/borders precede the grid and atmosphere;
         // orbit/over-projection geometry is submitted after transparent planets.
         for draw in &scene.draws {
@@ -577,64 +603,83 @@ impl PlanetGpu {
         {
             self.draw_overlay(gl, scene, overlay);
         }
+        self.render_bloom(
+            gl,
+            self.scene.texture,
+            size,
+            target,
+            size,
+            BloomPass::Planet { draw_skybox: scene.draw_skybox },
+        )
+    }
+
+    pub(crate) fn render_bloom(
+        &mut self,
+        gl: &glow::Context,
+        source: glow::Texture,
+        size: [u32; 2],
+        target: Option<glow::Framebuffer>,
+        extent: [u32; 2],
+        pass: BloomPass,
+    ) -> Result<(), Box<dyn Error>> {
+        let (threshold, blur, composite, cutoff, passes, intensity, blending) = match pass {
+            BloomPass::Planet { draw_skybox } => {
+                (self.threshold, self.blur, self.composite, 0.8, 6, 2.5, !draw_skybox)
+            }
+            BloomPass::World { passes, intensity } => (
+                self.alpha_threshold, self.alpha_blur, self.alpha_composite,
+                0.5, passes, intensity, true,
+            ),
+        };
         unsafe {
+            gl.disable(glow::SCISSOR_TEST);
             gl.disable(glow::CULL_FACE);
             gl.disable(glow::DEPTH_TEST);
             gl.depth_mask(false);
             gl.disable(glow::BLEND);
         }
-        let bloom_size = [size[0] / 4, size[1] / 4];
+        let bloom_size = size.map(|dimension| (dimension / 4).max(1));
         self.blur_a.bind(gl, bloom_size)?;
-        let threshold = if scene.draw_skybox {
-            self.threshold
-        } else {
-            self.alpha_threshold
-        };
-        self.screen(gl, threshold, self.scene.texture);
+        self.screen(gl, threshold, source);
         unsafe {
             gl.uniform_2_f32(
                 gl.get_uniform_location(threshold, "threshold").as_ref(),
-                0.8,
-                1.0 / (1.0 - 0.8),
+                cutoff,
+                1.0 / (1.0 - cutoff),
             );
             gl.draw_arrays(glow::TRIANGLES, 0, 6);
         }
-        for _ in 0..6 {
+        for _ in 0..passes {
             self.blur_b.bind(gl, bloom_size)?;
-            self.screen(gl, self.blur, self.blur_a.texture);
+            self.screen(gl, blur, self.blur_a.texture);
             unsafe {
-                gl.uniform_2_f32(gl.get_uniform_location(self.blur, "dir").as_ref(), 1., 0.);
+                gl.uniform_2_f32(gl.get_uniform_location(blur, "dir").as_ref(), 1., 0.);
                 gl.uniform_2_f32(
-                    gl.get_uniform_location(self.blur, "size").as_ref(),
+                    gl.get_uniform_location(blur, "size").as_ref(),
                     bloom_size[0] as f32,
                     bloom_size[1] as f32,
                 );
                 gl.draw_arrays(glow::TRIANGLES, 0, 6);
             }
             self.blur_a.bind(gl, bloom_size)?;
-            self.screen(gl, self.blur, self.blur_b.texture);
+            self.screen(gl, blur, self.blur_b.texture);
             unsafe {
-                gl.uniform_2_f32(gl.get_uniform_location(self.blur, "dir").as_ref(), 0., 1.);
+                gl.uniform_2_f32(gl.get_uniform_location(blur, "dir").as_ref(), 0., 1.);
                 gl.draw_arrays(glow::TRIANGLES, 0, 6);
             }
         }
         unsafe {
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-            gl.viewport(0, 0, size[0] as i32, size[1] as i32);
-            if !scene.draw_skybox {
+            gl.bind_framebuffer(glow::FRAMEBUFFER, target);
+            gl.viewport(0, 0, extent[0] as i32, extent[1] as i32);
+            if blending {
                 gl.enable(glow::BLEND);
                 gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
             }
-            let composite = if scene.draw_skybox {
-                self.composite
-            } else {
-                self.alpha_composite
-            };
-            self.screen(gl, composite, self.scene.texture);
+            self.screen(gl, composite, source);
             gl.active_texture(glow::TEXTURE1);
             gl.bind_texture(glow::TEXTURE_2D, Some(self.blur_a.texture));
             integer(gl, composite, "u_texture1", 1);
-            scalar(gl, composite, "BloomIntensity", 1.);
+            scalar(gl, composite, "BloomIntensity", intensity);
             scalar(gl, composite, "OriginalIntensity", 1.);
             gl.draw_arrays(glow::TRIANGLES, 0, 6);
             gl.active_texture(glow::TEXTURE0);
@@ -759,6 +804,7 @@ impl PlanetGpu {
                 self.threshold,
                 self.alpha_threshold,
                 self.blur,
+                self.alpha_blur,
                 self.composite,
                 self.alpha_composite,
             ] {

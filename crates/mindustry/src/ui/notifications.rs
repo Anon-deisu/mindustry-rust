@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/core/UI.java (showErrorMessage, showException, showInfo, showInfoFade, showText, showSmall)
 use super::{
     Bundle, Styles, UiInput,
+    dialogs::load_dialog::MissingAssets,
     element::{Bounds, TextMetrics, WHITE, alpha},
     fragments::menu_fragment::MenuPlatform,
     menu_builder::MenuAssetSource,
@@ -17,25 +18,26 @@ pub struct InfoFade {
     pub text: String,
     pub duration: f32,
     pub elapsed: f32,
+    margin_top: f32,
 }
 impl InfoFade {
-    pub fn new(text: impl Into<String>, duration: f32) -> Self {
+    pub(super) fn new(text: impl Into<String>, duration: f32, margin_top: f32) -> Self {
         Self {
             text: text.into(),
             duration,
             elapsed: 0.0,
+            margin_top,
         }
     }
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, viewport: [f32; 2], scale: f32) {
+    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, scene: Bounds, scale: f32) {
         let p = (self.elapsed / self.duration).clamp(0.0, 1.0);
-        let fade = p * p * p * (p * (p * 6.0 - 15.0) + 10.0);
-        list.color = crate::arc::graphics::Color {
-            a: 1.0 - fade,
-            ..WHITE
-        };
+        list.color = alpha(WHITE, 1.0 - crate::arc::math::Interp::FADE.apply(p));
         list.text(
             bundle.resolve(&self.text),
-            [viewport[0] / 2.0, viewport[1] - 10.0 * scale],
+            [
+                scene.x + scene.width / 2.0,
+                scene.y + scene.height - self.margin_top - 10.0 * scale,
+            ],
             scale,
             0.0,
             align::CENTER | align::TOP,
@@ -68,6 +70,8 @@ impl FadeInFragment {
 
 pub(super) enum MessageKind {
     Info,
+    MissingAssets(MissingAssets),
+    SerpuloRework,
     Small(String),
     Text { title: String, align: i32 },
     Error,
@@ -119,6 +123,15 @@ impl MessageDialogs {
             hiding: false,
         });
     }
+    pub fn show_serpulo_rework(&mut self) {
+        self.show("@campaign.rework.serpulo".into(), MessageKind::SerpuloRework);
+    }
+    pub fn show_missing_assets(&mut self, rows: Vec<String>) {
+        self.show(
+            "@save.assets.missing.info".into(),
+            MessageKind::MissingAssets(MissingAssets::new(rows)),
+        );
+    }
     pub(super) fn show_exception(&mut self, text: &str, error: &dyn std::error::Error) {
         use std::fmt::Write;
         let mut cause = error;
@@ -136,6 +149,9 @@ impl MessageDialogs {
     pub(super) fn update(&mut self, delta_seconds: f32) {
         // UI.loadSync sets the default Arc dialog show/hide actions to 0.1 seconds.
         self.dialogs.retain_mut(|dialog| {
+            if let MessageKind::MissingAssets(assets) = &mut dialog.kind {
+                assets.update(delta_seconds);
+            }
             if dialog.hiding {
                 dialog.alpha -= delta_seconds / 0.1;
                 dialog.alpha > 0.0
@@ -151,9 +167,16 @@ impl MessageDialogs {
             return;
         }
         let [x, y] = self.pointer;
+        if let MessageKind::MissingAssets(assets) = &mut dialog.kind {
+            assets.input(&input, self.pointer);
+        }
         match input {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
-            UiInput::KeyEscape => dialog.hiding = true,
+            UiInput::KeyEscape
+                if !matches!(dialog.kind, MessageKind::SerpuloRework | MessageKind::MissingAssets(_)) =>
+            {
+                dialog.hiding = true
+            }
             UiInput::KeyEnter if matches!(dialog.kind, MessageKind::Info) => dialog.hiding = true,
             UiInput::PointerDown => self.pressed = dialog.hit(x, y),
             UiInput::PointerUp => {
@@ -162,8 +185,10 @@ impl MessageDialogs {
                     match hit {
                         Some(Button::Ok) => dialog.hiding = true,
                         Some(Button::Details) => {
-                            if let MessageKind::Exception(details) = &mut dialog.kind {
-                                details.expanded = !details.expanded;
+                            match &mut dialog.kind {
+                                MessageKind::Exception(details) => details.expanded = !details.expanded,
+                                MessageKind::MissingAssets(assets) => assets.expanded = !assets.expanded,
+                                _ => unreachable!(),
                             }
                         }
                         None => {}
@@ -217,6 +242,13 @@ impl MessageDialogs {
                 scene.height - top - bottom,
             );
             match &mut dialog.kind {
+                MessageKind::MissingAssets(assets) => {
+                    style
+                        .drawable("background")
+                        .unwrap()
+                        .draw(list, scene, scale, 1.0);
+                    dialog.ok = assets.draw(list, bundle, styles, metrics, content, scale, text);
+                }
                 MessageKind::Error | MessageKind::Exception(_) => {
                     style
                         .drawable("background")
@@ -230,6 +262,47 @@ impl MessageDialogs {
                         scale,
                         text,
                         &mut dialog.kind,
+                    );
+                }
+                MessageKind::SerpuloRework => {
+                    style
+                        .drawable("background")
+                        .unwrap()
+                        .draw(list, scene, scale, 1.0);
+                    let cx = content.x + content.width / 2.0;
+                    let title_top = content.y + content.height;
+                    let title_height = metrics.line_height(FontKind::Default, scale);
+                    list.color = Pal::ACCENT;
+                    list.text(
+                        bundle.resolve("@campaign.rework.title"),
+                        [cx, title_top - title_height / 2.0],
+                        scale,
+                        0.0,
+                        align::CENTER,
+                        FontKind::Default,
+                    );
+                    list.rect(
+                        content.x + 4.0 * scale,
+                        title_top - title_height - 7.0 * scale,
+                        content.width - 8.0 * scale,
+                        3.0 * scale,
+                    );
+                    dialog.ok = Bounds::new(
+                        cx - 140.0 * scale,
+                        content.y + 6.0 * scale,
+                        280.0 * scale,
+                        64.0 * scale,
+                    );
+                    list.color = WHITE;
+                    let center = (title_top - title_height - 11.0 * scale
+                        + dialog.ok.y + dialog.ok.height) / 2.0;
+                    list.text_wrapped(
+                        text,
+                        [cx, center],
+                        (500.0 * scale).min(content.width - 12.0 * scale),
+                        scale,
+                        align::CENTER,
+                        FontKind::Default,
                     );
                 }
                 kind => {
@@ -266,12 +339,23 @@ impl MessageDialogs {
                         .unwrap()
                         .draw(list, bounds, scale, 1.0);
                     list.color = WHITE;
+                    let text = bundle.resolve(label);
+                    let mut center = [
+                        bounds.x + bounds.width / 2.0,
+                        bounds.y + bounds.height / 2.0,
+                    ];
+                    if matches!(dialog.kind, MessageKind::SerpuloRework) {
+                        let width = metrics.width(text, FontKind::Default, scale);
+                        super::icon_draw::centered(
+                            list,
+                            super::fonts::icon_code("ok").unwrap(),
+                            [center[0] - width / 2.0 - 2.0 * scale, center[1]],
+                        );
+                        center[0] += 18.0 * scale;
+                    }
                     list.text(
-                        bundle.resolve(label),
-                        [
-                            bounds.x + bounds.width / 2.0,
-                            bounds.y + bounds.height / 2.0,
-                        ],
+                        text,
+                        center,
                         scale,
                         0.0,
                         align::CENTER,
@@ -285,6 +369,15 @@ impl MessageDialogs {
                     "@details",
                     "togglet",
                     details.expanded,
+                );
+            }
+            if let MessageKind::MissingAssets(assets) = &dialog.kind {
+                draw_button(
+                    Button::Details,
+                    assets.button,
+                    "@save.assets.missing.list",
+                    "togglet",
+                    assets.expanded,
                 );
             }
             draw_button(Button::Ok, dialog.ok, "@ok", "defaultt", false);
@@ -303,6 +396,11 @@ impl Message {
         }
         if let MessageKind::Exception(details) = &self.kind {
             if details.button.contains(x, y) {
+                return Some(Button::Details);
+            }
+        }
+        if let MessageKind::MissingAssets(assets) = &self.kind {
+            if assets.button.contains(x, y) {
                 return Some(Button::Details);
             }
         }

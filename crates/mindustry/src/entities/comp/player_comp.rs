@@ -417,9 +417,9 @@ impl Player {
             let definition = units.unit_type_ref(units.resolve_ref(world, reference, None).type_id);
             drop(units.take_controller_ref(world, reference));
             let unit = units.resolve_ref_mut(world, reference, None);
-            unit.aim(player.mouse_x, player.mouse_y, &definition, true);
+            unit.aim(player.mouse_x, player.mouse_y, &definition, false);
             unit.control_weapons(player.shooting, player.shooting, &definition);
-            unit.controller = UnitControllerKind::Player(player.id);
+            unit.controller = UnitControllerKind::Player(player.reference.clone());
             unit.local = player.local;
         }
         Ok(())
@@ -467,10 +467,17 @@ impl Player {
         self.unit = next;
         if let Some(reference) = &self.unit {
             drop(units.take_controller_ref(world, reference));
+            let network_client = units.network_client;
             let unit = units.resolve_ref_mut(world, reference, None);
             unit.team = self.team;
-            unit.controller = UnitControllerKind::Player(self.id);
+            unit.controller = UnitControllerKind::Player(self.reference.clone());
             unit.local = self.local;
+            if unit.is_remote() && !network_client {
+                crate::io::entity_sync::snap_controlled_unit_interpolation(
+                    unit,
+                    crate::arc::util::Time::millis(),
+                );
+            }
             if self.local {
                 self.selected_block = None;
             }

@@ -2,7 +2,7 @@
 //! Synchronous MassDriver callbacks over the canonical building and bullet stores.
 use super::{
     mass_driver::{
-        DriverBulletData, DriverRelease, DriverShot, DriverState, MassDriver, MassDriverBuild,
+        DriverBulletData, DriverRelease, DriverShot, DriverState, MassDriverBuild,
         MassDriverFireContext,
     },
     runtime::{LogisticsBlock, LogisticsState},
@@ -67,16 +67,14 @@ impl MassDriverFireContext for LiveMassDriverContext<'_, '_, '_, '_> {
             shot.y,
             shot.rotation,
         );
-        spawn.owner = Some(source.current_id());
-        spawn.owner_building = Some(source.clone());
+        spawn.set_owner(Some(source.clone().into()));
         spawn.damage = shot.damage;
         spawn.velocity_scale = shot.velocity_scale;
         spawn.lifetime_scale = shot.lifetime_scale;
         spawn.driver_data = Some(Rc::new(RefCell::new(shot.data)));
         self.combat.create(world, spawn, self.access, self.frame)?;
 
-        // BulletCreateEvent is synchronous. Its listeners may move the original
-        // building or patch the outer block, so resume through its strong ref.
+        // Bullet.init runs synchronously, so resume through the original building.
         let building = world.resolve_building_ref(self.access.world, &source, None);
         let definition = world.logistics.definitions[&building.block.object_id()].clone();
         let definition_body = definition.borrow();
@@ -163,8 +161,19 @@ pub fn update(
     position: TilePosition,
     delta: f32,
 ) -> io::Result<()> {
-    let building = world.build_at(position).unwrap();
-    let source = building.object_ref();
+    let source = world.build_at(position).unwrap().object_ref();
+    update_ref(world, combat, access, frame, source, delta)
+}
+
+pub(crate) fn update_ref(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    source: BuildingRef,
+    delta: f32,
+) -> io::Result<()> {
+    let building = world.resolve_building_ref(access.world, &source, None);
     let definition = world.logistics.definitions[&building.block.object_id()].clone();
     let config = || {
         Ref::map(definition.borrow(), |value| match value {
@@ -172,8 +181,8 @@ pub fn update(
             _ => unreachable!(),
         })
     };
-    let state = MassDriver::state(world, position).unwrap();
-    let has_link = state.link_valid(&config(), world, position);
+    let state = driver_state(world, access, &source);
+    let has_link = state.link_valid_building(&config(), world, building);
     let target = world
         .build_at(state.link)
         .map(|building| building.object_ref());
@@ -182,13 +191,13 @@ pub fn update(
             .resolve_building_ref(access.world, reference, None)
             .tile
     });
-    let invalid_shooter = state
-        .current_shooter()
-        .is_some_and(|reference| !state.shooter_valid(&config(), world, position, reference));
+    let invalid_shooter = state.current_shooter().is_some_and(|reference| {
+        !state.shooter_valid(&config(), world, access.world, building, reference)
+    });
     let edelta = building.edelta(delta);
     let capacity = world.resolve_block(&building.block).item_capacity;
     let free_space = capacity - building.items.as_ref().unwrap().total();
-    let state = MassDriver::state_mut(world, position).unwrap();
+    let state = driver_state_mut(world, access, &source);
     if has_link {
         state.link = link.unwrap();
     }
@@ -267,7 +276,18 @@ pub fn update(
                 {
                     driver_state_mut(world, access, &source).reload_counter = 1.0;
                     let other = world.resolve_building_ref(access.world, &target, None);
-                    let target_xy = [other.x, other.y];
+                    // fire() uses tile.block().itemCapacity and tile.angleTo(target),
+                    // even when the source is travelling on the shared emptyTile.
+                    let building = world.resolve_building_ref(access.world, &source, None);
+                    let tile = world.resolve_tile(building.tile_ref());
+                    let base = world.resolve_block(&tile.block);
+                    let capacity = base.item_capacity;
+                    let angle = Angles::angle_between(
+                        tile.drawx(base),
+                        tile.drawy(base),
+                        other.x,
+                        other.y,
+                    );
                     let item_count = world.item_count;
                     let building =
                         crate::world::blocks::defense::block_unit_world::resolve_building_mut(
@@ -285,8 +305,6 @@ pub fn update(
                         total_used += *amount;
                         inventory.remove(id as ContentId, *amount);
                     }
-                    let angle =
-                        Angles::angle_between(building.x, building.y, target_xy[0], target_xy[1]);
                     let shot = DriverShot {
                         data,
                         team: building.team,

@@ -23,6 +23,21 @@ pub(super) fn tint(draw: &mut DrawList, color: Color) {
 }
 
 impl EnvironmentRuntime {
+    pub fn picked_rotation(
+        &self,
+        tile: &crate::world::Tile,
+        block: &crate::ctype::ContentRef,
+    ) -> Option<i32> {
+        let definition = self.definitions.get(&block.object_id())?;
+        match &*definition.borrow() {
+            EnvironmentBlock::CharacterOverlay(_) => {
+                Some(super::CharacterOverlay::rotation(tile.overlay_data) as i32)
+            }
+            EnvironmentBlock::RuneOverlay(overlay) => Some(overlay.picked_rotation(tile)),
+            _ => None,
+        }
+    }
+
     /// Removal tools replace the pulsing placement mix with opacity alone.
     pub(crate) fn removal_plan_alpha(
         &self,

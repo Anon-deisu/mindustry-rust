@@ -10,7 +10,7 @@ use super::{
 use crate::{
     arc::{
         graphics::Color,
-        math::{Angles, Mathf, Vec2},
+        math::{Angles, Mathf, Rand, Vec2},
     },
     core::World,
     entities::{comp::unit_comp::Unit, part::PartParams, units::weapon_mount::WeaponMount},
@@ -57,9 +57,10 @@ impl UnitRenderer {
         context: &UnitDrawContext<'_>,
         regions: &impl RegionSource,
         draw: &mut DrawList,
+        random: &mut Rand,
     ) {
         if let Some(state) = Self::draw_before_payload(unit, def, context, regions, draw) {
-            Self::draw_after_payload(unit, def, context, regions, draw, state);
+            Self::draw_after_payload(unit, def, context, regions, draw, state, random);
         }
     }
     /// Generated entity draw methods run UnitComp before WaterMoveComp. A
@@ -84,11 +85,15 @@ impl UnitRenderer {
         context: &UnitDrawContext<'_>,
         regions: &mut R,
         draw: &mut DrawList,
+        random: &std::cell::RefCell<&mut Rand>,
         draw_payload: &mut impl FnMut(&mut Unit, &mut R, &mut DrawList),
     ) {
         if let Some(state) = Self::draw_before_payload(unit, def, context, regions, draw) {
             draw_payload(unit, regions, draw);
-            Self::draw_after_payload(unit, def, context, regions, draw, state);
+            // Nested payloads run first and use the same frame's draw RNG.
+            Self::draw_after_payload(
+                unit, def, context, regions, draw, state, &mut random.borrow_mut(),
+            );
         }
     }
     fn draw_before_payload(
@@ -111,12 +116,14 @@ impl UnitRenderer {
         // pass, not just the mech base sprite. Resolve the floor color once
         // while the world borrow is available; nested weapon/part passes then
         // consume the captured mix without needing a second world lookup.
-        draw.drown_mix = unit.last_drown_floor.as_ref().map(|floor| {
-            let mut color = context.world.resolve_block(floor).map_color;
-            color.mul(0.83);
-            color.a = unit.drown_time * 0.9;
-            color
-        });
+        draw.drown_mix = unit.last_drown_floor.as_ref()
+            .filter(|_| unit.drown_time > 0.0)
+            .map(|floor| {
+                let mut color = context.world.resolve_block(floor).map_color;
+                color.mul(0.83);
+                color.a = unit.drown_time * 0.9;
+                color
+            });
         let scale = draw.scale[0];
         if unit.added && def.build_speed > 0.0 && def.draw_build_beam {
             let focus = def.build_beam_offset + Mathf::absin(context.time, 3.0, 0.6);
@@ -182,6 +189,7 @@ impl UnitRenderer {
         regions: &impl RegionSource,
         draw: &mut DrawList,
         state: UnitDrawState,
+        random: &mut Rand,
     ) {
         let UnitDrawState { z, offset, scale } = state;
         Self::draw_body_shadow(unit, def, regions, draw, context.linear, z);
@@ -191,7 +199,8 @@ impl UnitRenderer {
             }
             let head_time = unit
                 .head_segment
-                .and_then(|id| context.units.unit(id))
+                .as_ref()
+                .map(|head| context.units.resolve_ref(context.world, head, Some(unit)))
                 .and_then(|head| head.crawl.as_ref())
                 .map(|head| head.crawl_time);
             Self::draw_crawl(unit, def, head_time, regions, draw, context.time);
@@ -241,7 +250,7 @@ impl UnitRenderer {
             Self::draw_shield(unit, def, draw);
         }
         Self::draw_parts(unit, def, regions, draw, context.time);
-        Self::draw_abilities(unit, def, draw, context, regions);
+        Self::draw_abilities(unit, def, draw, context, regions, random);
         unit.x -= offset.x;
         unit.y -= offset.y;
         draw.reset();
@@ -1008,6 +1017,7 @@ impl UnitRenderer {
         draw: &mut DrawList,
         context: &UnitDrawContext<'_>,
         regions: &impl RegionSource,
+        random: &mut Rand,
     ) {
         if !unit.added {
             return;
@@ -1039,6 +1049,7 @@ impl UnitRenderer {
                     regions,
                     def.shield_color
                         .unwrap_or(Team::get(unit.team as i32).color),
+                    random,
                 ),
             }
         }
@@ -1060,6 +1071,7 @@ impl UnitRenderer {
             0.0
         });
         draw.mix = draw.drown_mix.unwrap_or(mix);
+        draw.control_selection.check_apply(&unit.reference, &mut draw.mix);
     }
 }
 fn part_params(
@@ -1215,6 +1227,7 @@ mod tests {
                 &context,
                 &mut Atlas,
                 &mut draw,
+                &std::cell::RefCell::new(&mut Rand::new(1)),
                 &mut |_, _, _| payloads += 1,
             );
             (draw.commands.len(), payloads)

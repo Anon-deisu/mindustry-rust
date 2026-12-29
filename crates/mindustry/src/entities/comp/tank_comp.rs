@@ -26,13 +26,7 @@ impl Unit {
         let client = frame.services.net.client();
         if (self.walked || (client && self.hitbox.delta_len() >= 0.01))
             && !frame.services.headless
-            && !crate::input::command_selection_queries::unit_in_fog(
-                self,
-                frame.players.player(frame.services.local_player_id.unwrap()).team,
-                frame.fog,
-                &frame.state.rules,
-                frame.state.is_campaign(),
-            )
+            && !self.in_fog_to_player(frame)
         {
             self.tread_effect_time += delta;
             if self.tread_effect_time >= 6.0 && !def.tread_rects.is_empty() {
@@ -43,10 +37,11 @@ impl Unit {
                     let mut point = Vec2::new(x * side, y - rear.height / 2.0 / 4.0);
                     point.rotate(self.rotation - 90.0).add_xy(self.x, self.y);
                     if let Some(tile) = world.tile_world(point.x, point.y) {
-                        def.emit_tread_dust(
+                        frame.emit_position_effect(
                             world,
-                            frame,
-                            point,
+                            def.tread_effect.as_deref().unwrap(),
+                            point.x,
+                            point.y,
                             self.rotation + 180.0,
                             block_color(world, tile, &tile.floor),
                         );

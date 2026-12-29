@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/core/Renderer.java
+// Source: Arc/arc-core/src/arc/graphics/g2d/Bloom.java
 // Source: Arc/arc-core/src/arc/graphics/g2d/Batch.java
 // Source: Arc/arc-core/src/arc/graphics/g2d/ScissorStack.java
 // Source: core/src/mindustry/world/blocks/logic/LogicDisplay.java
@@ -14,6 +15,8 @@
 // Source: Arc/arc-core/src/arc/graphics/g2d/GlyphLayout.java
 // Source: Arc/arc-core/src/arc/graphics/Colors.java
 //! Native OpenGL submission backend for the ported Arc draw command stream.
+#[path = "background_gpu.rs"]
+mod background_gpu;
 #[path = "darkness_gpu.rs"]
 mod darkness_gpu;
 #[path = "effect_assets.rs"]
@@ -26,6 +29,8 @@ mod env_renderers_gpu;
 mod logic_gpu;
 #[path = "map_preview_textures.rs"]
 mod map_preview_textures;
+#[path = "map_screenshot.rs"]
+pub(super) mod map_screenshot;
 #[path = "minimap_gpu.rs"]
 mod minimap_gpu;
 #[path = "mod_atlas.rs"]
@@ -36,6 +41,8 @@ mod mod_catalog_gpu;
 pub(crate) mod nv_gpu_info;
 #[path = "pixelator_gpu.rs"]
 mod pixelator_gpu;
+#[path = "render_lines.rs"]
+pub(crate) mod render_lines;
 #[path = "schematic_gpu.rs"]
 mod schematic_gpu;
 #[path = "surface_gpu.rs"]
@@ -43,6 +50,7 @@ mod surface_gpu;
 #[path = "weather_gpu.rs"]
 mod weather_gpu;
 use crate::font::{Fonts, font_size};
+use crate::planet_gpu::{BloomPass, Target};
 use glow::HasContext;
 use mindustry::{
     arc::{graphics::Color, math::Mat},
@@ -182,11 +190,13 @@ pub struct Renderer {
     logic_gpu: logic_gpu::LogicGpu,
     light: crate::light_gpu::LightGpu,
     light_ambient: Option<Color>,
+    bloom_buffer: Option<Target>,
     pixelator: pixelator_gpu::PixelatorGpu,
     environment: env_renderers_gpu::EnvironmentGpu,
     surface: surface_gpu::SurfaceGpu,
     surface_camera: Option<[f32; 4]>,
     surface_time: f32,
+    surface_ui_scale: f32,
     /// Mirrors Renderer.animateWater.  CacheLayer commands remain tagged when
     /// animation is disabled so underwater replay still runs, but shader/FBO
     /// passes are skipped just like Java ShaderLayer.begin/end.
@@ -196,10 +206,12 @@ pub struct Renderer {
     effect_fire_regions: Option<Vec<TextureRegion>>,
     effect_draw_scale: f32,
     planets: crate::planet_gpu::PlanetGpu,
+    background: background_gpu::WorldBackground,
     schematics: schematic_gpu::SchematicGpu,
     pub minimap: mindustry::graphics::minimap_renderer::MinimapRenderer,
     pub minimap_submissions: Vec<std::rc::Rc<minimap_gpu::MinimapSubmission>>,
     pub draw_weather: bool,
+    pub(super) last_ui_nanos: u64,
     save_previews: HashMap<PathBuf, TextureRegion>,
 }
 
@@ -209,6 +221,31 @@ pub struct RuntimeRegionView<'a> {
     scales: &'a HashMap<String, f32>,
     regions: &'a HashMap<String, Region>,
     error_region: &'a Option<(String, Region)>,
+}
+
+/// MapObjectives.lookupRegion uses the same resident assets for every channel.
+pub(super) struct MarkerAssets<'a> {
+    pub regions: &'a dyn RegionSource,
+    pub fonts: &'a Fonts,
+    textures: &'a HashMap<PathBuf, Texture>,
+}
+impl MarkerAssets<'_> {
+    pub fn texture(&self, name: &str) -> (TextureBinding, [f32; 2]) {
+        let region = self.regions.region(name);
+        if !self.regions.is_found(&region) {
+            if let Some(texture) = self.textures.get(Path::new(name)) {
+                return (
+                    TextureBinding::Standalone(name.to_owned()),
+                    [texture.width as f32 * 0.25, texture.height as f32 * 0.25],
+                );
+            }
+        }
+        // TextureAtlas.find returns the atlas error region for unknown names.
+        (
+            TextureBinding::Atlas(region.name),
+            [region.width * region.scale, region.height * region.scale],
+        )
+    }
 }
 impl RegionSource for RuntimeRegionView<'_> {
     fn region(&self, name: &str) -> TextureRegion {
@@ -324,6 +361,13 @@ impl Renderer {
             },
             &mut self.minimap,
         )
+    }
+    pub(super) fn marker_assets(&self) -> MarkerAssets<'_> {
+        MarkerAssets {
+            regions: self,
+            fonts: &self.fonts,
+            textures: &self.textures,
+        }
     }
     pub fn font_metrics(&self) -> &Fonts {
         &self.fonts
@@ -554,6 +598,7 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             minimap: mindustry::graphics::minimap_renderer::MinimapRenderer::new(),
             minimap_submissions: Vec::new(),
             draw_weather: true,
+            last_ui_nanos: 0,
             save_previews: HashMap::new(),
             clips: Vec::new(),
             linear: true,
@@ -562,17 +607,20 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             logic_gpu: logic_gpu::LogicGpu::default(),
             light,
             light_ambient: None,
+            bloom_buffer: None,
             pixelator,
             environment,
             surface,
             surface_camera: None,
             surface_time: 0.0,
+            surface_ui_scale: 1.0,
             surface_animate: true,
             construction,
             effect_bubbles: Vec::new(),
             effect_fire_regions: None,
             effect_draw_scale: 1.0,
             planets,
+            background: background_gpu::WorldBackground::default(),
         };
         renderer.load_map_preview_error_asset(assets)?;
         Ok(renderer)
@@ -585,9 +633,10 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
     /// Supplies the camera values used by Java SurfaceShader uniforms for the
     /// next world draw.  The draw command stream itself intentionally remains
     /// free of camera ownership.
-    pub fn set_surface_frame(&mut self, camera: [f32; 4], time: f32) {
+    pub fn set_surface_frame(&mut self, camera: [f32; 4], time: f32, ui_scale: f32) {
         self.surface_camera = Some(camera);
         self.surface_time = time;
+        self.surface_ui_scale = ui_scale;
     }
 
     pub fn set_surface_animation(&mut self, enabled: bool) {
@@ -638,19 +687,6 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
                 raw_nine: false,
             },
         );
-        Ok(())
-    }
-
-    pub fn render_planet_scene(
-        &mut self,
-        renderer: &mindustry::graphics::g3d::PlanetRenderer,
-        scene: &mindustry::graphics::g3d::PlanetScene,
-    ) -> Result<(), Box<dyn Error>> {
-        self.planets.render(&self.gl, renderer, scene)?;
-        unsafe {
-            self.gl.use_program(Some(self.program));
-            self.gl.bind_vertex_array(Some(self.vao));
-        }
         Ok(())
     }
 
@@ -735,7 +771,65 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             mindustry::graphics::Viewport,
         )>,
     ) -> Result<(), Box<dyn Error>> {
-        self.draw_world(list, width, height, None, fog, None)
+        self.draw_world(list, width, height, None, fog, None, None, None)
+    }
+
+    pub(crate) fn prepare_world_bloom(
+        &mut self,
+        settings: &mindustry::arc::settings::Settings,
+        size: [u32; 2],
+    ) -> Result<Option<BloomPass>, String> {
+        if !settings.get_bool_or("bloom", true) {
+            if let Some(buffer) = self.bloom_buffer.take() {
+                buffer.dispose(&self.gl);
+            }
+            return Ok(None);
+        }
+        if self.bloom_buffer.is_none() {
+            self.bloom_buffer = Some(Target::new(&self.gl, false)?);
+        }
+        let buffer = self.bloom_buffer.as_mut().unwrap();
+        if buffer.size != size {
+            buffer.bind(&self.gl, size)?;
+        }
+        Ok(Some(BloomPass::World {
+            intensity: settings.get_int_or("bloomintensity", 6) as f32 / 4.0 + 1.0,
+            passes: settings.get_int_or("bloomblur", 1),
+        }))
+    }
+
+    fn begin_world_bloom(&self, projection: [u32; 2]) {
+        let buffer = self.bloom_buffer.as_ref().unwrap();
+        unsafe {
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(buffer.framebuffer));
+            self.gl.viewport(0, 0, buffer.size[0] as i32, buffer.size[1] as i32);
+            self.gl.disable(glow::SCISSOR_TEST);
+            self.gl.clear_color(0.0, 0.0, 0.0, 0.0);
+            self.gl.clear(glow::COLOR_BUFFER_BIT);
+            self.gl.uniform_2_f32(
+                Some(&self.viewport),
+                projection[0] as f32,
+                projection[1] as f32,
+            );
+        }
+    }
+
+    fn finish_world_bloom(
+        &mut self,
+        pass: BloomPass,
+        target: Option<glow::Framebuffer>,
+        extent: [u32; 2],
+    ) -> Result<(), Box<dyn Error>> {
+        let buffer = self.bloom_buffer.as_ref().unwrap();
+        self.planets.render_bloom(
+            &self.gl, buffer.texture, buffer.size, target, extent, pass,
+        )?;
+        unsafe {
+            self.gl.use_program(Some(self.program));
+            self.gl.bind_vertex_array(Some(self.vao));
+            self.gl.uniform_2_f32(Some(&self.viewport), extent[0] as f32, extent[1] as f32);
+        }
+        Ok(())
     }
 
     pub fn draw_world(
@@ -749,6 +843,8 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             mindustry::graphics::Viewport,
         )>,
         pixel_size: Option<[u32; 2]>,
+        bloom: Option<BloomPass>,
+        screenshot: Option<&Target>,
     ) -> Result<(), Box<dyn Error>> {
         if let Some(frame) = darkness {
             self.darkness.prepare(&self.gl, frame)?;
@@ -756,9 +852,12 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         if let Some((frame, _)) = fog {
             self.fog.prepare(&self.gl, frame)?;
         }
-        let mut target = None;
-        let mut extent = [width, height];
-        let pixel_transform = pixel_size.map(|[w, h]| {
+        let mut target = screenshot.map(|buffer| buffer.framebuffer);
+        let mut extent = screenshot.map_or([width, height], |buffer| buffer.size);
+        // The camera projects into graphics pixels. The primary target may
+        // instead be the pixelated view or the full map at one pixel per unit.
+        let output_size = pixel_size.or_else(|| screenshot.map(|buffer| buffer.size));
+        let output_transform = output_size.map(|[w, h]| {
             Mat::from_values([
                 w as f32 / width as f32,
                 0.0,
@@ -800,14 +899,16 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             .sort_by(|a, b| a.render_sort_z().total_cmp(&b.render_sort_z()));
         let mut composited = false;
         let mut light_composited = false;
+        let mut capturing_bloom = None;
         let mut pixel_finished = pixel_size.is_none();
         let scene_target = target;
         let surface_extent = extent;
-        let mut surface_layer: Option<mindustry::graphics::cache_layer::SurfaceShader> = None;
+        let mut surface_layer: Option<surface_gpu::EffectShader> = None;
+        let mut ui_start = None;
         let surface_buffer_extent = [width, height];
         let finish_surface =
             |renderer: &mut Self,
-             active: &mut Option<mindustry::graphics::cache_layer::SurfaceShader>| {
+             active: &mut Option<surface_gpu::EffectShader>| {
                 if let Some(shader) = active.take() {
                     renderer.surface.blit(
                         &renderer.gl,
@@ -818,6 +919,7 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
                             .surface_camera
                             .expect("SurfaceShader draw requires the active camera frame"),
                         renderer.surface_time,
+                        renderer.surface_ui_scale,
                     );
                     unsafe {
                         renderer.gl.use_program(Some(renderer.program));
@@ -833,32 +935,30 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         for command in &list.commands {
             let render_z = command.render_sort_z();
             let command_surface = if self.surface_animate {
-                command
-                    .cache_layer
-                    .and_then(mindustry::graphics::cache_layer::CacheLayer::shader_for_id)
+                self.surface.shader_for(command.cache_layer, render_z)
             } else {
                 None
             };
             if surface_layer != command_surface {
                 finish_surface(self, &mut surface_layer);
-                if let Some(shader) = command_surface {
-                    self.surface.begin(&self.gl, surface_buffer_extent)?;
-                    surface_layer = Some(shader);
-                    unsafe {
-                        self.gl.use_program(Some(self.program));
-                        self.gl.bind_vertex_array(Some(self.vao));
-                        self.gl.uniform_2_f32(
-                            Some(&self.viewport),
-                            surface_buffer_extent[0] as f32,
-                            surface_buffer_extent[1] as f32,
-                        );
-                    }
-                }
             }
             if render_z >= mindustry::graphics::Layer::DARKNESS {
                 if let Some(frame) = darkness.take() {
                     finish_surface(self, &mut surface_layer);
                     self.composite_darkness(frame.uv);
+                }
+            }
+            // The alpha bloom buffer covers bullets and effects only. It uses
+            // the graphics resolution even inside Pixelator's smaller target.
+            if let Some(pass) = bloom {
+                use mindustry::graphics::Layer;
+                if render_z >= Layer::EFFECT + 0.02 {
+                    if let Some(active) = capturing_bloom.take() {
+                        self.finish_world_bloom(active, target, extent)?;
+                    }
+                } else if render_z >= Layer::BULLET - 0.02 && capturing_bloom.is_none() {
+                    self.begin_world_bloom([width, height]);
+                    capturing_bloom = Some(pass);
                 }
             }
             if !light_composited && render_z >= mindustry::graphics::Layer::LIGHT {
@@ -900,16 +1000,40 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
                         .uniform_2_f32(Some(&self.viewport), width as f32, height as f32);
                 }
             }
+            if ui_start.is_none() && render_z > mindustry::graphics::Layer::MAX {
+                ui_start = Some(std::time::Instant::now());
+            }
+            // Complete earlier sorted callbacks (darkness and bloom) before
+            // switching to the shared effect buffer for the next draw range.
+            if surface_layer != command_surface {
+                self.surface.begin(&self.gl, surface_buffer_extent)?;
+                surface_layer = command_surface;
+                unsafe {
+                    self.gl.use_program(Some(self.program));
+                    self.gl.bind_vertex_array(Some(self.vao));
+                    self.gl.uniform_2_f32(
+                        Some(&self.viewport),
+                        surface_buffer_extent[0] as f32,
+                        surface_buffer_extent[1] as f32,
+                    );
+                }
+            }
             self.command_with_transform(
                 command,
-                if pixel_finished || surface_layer.is_some() {
+                if (pixel_finished && screenshot.is_none())
+                    || surface_layer.is_some()
+                    || capturing_bloom.is_some()
+                {
                     None
                 } else {
-                    pixel_transform.as_ref()
+                    output_transform.as_ref()
                 },
             )?;
         }
         finish_surface(self, &mut surface_layer);
+        if let Some(active) = capturing_bloom {
+            self.finish_world_bloom(active, target, extent)?;
+        }
         if let Some(frame) = darkness {
             self.composite_darkness(frame.uv);
         }
@@ -928,6 +1052,7 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         if !pixel_finished {
             self.pixelator.end(&self.gl, [width, height]);
         }
+        self.last_ui_nanos = ui_start.map_or(0, |start| start.elapsed().as_nanos() as u64);
         Ok(())
     }
     pub fn prepare_light(
@@ -1075,6 +1200,11 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
     }
 
     pub fn capture(&self, path: &Path, width: u32, height: u32) -> Result<(), Box<dyn Error>> {
+        self.read_framebuffer(width, height).save(path)?;
+        Ok(())
+    }
+
+    fn read_framebuffer(&self, width: u32, height: u32) -> image::RgbaImage {
         let mut pixels = vec![0u8; (width * height * 4) as usize];
         unsafe {
             self.gl.finish();
@@ -1090,8 +1220,7 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         }
         let mut image = image::RgbaImage::from_raw(width, height, pixels).unwrap();
         image::imageops::flip_vertical_in_place(&mut image);
-        image.save(path)?;
-        Ok(())
+        image
     }
 
     pub fn set_linear(&mut self, linear: bool) {
@@ -1812,7 +1941,14 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
                 graphics::unit_icons::RgbaImage,
                 world::blocks::environment::{EnvironmentRuntime, tiles_generator::LAYOUT_PNG},
             };
-            for (name, image) in mindustry::graphics::crack_generator::generate_cracks() {
+            let fluids = mindustry::graphics::surface_icons::generate_fluid_frames(
+                &self.source_images["fluid"],
+            );
+            for (name, image) in fluids
+                .into_iter()
+                .chain(mindustry::graphics::crack_generator::generate_cracks())
+                .chain(mindustry::graphics::surface_icons::generate_scorches())
+            {
                 self.register_rgba(&name, image.width, image.height, &image.pixels)?;
             }
             let layout = image::load_from_memory(LAYOUT_PNG)?.into_rgba8();
@@ -2251,33 +2387,9 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
                 stroke,
                 closed,
             } => {
-                let count = if *closed {
-                    points.len()
-                } else {
-                    points.len().saturating_sub(1)
-                };
-                for index in 0..count {
-                    let a = points[index];
-                    let b = points[(index + 1) % points.len()];
-                    let dx = b[0] - a[0];
-                    let dy = b[1] - a[1];
-                    let len = dx.hypot(dy);
-                    if len == 0.0 {
-                        continue;
-                    }
-                    let offset = [-dy / len * stroke * 0.5, dx / len * stroke * 0.5];
-                    self.quad(
-                        [
-                            [a[0] + offset[0], a[1] + offset[1]],
-                            [a[0] - offset[0], a[1] - offset[1]],
-                            [b[0] - offset[0], b[1] - offset[1]],
-                            [b[0] + offset[0], b[1] + offset[1]],
-                        ],
-                        [0.0, 0.0, 1.0, 1.0],
-                        self.white,
-                        command.color,
-                    );
-                }
+                render_lines::polyline(points, *stroke, *closed, |quad| {
+                    self.quad(quad, [0.0, 0.0, 1.0, 1.0], self.white, command.color);
+                });
             }
             Primitive::Sprite {
                 region,
@@ -2819,11 +2931,15 @@ impl mindustry::ui::menu_builder::MenuAssetSource for Renderer {
 
 impl Drop for Renderer {
     fn drop(&mut self) {
+        self.dispose_background_buffer();
         self.schematics.dispose(&self.gl);
         self.darkness.dispose(&self.gl);
         self.fog.dispose(&self.gl);
         self.light.dispose(&self.gl);
         self.pixelator.dispose(&self.gl);
+        if let Some(buffer) = self.bloom_buffer.take() {
+            buffer.dispose(&self.gl);
+        }
         self.environment.dispose(&self.gl);
         self.surface.dispose(&self.gl);
         self.construction.dispose(&self.gl);

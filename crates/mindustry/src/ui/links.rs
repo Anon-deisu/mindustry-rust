@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/ui/Links.java
 use super::{Bundle, element::rgba};
-use crate::arc::graphics::Color;
+use crate::arc::{graphics::Color, util::strings::capitalize};
 
 #[derive(Clone, Debug)]
 pub struct LinkEntry {
@@ -23,16 +23,7 @@ impl LinkEntry {
         let title = bundle
             .get(&format!("link.{name}.title"))
             .map(str::to_owned)
-            .unwrap_or_else(|| {
-                name.split('-')
-                    .map(|word| {
-                        let mut characters = word.chars();
-                        let first = characters.next().unwrap();
-                        first.to_uppercase().chain(characters).collect::<String>()
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            });
+            .unwrap_or_else(|| capitalize(&name.replace('-', " ")));
         Self {
             name,
             title,

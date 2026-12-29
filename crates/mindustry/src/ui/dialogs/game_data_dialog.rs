@@ -85,6 +85,17 @@ impl Default for GameDataDialog {
 }
 
 impl GameDataDialog {
+    pub(crate) fn dialog_depth(&self) -> usize {
+        if !self.shown {
+            return 0;
+        }
+        match self.page {
+            Page::Data => 1,
+            Page::Planet => 2,
+            Page::PlanetSelection => 3,
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

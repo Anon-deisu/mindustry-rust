@@ -91,6 +91,7 @@ impl Inspection {
                         "ctrl" => KeyCode::ControlLeft,
                         "escape" => KeyCode::Escape,
                         "f8" => KeyCode::F8,
+                        "f12" => KeyCode::F12,
                         "enter" => KeyCode::Enter,
                         _ => return Err(format!("Unknown inspection key {}", words[2]).into()),
                     },

@@ -99,6 +99,10 @@ impl Default for MapObjectivesDialog {
     }
 }
 impl MapObjectivesDialog {
+    pub(crate) fn child_dialog_shown(&self) -> bool {
+        self.page != Page::Canvas
+    }
+
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
         self.add_scroll_drag = None;
@@ -159,10 +163,12 @@ impl MapObjectivesDialog {
         &mut self,
         text: &str,
         registry: &ContentRegistry,
+        world: &crate::core::World,
     ) -> io::Result<()> {
         self.page = Page::Canvas;
         let value = crate::io::json_reader::parse(text).map_err(io::Error::other)?;
         let objectives = MapObjectives::from_json(&value, registry).map_err(io::Error::other)?;
+        objectives.bind_texture_buildings(world);
         self.canvas.rebuild(objectives.into_all());
         Ok(())
     }
@@ -170,11 +176,15 @@ impl MapObjectivesDialog {
         &mut self,
         text: &str,
         registry: &ContentRegistry,
+        world: &crate::core::World,
     ) -> io::Result<()> {
         let value = crate::io::json_reader::parse(text).map_err(io::Error::other)?;
-        if let Some(objective) =
+        if let Some(mut objective) =
             MapObjective::from_clipboard_json(&value, registry).map_err(io::Error::other)?
         {
+            for marker in &mut objective.markers {
+                marker.bind_texture_building(world);
+            }
             self.canvas.paste_at_pointer(ObjectiveRef::new(objective));
         }
         Ok(())

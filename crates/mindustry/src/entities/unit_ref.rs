@@ -591,6 +591,7 @@ impl UnitWorld {
         let unit = self.resolve_ref_mut(world, reference, None);
         unit.controller =
             crate::entities::units::unit_controller::UnitControllerKind::Logic(processor.clone());
+        unit.local = false;
         logic.controller = processor;
         logic.base.bind_unit_object(unit);
         self.put_controller_ref(world, reference, controller);
@@ -630,6 +631,7 @@ impl UnitWorld {
                 return Err(error);
             }
         };
+        unit.local = false;
         self.put_controller_ref(world, reference, Box::new(controller));
         Ok(())
     }

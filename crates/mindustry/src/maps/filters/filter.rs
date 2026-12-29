@@ -461,8 +461,8 @@ impl Filter {
                 )?;
             }
             world.resolve_tile_mut(&target).set_packed_data(data);
-            world.set_floor_on_tile_with_context(&target, floor, access, frame);
-            world.set_overlay_on_tile_with_context(&target, overlay, access, frame);
+            world.set_floor_on_tile_with_context(&target, floor, access, frame)?;
+            world.set_overlay_on_tile_with_context(&target, overlay, access, frame)?;
         }
         Ok(())
     }
@@ -470,7 +470,7 @@ impl Filter {
     pub fn apply_tile(
         &mut self,
         input: &mut GenerateInput,
-        tiles: &crate::world::Tiles,
+        tiles: &impl TileProvider,
         content: &impl FilterContent,
     ) {
         match &mut self.kind {
@@ -582,7 +582,7 @@ impl Filter {
                 .map_err(|error| error.to_string())?,
             FilterKind::EnemySpawn(filter) => {
                 let spawn = world.block_ref(Blocks::SPAWN);
-                filter.apply(world, &spawn, access, frame);
+                filter.apply(world, &spawn, access, frame).map_err(|error| error.to_string())?;
             }
             FilterKind::SpawnPath(filter) => {
                 let spawn = world.block_ref(Blocks::SPAWN);

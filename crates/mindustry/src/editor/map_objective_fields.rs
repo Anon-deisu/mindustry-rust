@@ -209,17 +209,19 @@ fn texture_text(value: &TextureReference, context: &DatabaseContext<'_>) -> Stri
     match value {
         TextureReference::String(value) => value.clone(),
         TextureReference::Content(value) => context.content_value(value).name.clone(),
-        TextureReference::Building(position) => match context.logic.world.build_at(*position) {
-            Some(build) => format!(
+        TextureReference::Building(reference) => {
+            let build = context.logic.world.resolve_building_ref(
+                &context.logic.units, reference, None,
+            );
+            format!(
                 "Building#{}[{},{}]:{}",
                 build.id,
                 build.tile_x(),
                 build.tile_y(),
                 context.logic.world.resolve_block(&build.block).name
-            ),
-            None => "null".into(),
-        },
-        TextureReference::None => "null".into(),
+            )
+        }
+        TextureReference::None | TextureReference::PendingBuilding(_) => "null".into(),
     }
 }
 fn specs(objective: &MapObjective, context: &DatabaseContext<'_>) -> Vec<Spec> {

@@ -5,6 +5,7 @@ pub use beam_node::{BeamNode, BeamNodeBuild};
 pub mod light_block;
 pub use light_block::{LightBlock, LightBuild};
 pub mod consume_generator;
+pub(crate) mod demand;
 pub mod heater_generator;
 pub use heater_generator::{HeaterGenerator, HeaterGeneratorBuild};
 pub mod long_power_node;

@@ -32,7 +32,7 @@ pub fn get_available_memory_kb(gl: &glow::Context) -> i32 {
 
 pub fn log_startup(gl: &glow::Context) {
     if has_memory_info(gl) {
-        eprintln!(
+        crate::native_log::info!(
             "[GL] Total available VRAM: {}",
             format_byte_count(i64::from(get_max_memory_kb(gl)) * 1000)
         );

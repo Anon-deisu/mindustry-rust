@@ -1,5 +1,10 @@
 // Source: core/src/mindustry/ui/dialogs/ModsDialog.java
-use super::network_widgets::{DialogFrame, append_text};
+mod content_errors;
+
+use super::{
+    network_widgets::{DialogFields, DialogFrame},
+    settings_menu_dialog::SettingsScroll,
+};
 use crate::{
     arc::{
         settings::Settings,
@@ -9,8 +14,9 @@ use crate::{
     graphics::draw::{DrawList, FontKind, TextureRegion, align},
     modding::{LoadedMod, ModListing, ModState, Mods},
     ui::{
-        Bundle, Styles, UiInput,
-        element::{Bounds, WHITE, rgba},
+        Bundle, Styles, UiAction, UiInput,
+        element::{Bounds, TextMetrics, WHITE, rgba},
+        menu_builder::MenuAssetSource,
     },
 };
 use std::{
@@ -81,9 +87,11 @@ pub struct ModsDialog {
     icons: BTreeMap<String, TextureRegion>,
     content_counts: BTreeMap<String, usize>,
     search: String,
-    focused: bool,
-    scroll: f32,
-    detail_scroll: f32,
+    fields: DialogFields<2>,
+    scroll: SettingsScroll,
+    detail_scroll: SettingsScroll,
+    detail_height: f32,
+    content_errors: Option<content_errors::ContentErrors>,
     popup: Option<Popup>,
     last_repo: String,
 }
@@ -105,15 +113,21 @@ impl Default for ModsDialog {
             icons: BTreeMap::new(),
             content_counts: BTreeMap::new(),
             search: String::new(),
-            focused: false,
-            scroll: 0.0,
-            detail_scroll: 0.0,
+            fields: DialogFields::new([0, 64]),
+            scroll: SettingsScroll::default(),
+            detail_scroll: SettingsScroll::default(),
+            detail_height: 0.0,
+            content_errors: None,
             popup: None,
             last_repo: String::new(),
         }
     }
 }
 impl ModsDialog {
+    pub(crate) fn child_dialog_shown(&self) -> bool {
+        matches!(self.popup, Some(Popup::Import | Popup::Details(_)))
+    }
+
     pub fn sync(&mut self, mods: &Mods, settings: &Settings, version: &Version) {
         self.directory = mods.directory.clone();
         self.requires_reload = mods.requires_reload();
@@ -174,13 +188,28 @@ impl ModsDialog {
     pub fn show(&mut self) {
         self.shown = true;
         self.search.clear();
+        self.fields = DialogFields::new([0, 64]);
         self.error = None;
+    }
+    pub fn show_content_errors(&mut self, mods: &Mods) {
+        self.shown = true;
+        self.frame.pressed = None;
+        self.content_errors = Some(content_errors::ContentErrors::new(mods));
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
+        if !self.search_visible() {
+            self.search.clear();
+            self.fields.fields[0].set_focused(false);
+        }
+        self.scroll.release();
+        self.detail_scroll.release();
     }
     pub fn set_icon(&mut self, name: String, region: TextureRegion) {
         self.icons.insert(name, region);
+    }
+    pub fn clear_icon(&mut self, name: &str) -> bool {
+        self.icons.remove(name).is_some()
     }
     pub fn set_content_counts(&mut self, counts: BTreeMap<String, usize>) {
         self.content_counts = counts;
@@ -275,13 +304,13 @@ impl ModsDialog {
             .unwrap()
     }
     fn visible(&self) -> Vec<usize> {
+        let query = self.search.to_lowercase();
         self.rows
             .iter()
             .enumerate()
             .filter(|(_, row)| {
-                let name =
-                    strip_colors(row.loaded.meta.display_name.as_deref().unwrap()).to_lowercase();
-                name.contains(&self.search.to_lowercase())
+                query.is_empty() || row.loaded.meta.display_name.as_ref()
+                    .is_some_and(|name| name.to_lowercase().contains(&query))
             })
             .map(|(index, _)| index)
             .collect()
@@ -294,12 +323,19 @@ impl ModsDialog {
         } else {
             0.0
         };
+        let reserved = if self.search_visible() { 340.0 } else { 284.0 };
         Bounds::new(
             (self.frame.width - w) / 2.0,
             102.0 * s + update_row,
             w,
-            self.frame.height - 340.0 * s - update_row,
+            self.frame.height - reserved * s - update_row,
         )
+    }
+    fn detail_pane(&self) -> Bounds {
+        self.frame.center(600.0, self.frame.height / self.frame.scale - 180.0)
+    }
+    fn search_visible(&self) -> bool {
+        !self.rows.is_empty() && (!self.mobile || self.frame.height > self.frame.width)
     }
     fn update_all_bounds(&self) -> Bounds {
         let pane = self.pane();
@@ -318,17 +354,16 @@ impl ModsDialog {
     }
     fn search_bounds(&self) -> Bounds {
         let p = self.pane();
+        let offset = 40.0 * self.frame.scale;
         Bounds::new(
-            p.x,
+            p.x + offset,
             p.y + p.height + 8.0 * self.frame.scale,
-            p.width,
+            p.width - offset,
             48.0 * self.frame.scale,
         )
     }
-    fn card(&self, position: usize, visible: &[usize]) -> Bounds {
-        let p = self.pane();
-        let s = self.frame.scale;
-        let prior_height: f32 = visible[..position]
+    fn content_height(&self, visible: &[usize]) -> f32 {
+        visible
             .iter()
             .map(|&index| {
                 122.0
@@ -338,11 +373,16 @@ impl ModsDialog {
                         0.0
                     }
             })
-            .sum();
+            .sum::<f32>() * self.frame.scale
+    }
+    fn card(&self, position: usize, visible: &[usize], height: f32) -> Bounds {
+        let p = self.pane();
+        let s = self.frame.scale;
+        let prior_height = self.content_height(&visible[..position]);
         Bounds::new(
             p.x,
-            p.y + p.height + self.scroll - (prior_height + 122.0) * s,
-            p.width,
+            p.y + p.height + self.scroll.offset(p, height) - prior_height - 122.0 * s,
+            SettingsScroll::content_width(p, height, s),
             110.0 * s,
         )
     }
@@ -399,7 +439,7 @@ impl ModsDialog {
                 Popup::Github(repo) => vec![
                     (20, self.frame.footer(0, 2), true),
                     (23, self.frame.footer(1, 2), !repo.is_empty() && !self.busy),
-                    (24, self.frame.center(400.0, 54.0), true),
+                    (24, self.frame.center(400.0, 50.0), !self.busy),
                 ],
                 Popup::Remove(_) => vec![
                     (20, self.frame.footer(0, 2), !self.busy),
@@ -435,7 +475,7 @@ impl ModsDialog {
                 self.top_button(1),
                 self.capabilities.browser && !self.busy,
             ),
-            (3, self.search_bounds(), true),
+            (3, self.search_bounds(), self.search_visible() && !self.busy),
             (4, self.frame.footer(1, count), !self.busy),
         ];
         if !self.mobile {
@@ -444,10 +484,16 @@ impl ModsDialog {
         let p = self.pane();
         let s = self.frame.scale;
         let visible = self.visible();
+        let height = self.content_height(&visible);
         for (position, &index) in visible.iter().enumerate() {
-            let b = self.card(position, &visible);
+            let b = self.card(position, &visible, height);
             let row = &self.rows[index];
-            if b.y + b.height <= p.y || b.y >= p.y + p.height {
+            let lower = if self.has_update(&row.loaded.name) {
+                self.update_bounds(b).y
+            } else {
+                b.y
+            };
+            if b.y + b.height <= p.y || lower >= p.y + p.height {
                 continue;
             }
             let clip = |b: Bounds| {
@@ -519,7 +565,7 @@ impl ModsDialog {
             0 => return self.close(),
             1 => self.popup = Some(Popup::Import),
             2 => return vec![ModsCommand::Browse],
-            3 => self.focused = true,
+            3 => {}
             4 => {
                 if self.rows.iter().any(|row| row.failed) {
                     self.busy = true;
@@ -547,7 +593,10 @@ impl ModsDialog {
                 self.popup = None;
                 return vec![ModsCommand::ImportFiles];
             }
-            22 => self.popup = Some(Popup::Github(self.last_repo.clone())),
+            22 => {
+                self.popup = Some(Popup::Github(self.last_repo.clone()));
+                self.fields.fields[1].set_focused(true);
+            }
             23 => {
                 let Some(Popup::Github(value)) = self.popup.take() else {
                     unreachable!()
@@ -595,7 +644,7 @@ impl ModsDialog {
                 let row = &self.rows[(id - 1000) / 4];
                 match (id - 1000) % 4 {
                     0 => {
-                        self.detail_scroll = 0.0;
+                        self.detail_scroll = SettingsScroll::default();
                         self.popup = Some(Popup::Details(row.loaded.name.clone()));
                     }
                     1 => {
@@ -620,11 +669,110 @@ impl ModsDialog {
         }
         Vec::new()
     }
+    fn active_fields(&self) -> &'static [usize] {
+        if !self.shown || self.content_errors.is_some() || self.busy {
+            return &[];
+        }
+        match self.popup {
+            Some(Popup::Github(_)) => &[1],
+            None if self.search_visible() => &[0],
+            _ => &[],
+        }
+    }
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        self.fields.cancel_native_repeat(field_id);
+    }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        self.fields.focus_id(self.active_fields())
+    }
+    fn prepare_fields(&mut self, metrics: &impl TextMetrics) {
+        let s = self.frame.scale;
+        if let Some(Popup::Github(repo)) = &self.popup {
+            let bounds = self.frame.center(400.0, 50.0);
+            self.fields.prepare(1, repo, bounds, s, self.mobile, metrics);
+        } else if self.popup.is_none() && self.search_visible() {
+            let bounds = self.search_bounds();
+            self.fields.prepare(0, &self.search, bounds, s, self.mobile, metrics);
+        }
+    }
+    pub fn input_with_metrics(
+        &mut self,
+        event: UiInput,
+        bundle: &Bundle,
+        metrics: &impl TextMetrics,
+    ) -> std::io::Result<Vec<UiAction>> {
+        if self.content_errors.is_some() {
+            return Ok(self.input(event, bundle).into_iter().map(UiAction::ModsCommand).collect());
+        }
+        self.prepare_fields(metrics);
+        let active = self.active_fields();
+        let target = active.iter().copied().find(|&index| {
+            self.fields.fields[index].bounds.contains(self.frame.pointer[0], self.frame.pointer[1])
+        });
+        let response = self.fields.input(active, target, self.frame.pointer, &event, metrics)?;
+        let mut actions = response.actions;
+        if let Some((index, value)) = response.changed {
+            if index == 0 {
+                self.search = value;
+                self.scroll.resize(self.pane(), self.content_height(&self.visible()));
+            } else if let Some(Popup::Github(repo)) = &mut self.popup {
+                *repo = value;
+            }
+        }
+        let github = matches!(self.popup, Some(Popup::Github(_)));
+        let event = if response.enter == Some(1) { UiInput::KeyEnter } else { event };
+        actions.extend(self.input(event, bundle).into_iter().map(UiAction::ModsCommand));
+        if !github && matches!(self.popup, Some(Popup::Github(_))) {
+            self.prepare_fields(metrics);
+            let field = &mut self.fields.fields[1];
+            field.set_cursor_position(field.text_utf16().len());
+        }
+        Ok(actions)
+    }
+    fn active_scroll(&mut self) -> Option<(&mut SettingsScroll, Bounds, f32)> {
+        match self.popup {
+            Some(Popup::Details(_)) => {
+                let pane = self.detail_pane();
+                Some((&mut self.detail_scroll, pane, self.detail_height))
+            }
+            None => {
+                let pane = self.pane();
+                let content = self.content_height(&self.visible());
+                Some((&mut self.scroll, pane, content))
+            }
+            _ => None,
+        }
+    }
     pub fn input(&mut self, event: UiInput, _bundle: &Bundle) -> Vec<ModsCommand> {
+        if let Some(errors) = &mut self.content_errors {
+            if errors.input(event, &mut self.frame) {
+                self.content_errors = None;
+                self.shown = false;
+            }
+            return Vec::new();
+        }
+        let pointer = self.frame.pointer;
+        let scale = self.frame.scale;
         match event {
-            UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
-            UiInput::PointerDown => self.frame.pressed = self.frame.hits(self.buttons()),
+            UiInput::PointerMoved { x, y } => {
+                self.frame.pointer = [x, y];
+                if let Some((scroll, pane, content)) = self.active_scroll() {
+                    if scroll.drag(pointer, [x, y], pane, content, scale) {
+                        self.frame.pressed = None;
+                    }
+                }
+            }
+            UiInput::PointerDown => {
+                self.frame.pressed = self.frame.hits(self.buttons());
+                if let Some((scroll, pane, content)) = self.active_scroll() {
+                    if scroll.press(pointer, pane, content, scale) {
+                        self.frame.pressed = None;
+                    }
+                }
+            }
             UiInput::PointerUp => {
+                self.scroll.release();
+                self.detail_scroll.release();
                 let pressed = self.frame.pressed.take();
                 if let Some(id) = self
                     .frame
@@ -647,45 +795,9 @@ impl ModsDialog {
                     return self.activate(25);
                 }
             }
-            UiInput::Text(text) if !self.busy => {
-                if let Some(Popup::Github(repo)) = &mut self.popup {
-                    append_text(repo, &text, 64);
-                } else if self.popup.is_none() && self.focused {
-                    append_text(&mut self.search, &text, 100);
-                    self.scroll = 0.0;
-                }
-            }
-            UiInput::KeyBackspace if !self.busy => {
-                if let Some(Popup::Github(repo)) = &mut self.popup {
-                    repo.pop();
-                } else if self.popup.is_none() && self.focused {
-                    self.search.pop();
-                    self.scroll = 0.0;
-                }
-            }
             UiInput::Scroll { amount } => {
-                if matches!(self.popup, Some(Popup::Details(_))) {
-                    self.detail_scroll =
-                        (self.detail_scroll + amount * 40.0 * self.frame.scale).max(0.0);
-                } else if self.popup.is_none() {
-                    self.scroll = (self.scroll + amount * 40.0 * self.frame.scale).clamp(
-                        0.0,
-                        (self
-                            .visible()
-                            .iter()
-                            .map(|&index| {
-                                122.0
-                                    + if self.has_update(&self.rows[index].loaded.name) {
-                                        48.0
-                                    } else {
-                                        0.0
-                                    }
-                            })
-                            .sum::<f32>()
-                            * self.frame.scale
-                            - self.pane().height)
-                            .max(0.0),
-                    );
+                if let Some((scroll, pane, content)) = self.active_scroll() {
+                    scroll.wheel(amount, pane, content);
                 }
             }
             _ => {}
@@ -756,7 +868,15 @@ impl ModsDialog {
             String::new()
         }
     }
-    fn draw_popup(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles, popup: &Popup) {
+    fn draw_popup(
+        &self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        popup: &Popup,
+        metrics: &impl TextMetrics,
+    ) -> f32 {
+        let mut detail_height = 0.0;
         match popup {
             Popup::Import => {
                 self.frame.button(
@@ -802,13 +922,6 @@ impl ModsDialog {
                 );
             }
             Popup::Github(repo) => {
-                self.frame.field(
-                    list,
-                    self.frame.center(400.0, 54.0),
-                    repo,
-                    true,
-                    !repo.is_empty(),
-                );
                 self.frame.button(
                     list,
                     bundle,
@@ -886,17 +999,22 @@ impl ModsDialog {
                 if row.repo.is_some() && !self.capabilities.github {
                     text.push_str("\n\nReinstall: awaiting GitHub download backend connection.");
                 }
-                let p = self
-                    .frame
-                    .center(600.0, self.frame.height / self.frame.scale - 180.0);
+                let p = self.detail_pane();
+                let scale = self.frame.scale;
+                detail_height = metrics.wrapped_height(&text, FontKind::Default, scale, p.width);
+                let width = SettingsScroll::content_width(p, detail_height, scale);
+                if width != p.width {
+                    detail_height = metrics.wrapped_height(&text, FontKind::Default, scale, width);
+                }
                 list.push_clip(p.rect());
                 self.frame.label(
                     list,
                     bundle,
                     &text,
-                    Bounds::new(p.x, p.y + self.detail_scroll, p.width, p.height),
+                    Bounds::new(p.x, p.y + self.detail_scroll.offset(p, detail_height), width, p.height),
                 );
                 list.pop_clip();
+                self.detail_scroll.draw(list, styles, p, detail_height, scale);
                 let buttons = self.detail_buttons(row);
                 let count = buttons.len();
                 for (index, (id, label, enabled)) in buttons.into_iter().enumerate() {
@@ -912,11 +1030,32 @@ impl ModsDialog {
                 }
             }
         }
+        detail_height
     }
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
-        self.frame.background(list, bundle, styles, "@mods");
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+    ) {
+        if let Some(errors) = &mut self.content_errors {
+            errors.draw(&self.frame, list, bundle, styles, metrics);
+            return;
+        }
+        self.prepare_fields(metrics);
+        let title = match self.popup {
+            Some(Popup::Github(_)) => "@mod.import.github",
+            Some(Popup::Import) => "@mod.import",
+            _ => "@mods",
+        };
+        self.frame.background(list, bundle, styles, title);
         if let Some(popup) = &self.popup {
-            self.draw_popup(list, bundle, styles, popup);
+            self.detail_height = self.draw_popup(list, bundle, styles, popup, metrics);
+            if matches!(popup, Popup::Github(_)) {
+                self.fields.draw(1, list, styles, metrics, assets);
+            }
         } else {
             let p = self.pane();
             let s = self.frame.scale;
@@ -946,19 +1085,19 @@ impl ModsDialog {
                 "@mods.browser",
                 self.capabilities.browser && !self.busy,
             );
-            self.frame.field(
-                list,
-                self.search_bounds(),
-                if self.search.is_empty() {
-                    bundle.resolve("@search")
-                } else {
-                    &self.search
-                },
-                self.focused,
-                true,
-            );
+            if self.search_visible() {
+                let search = self.search_bounds();
+                list.color = WHITE;
+                crate::ui::icon_draw::centered(
+                    list,
+                    crate::ui::fonts::icon_code("zoom").unwrap(),
+                    [search.x - 24.0 * s, search.y + search.height / 2.0],
+                );
+                self.fields.draw(0, list, styles, metrics, assets);
+            }
             list.push_clip(p.rect());
             let visible = self.visible();
+            let height = self.content_height(&visible);
             let mut disabled = false;
             if visible.is_empty() {
                 self.frame.label(
@@ -975,7 +1114,7 @@ impl ModsDialog {
             for (position, &index) in visible.iter().enumerate() {
                 let row = &self.rows[index];
                 let loaded = &row.loaded;
-                let b = self.card(position, &visible);
+                let b = self.card(position, &visible, height);
                 if !loaded.enabled() && !disabled {
                     disabled = true;
                     list.color = rgba(0x707070ff);
@@ -1121,6 +1260,7 @@ impl ModsDialog {
                 }
             }
             list.pop_clip();
+            self.scroll.draw(list, styles, p, height, s);
             if self.updates.len() > 1 {
                 self.frame.button(
                     list,

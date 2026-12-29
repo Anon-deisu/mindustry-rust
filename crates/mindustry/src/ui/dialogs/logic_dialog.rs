@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/logic/LogicDialog.java
 // Source: core/src/mindustry/logic/GlobalVarsDialog.java
+// Source: core/src/mindustry/logic/LCategory.java
 use crate::{
     EntityId,
     arc::{
@@ -23,8 +24,14 @@ use crate::{
     },
     ui::{
         Bundle, Styles, UiInput,
-        element::{Bounds, TextMetrics, WHITE, lerp_color},
-        logic::{CanvasAction, LCanvas, global_entries::GlobalEntry, statement_editor},
+        element::{Bounds, TextMetrics, WHITE},
+        fonts::{icon_code, icon_font},
+        icon_draw,
+        logic::{
+            CanvasAction, LCanvas,
+            global_entries::{GlobalEntry, GlobalTable, VariableTable},
+            statement_editor,
+        },
         menu_builder::MenuAssetSource,
     },
     world::BuildingRef,
@@ -39,6 +46,7 @@ use std::{cell::RefCell, collections::HashSet, io, rc::Rc};
 pub enum LogicDialogAction {
     Apply,
     SelectEffect(crate::ui::logic::StatementId),
+    Sound(crate::ui::logic::l_canvas::SoundAction),
     CopyClipboard(String),
     LoadClipboard,
     SetTag(String),
@@ -127,7 +135,9 @@ pub struct LogicDialog {
     original: String,
     force_restart: bool,
     has_executor: bool,
-    globals_from_variables: bool,
+    variables_scroll: Option<f32>,
+    pane_padding: [f32; 4],
+    button_padding: [f32; 4],
     variable_counter: f32,
     status_names: HashSet<String>,
     search_editor: Option<TextField>,
@@ -160,7 +170,9 @@ impl Default for LogicDialog {
             original: String::new(),
             force_restart: false,
             has_executor: false,
-            globals_from_variables: false,
+            variables_scroll: None,
+            pane_padding: [0.0; 4],
+            button_padding: [0.0; 4],
             variable_counter: -1.0,
             status_names: HashSet::new(),
             search_editor: None,
@@ -176,6 +188,18 @@ impl Default for LogicDialog {
     }
 }
 impl LogicDialog {
+    pub(crate) fn child_dialog_depth(&self) -> usize {
+        if !self.shown {
+            return 0;
+        }
+        match self.page {
+            Page::Canvas => usize::from(self.field_color.shown),
+            Page::Variables { globals: true, .. } if self.variables_scroll.is_some() => 2,
+            Page::Edit | Page::Add { .. } | Page::Variables { .. } => 1,
+            Page::Clear | Page::Rename => 0,
+        }
+    }
+
     pub fn cancel_native_repeat(&mut self, field_id: u64) {
         self.canvas.cancel_native_repeat(field_id);
         for field in [&mut self.search_editor, &mut self.name_editor]
@@ -207,6 +231,8 @@ impl LogicDialog {
     }
 
     pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
+        self.pane_padding = assets.drawable_padding("pane").map(|p| p * self.scale);
+        self.button_padding = assets.drawable_padding("button").map(|p| p * self.scale);
         self.canvas.set_text_style(TextFieldStyle::from_style(
             styles.get("nodeField"),
             assets,
@@ -306,7 +332,7 @@ impl LogicDialog {
         self.force_restart = false;
         self.page = Page::Canvas;
         self.variable_counter = -1.0;
-        self.globals_from_variables = false;
+        self.variables_scroll = None;
         self.pressed = None;
         self.shown = true;
         result
@@ -435,7 +461,7 @@ impl LogicDialog {
     }
     pub fn showing_variables(&self) -> bool {
         matches!(self.page, Page::Variables { globals: false, .. })
-            || self.globals_from_variables
+            || self.variables_scroll.is_some()
                 && matches!(self.page, Page::Variables { globals: true, .. })
     }
     pub fn update(&mut self, delta_ticks: f32) {
@@ -448,12 +474,22 @@ impl LogicDialog {
     /// No editor-side execution is performed. The rows reference the same
     /// processor variables the running world's LExecutor owns.
     pub fn refresh_world_variables(&mut self, world: &World, units: &UnitWorld, delta_ticks: f32) {
+        if !self.showing_variables() {
+            return;
+        }
         for row in &mut self.variables {
             row.changed_ticks = (row.changed_ticks - delta_ticks).max(0.0);
         }
         let first = self.variable_counter < 0.0;
         self.variable_counter += delta_ticks;
         if !first && self.variable_counter < 15.0 {
+            // Type badges are live; only the value labels use a 15-tick period.
+            let values = self.executor_vars.iter().filter(|var| !var.borrow().constant);
+            for (row, var) in self.variables.iter_mut().zip(values) {
+                let var = var.borrow();
+                row.type_name = type_name(&var);
+                row.type_color = type_color(&var);
+            }
             return;
         }
         self.variable_counter = 0.0;
@@ -469,6 +505,18 @@ impl LogicDialog {
                 &names,
             );
         }
+    }
+
+    fn global_table(&self, bundle: &Bundle, metrics: &impl TextMetrics) -> GlobalTable {
+        GlobalTable::measure(
+            &self.globals.borrow(), bundle, self.width, self.scale, self.pane_padding, metrics,
+        )
+    }
+
+    fn variable_table(&self, metrics: &impl TextMetrics) -> VariableTable {
+        VariableTable::measure(
+            &self.variables, self.scale, self.pane_padding, self.button_padding, metrics,
+        )
     }
 
     fn portrait(&self) -> bool {
@@ -489,12 +537,16 @@ impl LogicDialog {
         )
     }
     fn back(&self) -> Bounds {
+        let local = matches!(self.page, Page::Variables { globals: false, .. });
         Bounds::new(
-            self.width / 2.0 - 105.0 * self.scale,
+            self.width / 2.0 - (if local { 210.0 } else { 105.0 }) * self.scale,
             8.0 * self.scale,
             210.0 * self.scale,
             64.0 * self.scale,
         )
+    }
+    fn globals_button(&self) -> Bounds {
+        Bounds::new(self.width / 2.0, 8.0 * self.scale, 210.0 * self.scale, 64.0 * self.scale)
     }
     fn pane(&self) -> Bounds {
         Bounds::new(
@@ -529,9 +581,9 @@ impl LogicDialog {
     fn search_bounds(&self) -> Bounds {
         let pane = self.pane();
         Bounds::new(
-            self.width / 2.0 - 240.0 * self.scale,
+            self.width / 2.0 - 155.0 * self.scale,
             pane.y + pane.height - 46.0 * self.scale,
-            480.0 * self.scale,
+            350.0 * self.scale,
             42.0 * self.scale,
         )
     }
@@ -548,7 +600,7 @@ impl LogicDialog {
         };
         let mut options = Vec::new();
         let mut headings = Vec::new();
-        let x = self.width / 2.0 - 240.0 * self.scale;
+        let x = self.width / 2.0 - 195.0 * self.scale;
         let start = self.search_bounds().y - 4.0 * self.scale;
         let mut y = start + scroll;
         let search = match self.search_editor.as_ref().unwrap().text() {
@@ -564,27 +616,32 @@ impl LogicDialog {
             bundle,
             self.canvas.localized,
         );
-        for category in ["io", "block", "operation", "control", "unit", "world"] {
-            let statements: Vec<_> = available
-                .iter()
-                .filter(|spec| statement_editor::category(spec.opcode) == category)
-                .collect();
-            if statements.is_empty() {
-                continue;
+        // Categories are created on the first matching registration, so the
+        // first displayed and Enter-selected instruction are always the same.
+        let mut categories = Vec::new();
+        for spec in &available {
+            let category = statement_editor::category(spec.opcode);
+            if !categories.contains(&category) {
+                categories.push(category);
             }
+        }
+        for category in categories {
+            let statements = available
+                .iter()
+                .filter(|spec| statement_editor::category(spec.opcode) == category);
             y -= 36.0 * self.scale;
             headings.push((
                 category,
-                Bounds::new(x, y, 480.0 * self.scale, 36.0 * self.scale),
+                Bounds::new(x, y, 390.0 * self.scale, 36.0 * self.scale),
             ));
             let mut column = 0;
             for spec in statements {
                 options.push((
                     spec.opcode,
                     Bounds::new(
-                        x + column as f32 * 160.0 * self.scale,
+                        x + column as f32 * 130.0 * self.scale,
                         y - 50.0 * self.scale,
-                        160.0 * self.scale,
+                        130.0 * self.scale,
                         50.0 * self.scale,
                     ),
                 ));
@@ -643,12 +700,7 @@ impl LogicDialog {
             _ => {}
         }
         if matches!(self.page, Page::Variables { globals: false, .. })
-            && has(Bounds::new(
-                self.width / 2.0 + 115.0 * self.scale,
-                8.0 * self.scale,
-                210.0 * self.scale,
-                64.0 * self.scale,
-            ))
+            && has(self.globals_button())
         {
             return Some(Hit::Globals);
         }
@@ -657,11 +709,10 @@ impl LogicDialog {
     fn back_action(&mut self) -> Option<LogicDialogAction> {
         match self.page {
             Page::Canvas => Some(LogicDialogAction::Apply),
-            Page::Variables { globals: true, .. } if self.globals_from_variables => {
-                self.globals_from_variables = false;
+            Page::Variables { globals: true, .. } if self.variables_scroll.is_some() => {
                 self.page = Page::Variables {
                     globals: false,
-                    scroll: 0.0,
+                    scroll: self.variables_scroll.take().unwrap(),
                 };
                 None
             }
@@ -686,11 +737,14 @@ impl LogicDialog {
                     scroll: 0.0,
                 };
                 if self.has_executor && !self.in_editor {
+                    self.variables.clear();
+                    self.variable_counter = -1.0;
                     return Some(LogicDialogAction::VariablesShown(true));
                 }
             }
             Hit::Globals => {
-                self.globals_from_variables = true;
+                let Page::Variables { scroll, .. } = self.page else { unreachable!() };
+                self.variables_scroll = Some(scroll);
                 self.page = Page::Variables {
                     globals: true,
                     scroll: 0.0,
@@ -765,8 +819,10 @@ impl LogicDialog {
             self.pointer = [*x, *y];
         }
         if matches!(self.page, Page::Canvas) && self.canvas.has_popup() {
-            self.canvas.input(event, metrics);
-            return None;
+            return match self.canvas.input(event, metrics) {
+                Some(CanvasAction::Sound(action)) => Some(LogicDialogAction::Sound(action)),
+                _ => None,
+            };
         }
         if matches!(self.page, Page::Canvas)
             && matches!(
@@ -824,17 +880,8 @@ impl LogicDialog {
                 let visible = self.pane().height;
                 let content = match &self.page {
                     Page::Add { .. } => self.catalog(bundle).2 + 50.0 * self.scale,
-                    Page::Variables { globals: true, .. } => {
-                        self.globals
-                            .borrow()
-                            .iter()
-                            .map(|entry| if entry.section() { 42.0 } else { 72.0 })
-                            .sum::<f32>()
-                            * self.scale
-                    }
-                    Page::Variables { globals: false, .. } => {
-                        self.variables.len() as f32 * 49.0 * self.scale
-                    }
+                    Page::Variables { globals: true, .. } => self.global_table(bundle, metrics).height,
+                    Page::Variables { globals: false, .. } => self.variable_table(metrics).height,
                     _ => 0.0,
                 };
                 match &mut self.page {
@@ -866,6 +913,7 @@ impl LogicDialog {
                     CanvasAction::SelectEffect(id) => {
                         return Some(LogicDialogAction::SelectEffect(id));
                     }
+                    CanvasAction::Sound(action) => return Some(LogicDialogAction::Sound(action)),
                     CanvasAction::TextField(commands) => {
                         return Some(LogicDialogAction::TextField(commands));
                     }
@@ -1027,28 +1075,61 @@ impl LogicDialog {
             }
             Page::Add { .. } => {
                 let search_bounds = self.search_bounds();
-                let editor = self.search_editor.as_mut().unwrap();
-                editor.draw(list, metrics, 1.0);
                 let pane = self.pane();
+                let s = self.scale;
+                let [left, right, top, bottom] = self.button_padding;
+                list.color = WHITE;
+                list.nine_patch("button", [
+                    self.width / 2.0 - 195.0 * s - left, pane.y - bottom,
+                    390.0 * s + left + right, pane.height + top + bottom,
+                ], s);
+                icon_draw::centered(list, icon_code("zoom").unwrap(), [
+                    search_bounds.x - 24.0 * s, search_bounds.y + search_bounds.height / 2.0,
+                ]);
+                let editor = self.search_editor.as_mut().unwrap();
+                editor.message_text = Some(bundle.resolve("@players.search").into());
+                editor.draw(list, metrics, 1.0);
                 list.push_clip([pane.x, pane.y, pane.width, search_bounds.y - pane.y]);
                 let (options, headings, _) = self.catalog(bundle);
                 for (category, bounds) in headings {
-                    list.color = Pal::GRAY;
+                    let icon = match category {
+                        "io" => "logicSmall",
+                        "block" => "effectSmall",
+                        "operation" => "settingsSmall",
+                        "control" => "rotateSmall",
+                        "unit" => "unitsSmall",
+                        "world" => "terrainSmall",
+                        _ => unreachable!(),
+                    };
+                    let y = bounds.y + bounds.height / 2.0 - 2.5 * s;
+                    let text = bundle.get(&format!("lcategory.{category}")).unwrap_or(category);
+                    let x = bounds.x + 30.0 * s;
+                    list.color = Pal::DARKISH_GRAY;
+                    list.glyph_region_fit(icon_code(icon).unwrap(), icon_font(icon), [
+                        bounds.x + 5.0 * s, y - 7.5 * s, 15.0 * s, 15.0 * s,
+                    ]);
                     list.text(
-                        bundle
-                            .get(&format!("lcategory.{category}"))
-                            .unwrap_or(category),
-                        [bounds.x + 8.0 * self.scale, bounds.y + bounds.height / 2.0],
-                        self.scale,
+                        text,
+                        [x, y],
+                        s,
                         0.0,
                         align::LEFT,
                         FontKind::Default,
                     );
+                    let line_x = x + metrics.width(text, FontKind::Default, s) + 10.0 * s;
+                    list.rect(line_x, y - 2.5 * s, bounds.x + bounds.width - line_x - 5.0 * s, 5.0 * s);
                 }
                 for (opcode, bounds) in options {
+                    let state = if self.pressed == Some(Hit::Instruction(opcode)) {
+                        "down"
+                    } else if bounds.contains(self.pointer[0], self.pointer[1]) {
+                        "over"
+                    } else {
+                        "up"
+                    };
                     styles
                         .get("flatt")
-                        .drawable("up")
+                        .drawable(state)
                         .unwrap()
                         .draw(list, bounds, self.scale, 1.0);
                     list.color = statement_editor::color(opcode);
@@ -1066,139 +1147,16 @@ impl LogicDialog {
                 }
                 list.pop_clip();
             }
-            Page::Variables {
-                globals: true,
-                scroll,
-            } => {
-                let pane = self.pane();
-                let name_width = 220.0 * self.scale;
-                let description_width =
-                    (self.width * 0.9 / self.scale - 240.0).min(600.0) * self.scale;
-                let x = self.width / 2.0 - (name_width + description_width) / 2.0;
-                let mut y = pane.y + pane.height + scroll;
-                list.push_clip(pane.rect());
-                for entry in self.globals.borrow().iter() {
-                    if entry.section() {
-                        y -= 42.0 * self.scale;
-                        list.color = Pal::ACCENT;
-                        list.text(
-                            entry.description(bundle),
-                            [self.width / 2.0, y + 24.0 * self.scale],
-                            self.scale,
-                            0.0,
-                            align::CENTER,
-                            FontKind::Default,
-                        );
-                        list.rect(
-                            x,
-                            y + 3.0 * self.scale,
-                            name_width + description_width,
-                            4.0 * self.scale,
-                        );
-                    } else {
-                        y -= 72.0 * self.scale;
-                        list.color = Pal::GRAY;
-                        list.rect(x, y, name_width - 4.0 * self.scale, 68.0 * self.scale);
-                        list.color = WHITE;
-                        list.text(
-                            &entry.name,
-                            [x + 8.0 * self.scale, y + 34.0 * self.scale],
-                            self.scale,
-                            0.0,
-                            align::LEFT,
-                            FontKind::Outline,
-                        );
-                        list.nine_patch(
-                            "pane",
-                            [x + name_width, y, description_width, 68.0 * self.scale],
-                            self.scale,
-                        );
-                        list.text_wrapped(
-                            entry.description(bundle),
-                            [x + name_width + 4.0 * self.scale, y + 34.0 * self.scale],
-                            description_width - 8.0 * self.scale,
-                            self.scale,
-                            align::LEFT,
-                            FontKind::Outline,
-                        );
-                    }
-                }
-                list.pop_clip();
+            Page::Variables { globals: true, scroll } => {
+                self.global_table(bundle, metrics).draw(
+                    list, &self.globals.borrow(), bundle, self.pane(), *scroll,
+                );
             }
-            Page::Variables {
-                globals: false,
-                scroll,
-            } => {
-                let rows = &self.variables;
-                let pane = self.pane();
-                list.push_clip(pane.rect());
-                for (index, row) in rows.iter().enumerate() {
-                    let y = pane.y + pane.height + scroll - (index + 1) as f32 * 49.0 * self.scale;
-                    let name_width = pane.width * 0.34;
-                    let value_width = pane.width * 0.42;
-                    list.color = Pal::GRAY;
-                    list.rect(pane.x, y, name_width - 4.0 * self.scale, 45.0 * self.scale);
-                    list.color = Pal::ACCENT;
-                    list.text(
-                        &row.name,
-                        [pane.x + 8.0 * self.scale, y + 22.5 * self.scale],
-                        self.scale,
-                        0.0,
-                        align::LEFT,
-                        FontKind::Outline,
-                    );
-                    list.color = lerp_color(WHITE, Pal::ACCENT, row.changed_ticks / 12.0);
-                    list.push_clip([
-                        pane.x + name_width,
-                        y,
-                        value_width - 4.0 * self.scale,
-                        45.0 * self.scale,
-                    ]);
-                    list.text(
-                        &row.value,
-                        [
-                            pane.x + name_width + 8.0 * self.scale,
-                            y + 22.5 * self.scale,
-                        ],
-                        self.scale,
-                        0.0,
-                        align::LEFT,
-                        FontKind::Outline,
-                    );
-                    list.pop_clip();
-                    list.color = row.type_color;
-                    list.rect(
-                        pane.x + name_width + value_width,
-                        y,
-                        pane.width - name_width - value_width,
-                        45.0 * self.scale,
-                    );
-                    list.color = WHITE;
-                    list.text(
-                        row.type_name,
-                        [
-                            pane.x + name_width + value_width + 8.0 * self.scale,
-                            y + 22.5 * self.scale,
-                        ],
-                        self.scale,
-                        0.0,
-                        align::LEFT,
-                        FontKind::Outline,
-                    );
-                }
-                list.pop_clip();
+            Page::Variables { globals: false, scroll } => {
+                self.variable_table(metrics).draw(list, &self.variables, self.pane(), *scroll);
                 button(
-                    list,
-                    styles,
-                    bundle.resolve("@logic.globals"),
-                    Bounds::new(
-                        self.width / 2.0 + 115.0 * self.scale,
-                        8.0 * self.scale,
-                        210.0 * self.scale,
-                        64.0 * self.scale,
-                    ),
-                    self.scale,
-                    false,
+                    list, styles, bundle.resolve("@logic.globals"), self.globals_button(),
+                    self.scale, false,
                 );
             }
             Page::Canvas => unreachable!(),

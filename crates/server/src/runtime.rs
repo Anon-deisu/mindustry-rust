@@ -1,12 +1,14 @@
 // Source: server/src/mindustry/server/ServerLauncher.java
 // Source: server/src/mindustry/server/ServerControl.java
 // Source: core/src/mindustry/net/NetworkIO.java (writeServerData)
+// Source: core/src/mindustry/net/ArcNetProvider.java (server NetListener.received)
+// Source: core/src/mindustry/Vars.java (loadSettings)
 use crate::{
     config,
     maps::{Maps, ShuffleMode},
 };
 use mindustry::{
-    arc::settings::{SettingValue, Settings},
+    arc::{settings::{SettingValue, Settings}, util::log},
     content::{ContentRegistry, Planets, SectorPresets},
     core::{ContentLoader, Logic, Version},
     game::{Gamemode, Waves},
@@ -15,7 +17,10 @@ use mindustry::{
         data::{Asset, ContentAsset, DataAssetType},
         data_asset_cache::DataAssetCache,
     },
-    net::{Host, Net, NetEvent, administration::Administration, arc_net_provider::ArcNetProvider},
+    net::{
+        Host, Net, NetEvent, administration::Administration,
+        arc_net_provider::{ArcNetProvider, ConnectionId}, packets::ConnectPacketRef,
+    },
 };
 use std::{
     fs, io,
@@ -53,7 +58,6 @@ pub struct ServerRuntime {
     pub username: String,
     pub player_units: mindustry::core::runtime_context::RuntimePlayerUnitResolver,
     pub frames_per_second: i32,
-    pub network_messages: Vec<String>,
     pub auto_paused: bool,
     pub icons: mindustry::ui::fonts::ContentIcons,
     pub autosave_count: mindustry::arc::util::Interval,
@@ -68,8 +72,11 @@ impl ServerRuntime {
         }
         let mut settings = Settings::new();
         settings.set_data_directory(&data_directory);
+        settings.set_app_name("Mindustry");
+        settings.set_autosave(false);
         config::install(&mut settings);
         for (key, value) in [
+            ("locale", "default"),
             ("bans", ""),
             ("admins", ""),
             ("shufflemode", "custom"),
@@ -78,7 +85,11 @@ impl ServerRuntime {
             settings.defaults(key, SettingValue::String(value.into()));
         }
         settings.defaults("playerlimit", SettingValue::Int(30));
+        settings.defaults("blocksync", SettingValue::Bool(true));
         settings.load()?;
+        if settings.get_int("uiscale") == 5 {
+            settings.put("uiscale", SettingValue::Int(100));
+        }
         let version = Version::load(&assets)?;
         let mut mods = mindustry::modding::mods::Mods::new(
             data_directory.join("mods"),
@@ -96,14 +107,9 @@ impl ServerRuntime {
         )?);
         let mut file_tree = mindustry::core::FileTree::new(Some(assets.clone()));
         mods.build_files(&mut file_tree)?;
-        let mut script_bundle = mindustry::ui::Bundle::parse(&fs::read_to_string(
-            assets.join("bundles/bundle.properties"),
-        )?)
-        .map_err(io::Error::other)?;
-        // Mods.loadContent.readBundle uses the active Core.bundle before the
-        // content parser binds fields. Merge mod bundles first so localized
-        // names/descriptions and script host lookups share the same canonical
-        // headless bundle on the server.
+        // ServerLauncher disables loadLocales: Core.bundle starts empty and
+        // Mods adds only the mods' root locale entries before content creation.
+        let mut script_bundle = mindustry::ui::Bundle::default();
         initial_messages.extend(report_mod_load(mods.load_bundles(&mut script_bundle)));
         mindustry::ui::Ui::load_colors();
         let icons = mindustry::ui::fonts::ContentIcons::load_headless(&fs::read_to_string(
@@ -120,9 +126,9 @@ impl ServerRuntime {
         let mut sector_presets = SectorPresets::load(
             &mut loader.registry,
             &mut planets.all,
-            Some(&assets),
+            Some(&file_tree),
             version.build,
-            None,
+            Some(&script_bundle),
         )?;
         let mut logic = Logic::new(
             base.world,
@@ -149,10 +155,19 @@ impl ServerRuntime {
             &mut loader.registry,
         )?;
         mindustry::content::Fx::load(&mut logic.effects);
-        mindustry::world::blocks::power::VariableReactor::register_effect(&mut logic.effects);
         logic.world.processors.globals.logic_fx = logic.effects.logic_fx.clone();
         mindustry::content::UnitTypes::load_effects(&mut logic.effects);
         mindustry::content::Blocks::load_effects(&mut logic.effects, &logic.world.liquids);
+        // Base research costs and Erekir damage are fixed before scripts and mod declarations.
+        let loadouts = mindustry::content::Loadouts::load(&loader.registry, &logic.world)?;
+        let mut tree = mindustry::content::runtime_context::load_tech_tree(
+            &mut logic,
+            &mut planets,
+            &mut sector_presets,
+            &mut settings,
+            Some(&script_bundle),
+            &base.serpulo_items,
+        );
         let mut scripts = mindustry::modding::scripts::Scripts::new()?;
         let mut script_event_cursor = 0;
         {
@@ -172,7 +187,6 @@ impl ServerRuntime {
                 scripts.load_mods_with_runtime(&mods, &mut host)?,
             ));
         }
-        let loadouts = mindustry::content::Loadouts::load(&loader.registry, &logic.world)?;
         let mut waves = Waves::default();
         initial_messages.extend(report_mod_load(
             mods.prepare_content_with_bundle_and_campaign(
@@ -186,6 +200,7 @@ impl ServerRuntime {
                         presets: &mut sector_presets,
                         loadouts: &loadouts,
                         waves: &mut waves,
+                        settings: &settings,
                         assets: Some(&assets),
                         file_tree: Some(&file_tree),
                         build: version.build,
@@ -195,14 +210,7 @@ impl ServerRuntime {
                 &mut logic.weather,
             )?,
         ));
-        let mut tree = mindustry::content::runtime_context::load_tech_tree(
-            &mut logic,
-            &mut planets,
-            &mut sector_presets,
-            &mut settings,
-            None,
-            &base.serpulo_items,
-        );
+        logic.effects.sync_inline_effects(&loader.registry)?;
         {
             let mut context = mindustry::content::runtime_context::RuntimeTechContext {
                 world: &mut logic.world,
@@ -211,7 +219,7 @@ impl ServerRuntime {
                 planets: &mut planets,
                 presets: &mut sector_presets,
                 settings: &mut settings,
-                bundle: None,
+                bundle: Some(&script_bundle),
             };
             initial_messages.extend(report_mod_load(mods.finish_research(
                 &mut tree,
@@ -235,7 +243,7 @@ impl ServerRuntime {
             &mut planets,
             &mut sector_presets,
             &mut settings,
-            None,
+            Some(&script_bundle),
             &tree,
         )?;
         logic.world.processors.globals.init_logic_ids(
@@ -284,6 +292,10 @@ impl ServerRuntime {
         );
         mindustry::core::simulation_events::register_logic_play(&simulation_events);
         mindustry::core::simulation_events::register_logic_building_events(&simulation_events);
+        mindustry::modding::script_host::register_simulation_events(
+            &simulation_events,
+            scripts.event_hub(),
+        );
         mindustry::core::simulation_events::register_logic_unlock(&simulation_events);
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
         mindustry::core::simulation_events::register_logic_unit_destroyed(&simulation_events);
@@ -326,12 +338,12 @@ impl ServerRuntime {
             username,
             player_units: mindustry::core::runtime_context::RuntimePlayerUnitResolver,
             frames_per_second: 0,
-            network_messages: Vec::new(),
             auto_paused: false,
             icons,
             autosave_count: mindustry::arc::util::Interval::default(),
         };
-        runtime.reload_assets()?;
+        let messages = runtime.reload_assets()?;
+        runtime.initial_messages.extend(messages);
         Ok(runtime)
     }
     pub fn server_loaded(&mut self) -> io::Result<()> {
@@ -395,8 +407,7 @@ impl ServerRuntime {
             .host(([0, 0, 0, 0], port).into(), self.host_descriptor())?;
         Ok(())
     }
-    pub fn update_network(&mut self) -> io::Result<Vec<String>> {
-        let mut messages = Vec::new();
+    pub fn update_network(&mut self) -> io::Result<()> {
         self.net_server
             .update_transport_settings(&mut self.network, &self.settings);
         while let Some(event) = self.network.poll_next()? {
@@ -412,51 +423,30 @@ impl ServerRuntime {
                         )
                     })?;
                 }
-                NetEvent::ConnectPacket {
-                    connection: id,
-                    packet,
-                } => {
-                    let version = self.version.clone();
-                    let mods = self.mods.mod_strings();
-                    let player = self.with_runtime_services(|logic, services| {
-                        mindustry::core::net_server::NetServer::receive_connect_packet(
-                            logic, services, id, packet, &version, &mods,
-                        )
-                    })?;
-                    if let Some(player) = player {
-                        self.with_world_writer(|server, net, logic, _, writer| {
-                            server.send_world_and_assets(net, logic, id, writer)
-                        })?;
-                        self.with_runtime_services(|logic, services| {
-                            mindustry::core::net_server::NetServer::player_connect(
-                                logic, services, player,
-                            )
-                        })?;
+                NetEvent::ConnectPacket { connection, packet } => {
+                    if let Err(error) = self.receive_connect_packet(connection, packet) {
+                        self.handle_server_packet_error(connection, error)?;
                     }
                 }
-                NetEvent::ProtocolError { error, .. } => messages.push(error.to_string()),
+                NetEvent::ProtocolError { error, .. } => log::error!("{error}"),
                 NetEvent::DosBlacklisted {
                     connection,
                     addresses,
                 } => {
                     self.net_server.blacklist_packet_spam(&addresses);
-                    messages.push(format!("Connection {connection} exceeded packetSpamLimit; blacklisted addresses: {}", addresses.join(", ")));
+                    log::warn!("Connection {connection} exceeded packetSpamLimit; blacklisted addresses: {}", addresses.join(", "));
                 }
-                NetEvent::Disconnected { connection, .. } => {
+                NetEvent::Disconnected { connection, reason, .. } => {
                     self.with_runtime_services(|logic, services| {
                         mindustry::core::net_server::NetServer::disconnected(
-                            logic, services, connection,
+                            logic, services, connection, reason.as_str(),
                         )
                     })?;
                 }
                 NetEvent::Rpc { connection, packet } => {
                     let connection = connection.expect("Server packet has a connection");
                     if let Err(error) = self.handle_rpc(connection, &packet) {
-                        let validation = Net::is_validation_error(&error);
-                        self.network.handle_server_error(connection, &error)?;
-                        if !validation {
-                            messages.push(error.to_string());
-                        }
+                        self.handle_server_packet_error(connection, error)?;
                     }
                 }
                 NetEvent::StreamBegin { .. }
@@ -473,9 +463,47 @@ impl ServerRuntime {
             &mut self.network,
             &self.logic,
             crate::server_network::headless_local_message,
-        )?;
-        messages.append(&mut self.network_messages);
-        Ok(messages)
+        )
+    }
+    fn receive_connect_packet(
+        &mut self,
+        connection: ConnectionId,
+        packet: ConnectPacketRef,
+    ) -> io::Result<()> {
+        let version = self.version.clone();
+        let mods = self.mods.mod_strings();
+        let player = self.with_runtime_services(|logic, services| {
+            mindustry::core::net_server::NetServer::receive_connect_packet(
+                logic, services, connection, packet, &version, &mods,
+            )
+        })?;
+        if let Some(player) = player {
+            self.with_world_writer(|server, net, logic, _, writer| {
+                server.send_world_and_assets(net, logic, connection, writer)
+            })?;
+            self.with_runtime_services(|logic, services| {
+                mindustry::core::net_server::NetServer::player_connect(logic, services, player)
+            })?;
+        }
+        Ok(())
+    }
+    fn handle_server_packet_error(
+        &mut self,
+        connection: ConnectionId,
+        error: io::Error,
+    ) -> io::Result<()> {
+        if Net::is_validation_error(&error) {
+            return Ok(());
+        }
+        let closed = self.network.handle_server_error(connection, &error)?;
+        let session = self.network.connections.get(&connection).unwrap();
+        let action = if closed {
+            "Closing connection due to error"
+        } else {
+            "Error reading packet from connection"
+        };
+        log::error!("{action}: {} / {}: {error}", session.address, session.uuid);
+        Ok(())
     }
     fn handle_rpc(
         &mut self,
@@ -537,38 +565,20 @@ impl ServerRuntime {
                     .get(&connection)
                     .unwrap()
                     .player
-                    .filter(|id| self.logic.players.player_group.contains(*id))
                 else {
                     return Ok(());
                 };
+                let handle = self.logic.players.player(player).reference.clone();
                 let mut event = mindustry::game::event_type::MenuOptionChooseEvent {
                     player,
                     menu_id,
                     option,
                 };
                 self.with_runtime_services(|logic, services| {
-                    let mut frame = mindustry::core::runtime_context::UnitFrameContext {
-                        state: &mut logic.state,
-                        paths: &mut logic.pathfinder,
-                        fog: &mut logic.fog,
-                        players: &mut logic.players,
-                        effects: &mut logic.effects,
-                        spawner: &mut logic.spawner,
-                        unit_physics: &mut logic.physics,
-                        services,
-                    };
-                    frame.fire_combat_event(
-                        &mut logic.world,
-                        &mut logic.units,
-                        &mut logic.combat,
-                        &mut event,
-                        None,
-                        None,
-                        None,
-                    )
+                    mindustry::core::net_server::fire_menu_event(logic, services, &handle, &mut event)
                 })?;
                 self.menus
-                    .menu_choose(self.logic.players.player_mut(player), menu_id, option);
+                    .menu_choose(self.logic.players.resolve_handle_mut(&handle), menu_id, option);
                 Ok(())
             }
             RpcId::TextInputResult => {
@@ -584,45 +594,27 @@ impl ServerRuntime {
                     .get(&connection)
                     .unwrap()
                     .player
-                    .filter(|id| self.logic.players.player_group.contains(*id))
                 else {
                     return Ok(());
                 };
+                let handle = self.logic.players.player(player).reference.clone();
                 let mut event = mindustry::game::event_type::TextInputEvent {
                     player,
                     text_input_id,
                     text: text.clone(),
                 };
                 self.with_runtime_services(|logic, services| {
-                    let mut frame = mindustry::core::runtime_context::UnitFrameContext {
-                        state: &mut logic.state,
-                        paths: &mut logic.pathfinder,
-                        fog: &mut logic.fog,
-                        players: &mut logic.players,
-                        effects: &mut logic.effects,
-                        spawner: &mut logic.spawner,
-                        unit_physics: &mut logic.physics,
-                        services,
-                    };
-                    frame.fire_combat_event(
-                        &mut logic.world,
-                        &mut logic.units,
-                        &mut logic.combat,
-                        &mut event,
-                        None,
-                        None,
-                        None,
-                    )
+                    mindustry::core::net_server::fire_menu_event(logic, services, &handle, &mut event)
                 })?;
                 self.menus.text_input_result(
-                    self.logic.players.player_mut(player),
+                    self.logic.players.resolve_handle_mut(&handle),
                     text_input_id,
                     text.as_deref(),
                 );
                 Ok(())
             }
             RpcId::MenuBuilderChoose => {
-                let (menu_id, mut result) = packet.read(|input| {
+                let (menu_id, result) = packet.read(|input| {
                     Ok((
                         input.read_i32()?,
                         mindustry::ui::menu_builder::MenuResult::read(input)?,
@@ -634,41 +626,22 @@ impl ServerRuntime {
                     .get(&connection)
                     .unwrap()
                     .player
-                    .filter(|id| self.logic.players.player_group.contains(*id))
                 else {
                     return Ok(());
                 };
+                let handle = self.logic.players.player(player).reference.clone();
                 let mut event = mindustry::game::event_type::MenuBuilderOptionChooseEvent {
                     player,
                     menu_id,
-                    result: std::mem::take(&mut result),
+                    result: std::rc::Rc::new(std::cell::RefCell::new(result)),
                 };
                 self.with_runtime_services(|logic, services| {
-                    let mut frame = mindustry::core::runtime_context::UnitFrameContext {
-                        state: &mut logic.state,
-                        paths: &mut logic.pathfinder,
-                        fog: &mut logic.fog,
-                        players: &mut logic.players,
-                        effects: &mut logic.effects,
-                        spawner: &mut logic.spawner,
-                        unit_physics: &mut logic.physics,
-                        services,
-                    };
-                    frame.fire_combat_event(
-                        &mut logic.world,
-                        &mut logic.units,
-                        &mut logic.combat,
-                        &mut event,
-                        None,
-                        None,
-                        None,
-                    )
+                    mindustry::core::net_server::fire_menu_event(logic, services, &handle, &mut event)
                 })?;
-                result = event.result;
                 self.menus.menu_builder_choose(
-                    self.logic.players.player_mut(player),
+                    self.logic.players.resolve_handle_mut(&handle),
                     menu_id,
-                    &mut result,
+                    &mut event.result.borrow_mut(),
                 );
                 Ok(())
             }
@@ -939,12 +912,9 @@ impl ServerRuntime {
     }
     pub fn update_logic(&mut self, delta: f32) -> io::Result<()> {
         self.with_runtime_services(|logic, services| {
-            let result = logic.update(delta, services, None);
-            // Dedicated servers have no block/minimap renderer.  The logic
-            // still records newly discovered buildings for graphical clients;
-            // consume that render-only queue here so it cannot grow forever.
-            logic.fog_discovered_buildings.clear();
-            result
+            logic.update(delta, services, None)?;
+            crate::headless_effects::finish_frame(logic);
+            Ok(())
         })
     }
     pub fn pump_script_events(&mut self) -> io::Result<()> {
@@ -1107,31 +1077,23 @@ impl ServerRuntime {
                 .rules_load_event(runtime.logic, runtime.registry, false)
         })?;
         let rules_file = self.data_directory.join("rules.hjson");
-        let mut rules_error = None;
         self.with_runtime_services(|logic, services| {
             logic.play_with(services, |logic, services| {
-                let applied = fs::read_to_string(&rules_file)
-                    .and_then(|text| {
-                        mindustry::io::json_reader::parse_hjson(&text).map_err(io::Error::other)
-                    })
-                    .and_then(|json| {
+                let applied = crate::rule_file::read(&rules_file)
+                    .and_then(|fields| {
                         logic
                             .state
                             .rules
-                            .read_json_fields(&json, services.registry)
+                            .read_json_fields(&fields.into(), services.registry)
                             .map_err(io::Error::other)
                     });
-                rules_error = applied.err();
+                if let Err(error) = applied {
+                    log::error!("Error applying custom rules, proceeding without them. {error}");
+                }
                 logic.units.rules = logic.state.rules.clone();
                 Ok(())
             })
-        })?;
-        if let Some(error) = rules_error {
-            self.network_messages.push(format!(
-                "[E] Error applying custom rules, proceeding without them. {error}"
-            ));
-        }
-        Ok(())
+        })
     }
     pub fn save_game(
         &mut self,
@@ -1199,10 +1161,12 @@ impl ServerRuntime {
         };
         run(&mut runtime)
     }
-    pub fn reload_assets(&mut self) -> io::Result<()> {
+    pub fn reload_assets(&mut self) -> io::Result<Vec<String>> {
+        let mut messages = Vec::new();
         let directory = self.data_directory.join("assets");
         let old = self.data_directory.join("patches");
         if old.exists() {
+            messages.push("[W] Note: Patches are now placed in assets/patches. Any files contained in that directory have been automatically moved.".into());
             let destination = directory.join("patches");
             fs::create_dir_all(&destination)?;
             for entry in fs::read_dir(&old)? {
@@ -1239,7 +1203,7 @@ impl ServerRuntime {
                             })
                         {
                             let mut asset = ContentAsset::default();
-                            asset.read_override(
+                            let result = asset.read_override(
                                 &format!(
                                     "server-assets/{}",
                                     file.strip_prefix(&subfolder)
@@ -1249,8 +1213,13 @@ impl ServerRuntime {
                                 ),
                                 &file,
                                 content_type,
-                            )?;
-                            assets.push(Asset::Content(asset));
+                            );
+                            match result {
+                                Ok(()) => assets.push(Asset::Content(asset)),
+                                Err(error) => messages.push(format!(
+                                    "[E] Error loading content asset: {}: {error}", file.display()
+                                )),
+                            }
                         }
                     }
                 }
@@ -1271,22 +1240,35 @@ impl ServerRuntime {
                                 .replace('\\', "/")
                         );
                         let mut asset = kind.create();
-                        match &mut asset {
-                            Asset::Patch(value) => value.read_override(&path, &file)?,
+                        let result = match &mut asset {
+                            Asset::Patch(value) => value.read_override(&path, &file),
                             other => other.base_mut().read_override(
                                 &path,
-                                file,
+                                file.clone(),
                                 &mut self.asset_cache,
-                            )?,
+                            ),
+                        };
+                        match result {
+                            Ok(()) => assets.push(asset),
+                            Err(error) => messages.push(format!(
+                                "[E] Error loading data asset: {}: {error}", file.display()
+                            )),
                         }
-                        assets.push(asset);
                     }
                 }
             }
         }
         assets.sort_by(Asset::compare_to);
+        if !assets.is_empty() {
+            messages.push(format!("Loaded {} data asset files.", assets.len()));
+            if assets.iter().filter(|asset| !asset.base().is_always_embedded()).count()
+                >= i16::MAX as usize
+            {
+                messages.push("[E] Warning: You have more than 32k asset files, which is above the maximum limit. Clients will not be able to connect.".into());
+            }
+        }
         self.data_assets = assets;
-        Ok(())
+        Ok(messages)
     }
 }
 fn report_mod_load(report: mindustry::modding::mods::ModLoadReport) -> Vec<String> {

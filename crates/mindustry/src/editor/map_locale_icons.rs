@@ -1,142 +1,220 @@
-// Source: annotations/src/main/java/mindustry/annotations/impl/AssetsProcess.java
-// Generated from pinned core/assets-raw/fontgen/config.json selected glyphs.
-pub const CODES: &[(&str, char)] = &[
-    ("fileTextFill", '\u{f15c}'),
-    ("file", '\u{f15b}'),
-    ("fileText", '\u{f0f6}'),
-    ("left", '\u{e802}'),
-    ("right", '\u{e803}'),
-    ("up", '\u{e804}'),
-    ("down", '\u{e805}'),
-    ("home", '\u{e807}'),
-    ("ok", '\u{e800}'),
-    ("image", '\u{e808}'),
-    ("star", '\u{e809}'),
-    ("resize", '\u{e80b}'),
-    ("wrench", '\u{e80f}'),
-    ("githubSquare", '\u{f300}'),
-    ("fileImage", '\u{f1c5}'),
-    ("add", '\u{e813}'),
-    ("edit", '\u{e816}'),
-    ("chartBar", '\u{e819}'),
-    ("planeOutline", '\u{e81a}'),
-    ("filter", '\u{f0b0}'),
-    ("folder", '\u{e81d}'),
-    ("steam", '\u{e822}'),
-    ("downOpen", '\u{e824}'),
-    ("leftOpen", '\u{e825}'),
-    ("upOpen", '\u{e826}'),
-    ("map", '\u{e827}'),
-    ("rotate", '\u{e823}'),
-    ("play", '\u{e829}'),
-    ("pause", '\u{e806}'),
-    ("list", '\u{e811}'),
-    ("cancel", '\u{e815}'),
-    ("move", '\u{e818}'),
-    ("terminal", '\u{f120}'),
-    ("undo", '\u{e835}'),
-    ("redo", '\u{e836}'),
-    ("info", '\u{f129}'),
-    ("infoCircle", '\u{e837}'),
-    ("rightOpenOut", '\u{e839}'),
-    ("rightOpen", '\u{e83a}'),
-    ("waves", '\u{e83b}'),
-    ("filters", '\u{e83e}'),
-    ("layers", '\u{e83f}'),
-    ("eraser", '\u{f12d}'),
-    ("bookOpen", '\u{e801}'),
-    ("grid", '\u{f029}'),
-    ("flipX", '\u{e812}'),
-    ("flipY", '\u{e842}'),
-    ("diagonal", '\u{e844}'),
-    ("discord_", '\u{e80d}'),
-    ("redditAlien", '\u{f281}'),
-    ("github_", '\u{f308}'),
-    ("googleplay", '\u{e83d}'),
-    ("android", '\u{e845}'),
-    ("trello", '\u{f181}'),
-    ("logic", '\u{e80e}'),
-    ("distribution", '\u{e814}'),
-    ("hammer", '\u{e817}'),
-    ("save", '\u{e81b}'),
-    ("link", '\u{e81c}'),
-    ("itchio", '\u{e82a}'),
-    ("line", '\u{e82b}'),
-    ("admin", '\u{e82c}'),
-    ("spray1", '\u{e82d}'),
-    ("crafting", '\u{e830}'),
-    ("fill", '\u{e84c}'),
-    ("paste", '\u{e852}'),
-    ("effect", '\u{e853}'),
-    ("book", '\u{e85b}'),
-    ("liquid", '\u{e85c}'),
-    ("host", '\u{e85d}'),
-    ("production", '\u{e85e}'),
-    ("exit", '\u{e85f}'),
-    ("modePvp", '\u{e861}'),
-    ("modeAttack", '\u{e865}'),
-    ("refresh1", '\u{e867}'),
-    ("none", '\u{e868}'),
-    ("pencil_", '\u{e869}'),
-    ("refresh", '\u{e86a}'),
-    ("modeSurvival", '\u{e86b}'),
-    ("commandRally", '\u{e86c}'),
-    ("units", '\u{e86d}'),
-    ("commandAttack", '\u{e86e}'),
-    ("trash", '\u{e86f}'),
-    ("chat", '\u{e870}'),
-    ("turret", '\u{e871}'),
-    ("players", '\u{e872}'),
-    ("editor", '\u{e873}'),
-    ("copy", '\u{e874}'),
-    ("tree", '\u{e875}'),
-    ("lockOpen", '\u{e876}'),
-    ("pick", '\u{e877}'),
-    ("export", '\u{e878}'),
-    ("download", '\u{e879}'),
-    ("upload", '\u{e87b}'),
-    ("settings", '\u{e87c}'),
-    ("spray", '\u{e87d}'),
-    ("zoom", '\u{e88a}'),
-    ("power_old", '\u{e88b}'),
-    ("power_", '\u{e810}'),
-    ("menu", '\u{e88c}'),
-    ("lock", '\u{e88d}'),
-    ("eye", '\u{e88e}'),
-    ("eyeOff", '\u{e88f}'),
-    ("warning", '\u{26a0}'),
-    ("terrain", '\u{e864}'),
-    ("defense", '\u{e84d}'),
-    ("planet", '\u{e833}'),
-    ("arrowNote", '\u{e834}'),
-    ("music", '\u{e80a}'),
-    ("fileAudio", '\u{f1c7}'),
-    ("volumeOff", '\u{e80c}'),
-    ("volumeDown", '\u{e81f}'),
-    ("volumeUp", '\u{e820}'),
-    ("tag", '\u{e821}'),
-    ("tags", '\u{e828}'),
-    ("battery4", '\u{f240}'),
-    ("battery3", '\u{f241}'),
-    ("battery2", '\u{f242}'),
-    ("battery1", '\u{f243}'),
-    ("battery0", '\u{f244}'),
-    ("fileCode", '\u{f1c9}'),
-    ("fileVideo", '\u{f1c8}'),
-    ("fileArchive", '\u{f1c6}'),
-    ("folderOpen", '\u{e82e}'),
-    ("folderEmpty", '\u{f114}'),
-    ("folderOpenEmpty", '\u{f115}'),
-    ("inbox", '\u{e82f}'),
-    ("sitemap", '\u{f0e8}'),
-    ("cloud", '\u{e831}'),
-    ("uploadCloud", '\u{f0ee}'),
-    ("downloadCloud", '\u{f0ed}'),
-    ("rain", '\u{e832}'),
-    ("cloudSun", '\u{e838}'),
-    ("drizzle", '\u{e83c}'),
-    ("cloudFlash", '\u{e840}'),
-    ("cloudWind", '\u{e841}'),
-    ("box", '\u{e81e}'),
-    ("chartAlt", '\u{e843}'),
-];
+// Source: core/src/mindustry/editor/MapLocalesDialog.java (addIconDialog, iconsTable)
+// Source: annotations/src/main/java/mindustry/annotations/impl/AssetsProcess.java (Iconc.codes)
+use crate::{
+    arc::{
+        scene::ui::tooltip::{Tooltip, TooltipTarget},
+        structs::ObjectMap,
+    },
+    ctype::ContentType,
+    game::Team,
+    graphics::{
+        Pal,
+        draw::{DrawList, RegionSource, TextureRegion},
+    },
+    ui::{
+        Bundle,
+        dialogs::{database_context::DatabaseContext, settings_menu_dialog::SettingsScroll},
+        element::{Bounds, WHITE},
+        fonts::ContentIcons,
+        icon_draw,
+    },
+};
+
+pub use crate::ui::fonts::ICON_CODES as CODES;
+
+struct Icon {
+    value: String,
+    region: Option<TextureRegion>,
+    tooltip: Tooltip,
+}
+
+#[derive(Default)]
+pub struct MapLocaleIcons {
+    entries: Vec<Icon>,
+    groups: Vec<std::ops::Range<usize>>,
+    cells: Vec<(usize, usize, f32)>,
+    separators: Vec<f32>,
+    cols: usize,
+    height: f32,
+}
+
+impl MapLocaleIcons {
+    pub fn load(
+        &mut self,
+        context: &DatabaseContext<'_>,
+        regions: &impl RegionSource,
+        glyphs: &ContentIcons,
+        bundle: &Bundle,
+    ) {
+        self.entries.clear();
+        self.groups.clear();
+        // Arc ObjectIntMap and ObjectMap use the same placement and slot iteration.
+        for (name, glyph) in ObjectMap::of(CODES.iter().copied()).iter() {
+            self.entries.push(Icon {
+                value: glyph.unwrap().to_string(),
+                region: None,
+                tooltip: Tooltip::new(*name),
+            });
+        }
+        self.groups.push(0..self.entries.len());
+        let keys = context.keys();
+        for kind in [
+            ContentType::Item,
+            ContentType::Block,
+            ContentType::Liquid,
+            ContentType::Status,
+            ContentType::Unit,
+        ] {
+            let start = self.entries.len();
+            for &key in keys.iter().filter(|key| key.content_type == kind) {
+                let content = context.content(key);
+                if let Some(region) = content
+                    .ui_icon
+                    .as_ref()
+                    .filter(|region| regions.is_found(region))
+                {
+                    self.entries.push(Icon {
+                        value: glyphs.unicode(&content.name).unwrap_or('\0').to_string(),
+                        region: Some(region.clone()),
+                        tooltip: Tooltip::new(&content.localized_name),
+                    });
+                }
+            }
+            self.groups.push(start..self.entries.len());
+        }
+        let start = self.entries.len();
+        for team in Team::base_teams() {
+            let name = format!("team-{}", team.name);
+            if regions.has_region(&name) {
+                self.entries.push(Icon {
+                    value: team.emoji().to_string(),
+                    region: Some(regions.region(&name)),
+                    tooltip: Tooltip::new(team.localized(bundle)),
+                });
+            }
+        }
+        self.groups.push(start..self.entries.len());
+    }
+
+    pub(super) fn rebuild(&mut self, search: &str, width: f32, scale: f32) {
+        let query = search.replace(' ', "").to_lowercase();
+        self.cols = ((width / (52.0 * scale)) as usize).clamp(1, 20);
+        self.cells.clear();
+        self.separators.clear();
+        self.height = 0.0;
+        for (group, indices) in self.groups.iter().enumerate() {
+            let mut count = 0;
+            for index in indices.clone() {
+                let name = self.entries[index].tooltip.text();
+                let comparison = if group == 0 || group == self.groups.len() - 1 {
+                    name.to_lowercase()
+                } else {
+                    name.replace(' ', "").to_lowercase()
+                };
+                if !comparison.contains(&query) {
+                    continue;
+                }
+                if count == 0 {
+                    self.separators.push(self.height);
+                    self.height += 3.0 * scale;
+                }
+                let column = count % self.cols;
+                if column == 0 {
+                    self.height += 48.0 * scale;
+                }
+                self.cells.push((index, column, self.height));
+                count += 1;
+            }
+        }
+    }
+
+    pub(super) fn height(&self) -> f32 {
+        self.height
+    }
+
+    pub(super) fn value(&self, index: usize) -> &str {
+        &self.entries[index].value
+    }
+
+    fn origin(&self, pane: Bounds, scroll: &SettingsScroll, s: f32) -> [f32; 2] {
+        let width = SettingsScroll::content_width(pane, self.height, s);
+        let left = pane.x + (width - (self.cols as f32 * 48.0 + 31.0) * s) / 2.0 + 12.0 * s;
+        let top = pane.y + pane.height + scroll.offset(pane, self.height);
+        [left, top]
+    }
+
+    pub(super) fn buttons(
+        &self,
+        pane: Bounds,
+        scroll: &SettingsScroll,
+        s: f32,
+    ) -> impl Iterator<Item = (usize, Bounds)> {
+        let [x, y] = self.origin(pane, scroll, s);
+        let cell = 48.0 * s;
+        self.cells.iter().filter_map(move |&(index, col, offset)| {
+            let bottom = y - offset;
+            (bottom < pane.y + pane.height && bottom + cell > pane.y).then_some((
+                index,
+                Bounds::new(x + col as f32 * cell, bottom, cell, cell),
+            ))
+        })
+    }
+
+    pub(super) fn tooltip_targets(
+        &self,
+        pane: Bounds,
+        scroll: &SettingsScroll,
+        s: f32,
+    ) -> Vec<TooltipTarget> {
+        self.buttons(pane, scroll, s)
+            .map(|(index, mut bounds)| {
+                let top = (bounds.y + bounds.height).min(pane.y + pane.height);
+                bounds.y = bounds.y.max(pane.y);
+                bounds.height = top - bounds.y;
+                TooltipTarget {
+                    tooltip: self.entries[index].tooltip.clone(),
+                    bounds,
+                }
+            })
+            .collect()
+    }
+
+    pub(super) fn draw_separators(
+        &self,
+        list: &mut DrawList,
+        pane: Bounds,
+        scroll: &SettingsScroll,
+        s: f32,
+    ) {
+        let [x, y] = self.origin(pane, scroll, s);
+        list.color = Pal::ACCENT;
+        for offset in &self.separators {
+            list.rect(
+                x,
+                y - offset - 3.0 * s,
+                self.cols as f32 * 48.0 * s,
+                3.0 * s,
+            );
+        }
+    }
+
+    pub(super) fn draw(&self, list: &mut DrawList, index: usize, bounds: Bounds, s: f32) {
+        let icon = &self.entries[index];
+        let cx = bounds.x + bounds.width / 2.0;
+        let cy = bounds.y + bounds.height / 2.0;
+        list.color = WHITE;
+        if let Some(region) = &icon.region {
+            let fit = 32.0 * s / region.width.max(region.height);
+            list.sprite(
+                &region.name,
+                cx,
+                cy,
+                region.width * fit,
+                region.height * fit,
+                0.0,
+            );
+        } else {
+            icon_draw::centered(list, icon.value.chars().next().unwrap(), [cx, cy]);
+        }
+    }
+}

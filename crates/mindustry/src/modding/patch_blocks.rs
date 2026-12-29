@@ -42,13 +42,16 @@ pub(crate) fn with_field<R>(
                 .ok_or("MassDriver's canonical CombatWorld bullet has not been registered")?,
         ));
     }
-    if let Some(definition) = world.environment.definitions.get(&object_id).cloned() {
-        let mut definition = definition.borrow_mut();
-        if let Some(floor) = definition.floor_mut() {
-            return operation(floor.block_field(world.blocks.resolve_mut(reference), name)?);
-        }
-    }
     let canonical = world.blocks.resolve_mut(reference);
+    if let Some(definition) = world.environment.definitions.get(&object_id) {
+        return operation(definition.borrow_mut().block_field(canonical, name)?);
+    }
+    if let Some(definition) = world.payloads.definitions.get(&object_id) {
+        return operation(definition.borrow_mut().block_field(canonical, name)?);
+    }
+    if let Some(definition) = world.cargo.definitions.get(&object_id) {
+        return operation(definition.borrow_mut().block_field(canonical, name)?);
+    }
     if name == "clickSound"
         && let Some(switch) = &mut canonical.switch
     {

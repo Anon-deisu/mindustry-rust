@@ -46,6 +46,10 @@ pub struct ConsoleFragment {
 }
 
 impl ConsoleFragment {
+    pub fn field_contains(&self, [x, y]: [f32; 2]) -> bool {
+        self.open && self.field.bounds.contains(x, y)
+    }
+
     pub fn focused_text_field_id(&self) -> Option<u64> {
         self.field.focused().then(|| self.field.instance_id())
     }

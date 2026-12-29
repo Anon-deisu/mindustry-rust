@@ -65,6 +65,8 @@ fn resolve_root_with_ds_store_cleanup(
 }
 
 pub fn files_recursive(directory: &Path) -> io::Result<Vec<PathBuf>> {
+    // Fi.findAll follows Fi.walk. Preserve traversal order for duplicate
+    // filenames; Mods.loadContent sorts only by the file's own name.
     let mut files = Vec::new();
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
@@ -74,7 +76,6 @@ pub fn files_recursive(directory: &Path) -> io::Result<Vec<PathBuf>> {
             files.push(entry.path());
         }
     }
-    files.sort();
     Ok(files)
 }
 

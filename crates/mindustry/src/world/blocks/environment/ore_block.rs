@@ -49,6 +49,14 @@ impl OreBlock {
         block.map_color = color;
     }
 
+    pub(crate) fn load_wall_ore_suffix(&mut self, bundle: &Bundle) {
+        // Core.bundle.get("wallore") uses the missing-key label on an empty server bundle.
+        bundle
+            .get("wallore")
+            .unwrap_or("???wallore???")
+            .clone_into(&mut self.wall_ore_suffix);
+    }
+
     fn ore_name(&self, item_name: &str) -> String {
         if self.overlay.floor.wall_ore {
             format!("{item_name} {}", self.wall_ore_suffix)
@@ -77,15 +85,14 @@ impl World {
     /// OreBlock.setup uses the item's localized name, not block.<name>.name.
     /// Reapply that override after generic bundle loading, including mod items.
     pub fn refresh_ore_names(&mut self, bundle: Option<&Bundle>) {
-        let suffix = bundle.and_then(|bundle| bundle.get("wallore"));
         self.blocks.for_each_active_mut(|block| {
             if block.kind == BlockKind::OreBlock
                 && let Some(id) = block.item_drop
             {
                 let definition = &self.environment.definitions[&block.object_id()];
                 if let EnvironmentBlock::OreBlock(ore) = &mut *definition.borrow_mut() {
-                    if let Some(suffix) = suffix {
-                        suffix.clone_into(&mut ore.wall_ore_suffix);
+                    if let Some(bundle) = bundle {
+                        ore.load_wall_ore_suffix(bundle);
                     }
                     block.localized_name = ore.ore_name(&self.items[id as usize].localized_name);
                 }

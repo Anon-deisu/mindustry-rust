@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/entities/comp/BuilderComp.java
-use super::unit_comp::Unit;
+use super::unit_comp::{Unit, UnitEvent};
 use crate::{
     core::World,
     entities::units::{BuildPlan, BuildPlanRef},
@@ -282,18 +282,23 @@ impl Unit {
             self.last_active_plan = Some(current_handle.clone());
             let mut current = current_handle.borrow_mut();
             let tile = world.tile(current.x, current.y).unwrap();
+            let tile_reference = tile.object_ref();
+            let tile_block = world.resolve_block(&tile.block);
             self.build_alpha = 1.0;
             if current.breaking {
-                self.last_build_size = world.resolve_block(&tile.block).size;
+                self.last_build_size = tile_block.size;
             }
-            if !self.within(tile.worldx(), tile.worldy(), range) {
+            let (tile_x, tile_y) = (tile.drawx(tile_block), tile.drawy(tile_block));
+            if !self.within(tile_x, tile_y, range) {
                 continue;
             }
             if !headless {
-                self.builder_events.push(BuilderEvent::BuildSound {
-                    x: tile.worldx(),
-                    y: tile.worldy(),
+                self.events.push(UnitEvent::SoundLoop {
+                    name: "loopBuild".into(),
+                    x: tile_x,
+                    y: tile_y,
                     volume: 1.3,
+                    pitch: 1.0,
                 });
             }
             let allow = current.block.as_ref().is_some_and(|reference| {
@@ -468,22 +473,27 @@ impl Unit {
                 self.plans.pop_front();
                 continue;
             }
-            let Some(id) = world
-                .build(current.x, current.y)
-                .map(|build| build.id)
-                .filter(|id| world.construction.states.contains_key(id))
-            else {
-                continue;
+            let construction_id = |world: &World| {
+                world
+                    .resolve_tile(&tile_reference)
+                    .build_id()
+                    .filter(|id| world.construction.states.contains_key(id))
             };
-            if !current.initialized {
-                self.builder_events.push(BuilderEvent::Selected {
-                    tile: world.buildings[&id].tile,
-                    team: self.team,
-                    unit: self.id,
-                    breaking: current.breaking,
-                });
+            if !current.initialized && construction_id(world).is_some() {
+                let mut event = crate::game::event_type::BuildSelectEvent::new(
+                    tile_reference.clone(),
+                    self.team,
+                    self.unit_ref(),
+                    current.breaking,
+                );
+                drop(current);
+                frame.fire_combat_event(world, units, combat, &mut event, Some(self), None, None)?;
+                current = current_handle.borrow_mut();
                 current.initialized = true;
             }
+            let Some(id) = construction_id(world) else {
+                continue;
+            };
             let build_cost = world.construction.states[&id].build_cost;
             let bs = 1.0 / build_cost
                 * definition.build_speed
@@ -569,21 +579,6 @@ impl Unit {
         Ok(())
     }
 }
-#[derive(Clone, Debug)]
-pub enum BuilderEvent {
-    Selected {
-        tile: crate::TilePosition,
-        team: crate::TeamId,
-        unit: crate::EntityId,
-        breaking: bool,
-    },
-    BuildSound {
-        x: f32,
-        y: f32,
-        volume: f32,
-    },
-}
-
 impl Unit {
     pub fn draw_building_beam(
         &self,

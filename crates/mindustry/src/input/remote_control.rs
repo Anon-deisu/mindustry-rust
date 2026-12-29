@@ -570,7 +570,7 @@ pub fn unit_clear(
                 // Unit.controller(player) assigns the new controller before
                 // calling Player.unit; Player.unit must not save its old AI command.
                 created.unit.controller =
-                    crate::entities::units::UnitControllerKind::Player(player.id());
+                    crate::entities::units::UnitControllerKind::Player(player.clone());
                 let reference = created.unit.unit_ref();
                 drop(created.controller);
                 units.retain_removed_with_controller(created.unit, None);

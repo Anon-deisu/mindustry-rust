@@ -9,7 +9,7 @@ use crate::{
         util::Time,
     },
     core::World,
-    entities::units::BuildPlan,
+    entities::{UnitWorld, units::BuildPlan},
     game::{Schematic, SchematicHandle},
     graphics::{
         DrawList, Lod, Viewport,
@@ -71,6 +71,7 @@ impl SchematicRenderer {
     pub fn prepare(
         schematic: &Schematic,
         world: &World,
+        units: &UnitWorld,
         regions: &dyn RegionSource,
         options: PlanRenderOptions,
         texture_namespace: &str,
@@ -121,7 +122,7 @@ impl SchematicRenderer {
             )
             .translate(TILE_SIZE * 1.5, TILE_SIZE * 1.5);
         draw.push_transform(transform);
-        let mut renderer = PlanRenderer::new(world, regions, options, texture_namespace);
+        let mut renderer = PlanRenderer::new(world, units, regions, options, texture_namespace);
         let plan_refs: Vec<_> = plans.iter().collect();
         for plan in &plans {
             renderer.draw_plan_region(plan, &plan_refs, &mut draw);
@@ -159,6 +160,7 @@ impl RegionSource for PlanRegions<'_> {
 
 pub struct PlanRenderer<'a> {
     pub world: &'a World,
+    units: &'a UnitWorld,
     pub regions: PlanRegions<'a>,
     pub options: PlanRenderOptions,
     pub textures: Vec<PlanTexture>,
@@ -167,12 +169,14 @@ pub struct PlanRenderer<'a> {
 impl<'a> PlanRenderer<'a> {
     pub fn new(
         world: &'a World,
+        units: &'a UnitWorld,
         regions: &'a dyn RegionSource,
         options: PlanRenderOptions,
         texture_namespace: &'a str,
     ) -> Self {
         Self {
             world,
+            units,
             regions: PlanRegions(regions),
             options,
             textures: Vec::new(),
@@ -295,7 +299,7 @@ impl<'a> PlanRenderer<'a> {
                 .draw_plan_region(world, plan, plans, team, regions, draw)
             || world
                 .defense
-                .draw_plan_region(world, plan, plans, team, regions, draw)
+                .draw_plan_region(world, self.units, plan, plans, team, regions, draw)
             || world.environment.draw_plan_region(
                 world,
                 plan,

@@ -12,8 +12,15 @@
 // Source: Arc/arc-core/src/arc/scene/ui/layout/WrapTable.java
 // Source: Arc/arc-core/src/arc/scene/ui/layout/Stack.java
 // Source: Arc/arc-core/src/arc/scene/ui/ButtonGroup.java
+// Source: Arc/arc-core/src/arc/scene/ui/Slider.java
+// Source: Arc/arc-core/src/arc/scene/ui/ProgressBar.java
+use super::bundle::java_whitespace;
 use crate::{
-    arc::util::strings::parse_float,
+    arc::{
+        math::Mathf,
+        structs::ObjectMap,
+        util::{floating_decimal::float_to_java_string, strings::parse_float},
+    },
     io::{
         data::{Reads, Writes},
         type_io,
@@ -409,11 +416,31 @@ pub enum MenuValue {
     Bool(bool),
     String(String),
 }
+impl fmt::Display for MenuValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Float(value) => f.write_str(&float_to_java_string(*value)),
+            Self::Bool(value) => write!(f, "{value}"),
+            Self::String(value) => f.write_str(value),
+        }
+    }
+}
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MenuResult {
     pub token: i64,
     pub result: Option<String>,
-    pub values: BTreeMap<String, MenuValue>,
+    pub values: ObjectMap<String, MenuValue>,
+}
+impl fmt::Display for MenuResult {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "MenuResult{{token={}, result='{}', values={}}}",
+            self.token,
+            self.result.as_deref().unwrap_or("null"),
+            self.values
+        )
+    }
 }
 impl MenuResult {
     pub const MAX_RESULT_LEN: usize = 500;
@@ -433,19 +460,19 @@ impl MenuResult {
         self.result.as_deref() == value
     }
     pub fn get_string(&self, id: &str) -> Option<&str> {
-        match self.values.get(id) {
+        match self.values.get(&id.to_owned()) {
             Some(MenuValue::String(v)) => Some(v),
             _ => None,
         }
     }
     pub fn get_float(&self, id: &str, default: f32) -> f32 {
-        match self.values.get(id) {
+        match self.values.get(&id.to_owned()) {
             Some(MenuValue::Float(v)) => *v,
             _ => default,
         }
     }
     pub fn get_bool(&self, id: &str, default: bool) -> bool {
-        match self.values.get(id) {
+        match self.values.get(&id.to_owned()) {
             Some(MenuValue::Bool(v)) => *v,
             _ => default,
         }
@@ -457,18 +484,22 @@ impl MenuResult {
         for (key, value) in self.values.iter().take(Self::MAX_TOTAL_VALUES) {
             output.write_utf(key)?;
             match value {
-                MenuValue::Float(v) => {
+                Some(MenuValue::Float(v)) => {
                     output.write_u8(0)?;
                     output.write_f32(*v)?;
                 }
-                MenuValue::Bool(v) => {
+                Some(MenuValue::Bool(v)) => {
                     output.write_u8(1)?;
                     output.write_bool(*v)?;
                 }
-                MenuValue::String(v) => {
+                Some(MenuValue::String(v)) => {
                     output.write_u8(2)?;
                     output.write_utf(v)?;
                 }
+                None => return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Unknown object type: null",
+                )),
             }
         }
         Ok(())
@@ -491,7 +522,7 @@ impl MenuResult {
                 format!("UI result entry count exceeds max entries: {entries}"),
             ));
         }
-        let mut values = BTreeMap::new();
+        let mut values = ObjectMap::new();
         for _ in 0..entries {
             if remaining <= 0 {
                 return Err(long_strings());
@@ -580,7 +611,7 @@ impl DslParser {
     fn whitespace(&mut self) {
         loop {
             match self.peek() {
-                Some(ch) if ch.is_whitespace() => self.position += 1,
+                Some(ch) if java_whitespace(ch) => self.position += 1,
                 Some('/') if self.source.get(self.position + 1) == Some(&'/') => {
                     while self.peek().is_some_and(|ch| ch != '\n') {
                         self.position += 1;
@@ -594,7 +625,7 @@ impl DslParser {
         let start = self.position;
         while self
             .peek()
-            .is_some_and(|ch| !ch.is_whitespace() && !matches!(ch, '{' | '}' | ':'))
+            .is_some_and(|ch| !java_whitespace(ch) && !matches!(ch, '{' | '}' | ':'))
         {
             self.position += 1;
         }
@@ -796,14 +827,8 @@ fn format_value(value: &EntryValue) -> String {
         EntryValue::Float(value) => {
             if *value == (*value as i64) as f32 {
                 (*value as i64).to_string()
-            } else if value.is_infinite() {
-                if value.is_sign_positive() {
-                    "Infinity".into()
-                } else {
-                    "-Infinity".into()
-                }
             } else {
-                value.to_string()
+                float_to_java_string(*value)
             }
         }
         EntryValue::String(value) => {
@@ -813,7 +838,7 @@ fn format_value(value: &EntryValue) -> String {
                 || value.starts_with("//")
                 || value
                     .chars()
-                    .any(|ch| ch.is_whitespace() || matches!(ch, '{' | '}' | ':' | '"' | '\\'));
+                    .any(|ch| java_whitespace(ch) || matches!(ch, '{' | '}' | ':' | '"' | '\\'));
             if quoted {
                 format!(
                     "\"{}\"",
@@ -841,7 +866,7 @@ use crate::{
     graphics::draw::{DrawList, FontKind, RegionSource, TextureRegion, align},
     ui::{
         Bundle, Styles, UiInput,
-        element::{Bounds, TextMetrics, WHITE, rgba},
+        element::{Bounds, TextMetrics, WHITE},
         fonts::icon_code,
         styles::Drawable,
     },
@@ -861,6 +886,7 @@ struct DrawableSize {
 }
 fn drawable_size(drawable: &Drawable, atlas: &impl MenuAssetSource, scale: f32) -> DrawableSize {
     match drawable {
+        Drawable::Actor(_, image) => drawable_size(image, atlas, scale),
         Drawable::Atlas(name) | Drawable::Tinted(name, _) => {
             let region = atlas.region(name);
             DrawableSize {
@@ -901,36 +927,35 @@ impl MenuImage {
         }
     }
     fn draw(&self, list: &mut DrawList, b: Bounds, s: f32, scaling: &str) {
-        match self {
-            Self::Icon {
-                character, font, ..
-            } => list.glyph_drawable(*character, *font, b.rect()),
-            Self::Region(region) => {
-                let (w, h) = match scaling {
-                    "stretch" => (b.width, b.height),
-                    "stretchX" => (b.width, region.height * s),
-                    "stretchY" => (region.width * s, b.height),
-                    "none" => (region.width * s, region.height * s),
-                    mode @ ("fit" | "fill" | "fillX" | "fillY" | "bounded") => {
-                        let x = b.width / region.width;
-                        let y = b.height / region.height;
-                        let factor = match mode {
-                            "fill" => x.max(y),
-                            "fillX" => x,
-                            "fillY" => y,
-                            "bounded" => x.min(y).min(s),
-                            _ => x.min(y),
-                        };
-                        (region.width * factor, region.height * factor)
-                    }
-                    _ => (b.width, b.height),
+        let [width, height] = self.size(s);
+        let (w, h) = match scaling {
+            "stretchX" => (b.width, height),
+            "stretchY" => (width, b.height),
+            "none" => (width, height),
+            mode @ ("fit" | "fill" | "fillX" | "fillY" | "bounded") => {
+                let x = b.width / width;
+                let y = b.height / height;
+                let factor = match mode {
+                    "fill" => x.max(y),
+                    "fillX" => x,
+                    "fillY" => y,
+                    "bounded" => x.min(y).min(1.0),
+                    _ => x.min(y),
                 };
-                list.nine_patch(
-                    &region.name,
-                    [b.x + (b.width - w) / 2.0, b.y + (b.height - h) / 2.0, w, h],
-                    s,
-                );
+                (width * factor, height * factor)
             }
+            _ => (b.width, b.height),
+        };
+        // Image.layout truncates the local centering offset to integer pixels.
+        let area = [
+            b.x + ((b.width - w) / 2.0).trunc(),
+            b.y + ((b.height - h) / 2.0).trunc(),
+            w,
+            h,
+        ];
+        match self {
+            Self::Icon { character, font, .. } => list.glyph_drawable(*character, *font, area),
+            Self::Region(region) => list.nine_patch(&region.name, area, s),
         }
     }
 }
@@ -1096,6 +1121,12 @@ impl CellLayout {
     }
 }
 
+fn slider_value(value: f32, min: f32, max: f32, step: f32) -> f32 {
+    // ProgressBar.setValue: Math.round(float) quantizes before clamping.
+    let steps = (f64::from(value / step) + 0.5).floor() as i32;
+    Mathf::clamp_range(steps as f32 * step, min, max)
+}
+
 #[derive(Clone, Debug)]
 struct TreeElement {
     kind: UiKey,
@@ -1126,6 +1157,25 @@ struct TreeElement {
     background_padding: [f32; 4],
 }
 impl TreeElement {
+    fn slider_knob(&self, pressed: bool, over: bool) -> &'static str {
+        if pressed && self.style_sizes.contains_key("knobDown") {
+            "knobDown"
+        } else if over && self.style_sizes.contains_key("knobOver") {
+            "knobOver"
+        } else {
+            "knob"
+        }
+    }
+    fn slider_label(&self, bundle: &Bundle) -> String {
+        let value = crate::arc::util::strings::auto_fixed(self.slider, 2);
+        if let Some(key) = self.text.strip_prefix('@') {
+            bundle.format(key, &[&value])
+        } else if self.properties.string(UiKey::Text).is_some() {
+            format!("{}: {value}", self.text)
+        } else {
+            value
+        }
+    }
     fn drawable_size(&self, key: &str) -> DrawableSize {
         self.style_sizes.get(key).copied().unwrap_or_default()
     }
@@ -1157,7 +1207,7 @@ impl TreeElement {
 }
 #[derive(Default)]
 struct BuildContext {
-    ids: BTreeMap<String, usize>,
+    ids: ObjectMap<String, usize>,
     groups: BTreeMap<String, Vec<usize>>,
 }
 
@@ -1182,7 +1232,6 @@ impl StreamImages {
 pub struct UiTree {
     nodes: Vec<TreeElement>,
     contexts: Vec<BuildContext>,
-    pub id_to_element: BTreeMap<String, usize>,
     pub images: BTreeMap<String, Vec<usize>>,
     pub streamed_images: StreamImages,
     viewport: [f32; 2],
@@ -1194,11 +1243,10 @@ pub struct UiTree {
     root: usize,
 }
 impl UiTree {
-    pub fn new(builder: &NodeBuilder, viewport: [f32; 2], scale: f32) -> Self {
+    pub fn new(builder: &NodeBuilder, viewport: [f32; 2], scale: f32) -> io::Result<Self> {
         let mut tree = Self {
             nodes: Vec::new(),
             contexts: vec![BuildContext::default()],
-            id_to_element: BTreeMap::new(),
             images: BTreeMap::new(),
             streamed_images: StreamImages::default(),
             viewport,
@@ -1209,9 +1257,9 @@ impl UiTree {
             scroll_drag: None,
             root: 0,
         };
-        tree.root = tree.make_node(UiKey::Table, &NodeBuilder::table(), 0, false);
-        tree.build_into(tree.root, &builder.entries, 0);
-        tree
+        tree.root = tree.make_node(UiKey::Table, &NodeBuilder::table(), 0)?;
+        tree.build_into(tree.root, &builder.entries, 0)?;
+        Ok(tree)
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.viewport = [width, height];
@@ -1223,14 +1271,18 @@ impl UiTree {
         self.scale = scale;
     }
     fn condition(&self, condition: &str) -> bool {
-        let condition = condition.trim();
+        let condition = condition.trim_matches(|ch| ch <= ' ');
         if condition == "portrait" {
             return self.viewport[0] < self.viewport[1];
         }
         if condition == "landscape" {
             return self.viewport[0] >= self.viewport[1];
         }
-        let values: Vec<_> = condition.split_whitespace().collect();
+        // String.split("\\s+") uses the Java regex ASCII space class, not Character.isWhitespace.
+        let values: Vec<_> = condition
+            .split(|ch| matches!(ch, '\t'..='\r' | ' '))
+            .filter(|value| !value.is_empty())
+            .collect();
         if values.len() != 3 {
             return true;
         }
@@ -1251,26 +1303,31 @@ impl UiTree {
             _ => true,
         }
     }
-    fn make_node(
-        &mut self,
-        kind: UiKey,
-        node: &NodeBuilder,
-        context: usize,
-        in_stack: bool,
-    ) -> usize {
+    fn make_node(&mut self, kind: UiKey, node: &NodeBuilder, context: usize) -> io::Result<usize> {
         let index = self.nodes.len();
         let text = node.string(UiKey::Text).unwrap_or("").to_owned();
         let minimum = node.number(UiKey::Min).unwrap_or(0.0);
         let maximum = node.number(UiKey::Max).unwrap_or(1.0);
         let step = node.number(UiKey::Step).unwrap_or(0.1);
-        if kind == UiKey::Slider {
-            assert!(minimum <= maximum, "min must be <= max");
-            assert!(step > 0.0, "stepSize must be > 0");
-        }
         let slider = if kind == UiKey::Slider {
-            node.number(UiKey::DefaultValue).map_or(minimum, |value| {
-                (((value / step + 0.5).floor() as i32) as f32 * step).clamp(minimum, maximum)
-            })
+            if minimum > maximum {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "max must be > min. min,max: {}, {}",
+                        float_to_java_string(minimum),
+                        float_to_java_string(maximum)
+                    ),
+                ));
+            }
+            if step <= 0.0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("stepSize must be > 0: {}", float_to_java_string(step)),
+                ));
+            }
+            node.number(UiKey::DefaultValue)
+                .map_or(minimum, |value| slider_value(value, minimum, maximum, step))
         } else {
             0.0
         };
@@ -1297,7 +1354,7 @@ impl UiTree {
             field: None,
             text,
             checked: node.boolean(UiKey::Checked, false),
-            disabled: !in_stack && node.boolean(UiKey::Disabled, false),
+            disabled: false,
             slider,
             group: node.string(UiKey::Group).map(str::to_owned),
             image_name: image_name.clone(),
@@ -1327,7 +1384,7 @@ impl UiTree {
         }
         match kind {
             UiKey::Table | UiKey::Pane | UiKey::ButtonTable => {
-                self.build_into(index, &node.entries, context)
+                self.build_into(index, &node.entries, context)?
             }
             UiKey::Stack => {
                 for entry in &node.entries {
@@ -1343,7 +1400,7 @@ impl UiTree {
                         {
                             continue;
                         }
-                        let nested = self.make_node(entry.key, child, context, true);
+                        let nested = self.make_node(entry.key, child, context)?;
                         self.nodes[index].children.push(nested);
                         self.register_id(nested, child, context);
                     }
@@ -1354,7 +1411,7 @@ impl UiTree {
         if kind == UiKey::ButtonTable {
             self.wire_group(index, node);
         }
-        index
+        Ok(index)
     }
     fn wire_group(&mut self, index: usize, node: &NodeBuilder) {
         if let Some(group) = node.string(UiKey::Group) {
@@ -1373,11 +1430,10 @@ impl UiTree {
     }
     fn register_id(&mut self, index: usize, node: &NodeBuilder, context: usize) {
         if let Some(name) = node.string(UiKey::Id) {
-            self.id_to_element.insert(name.into(), index);
             self.contexts[context].ids.insert(name.into(), index);
         }
     }
-    fn build_into(&mut self, parent: usize, entries: &[Entry], context: usize) {
+    fn build_into(&mut self, parent: usize, entries: &[Entry], context: usize) -> io::Result<()> {
         let mut defaults = Vec::new();
         let mut row = 0;
         for entry in entries {
@@ -1399,12 +1455,27 @@ impl UiTree {
                 if !entry.key.is_node() {
                     continue;
                 }
-                let index = self.make_node(entry.key, node, context, false);
+                let index = self.make_node(entry.key, node, context)?;
                 let mut cell = CellLayout::default();
                 cell.row = row;
+                if parent == self.root {
+                    // Arc Dialog.cont.defaults().pad(3), before any DSL defaults.
+                    cell.pad = [3.0; 4];
+                }
                 for prop in defaults.iter().chain(node.entries.iter()) {
                     cell.apply(prop);
-                    if prop.key == UiKey::Disabled && prop.value == EntryValue::Bool(true) {
+                    // Only a cell's Disableable child is changed. A slider's outer Stack is not one.
+                    if prop.key == UiKey::Disabled
+                        && prop.value == EntryValue::Bool(true)
+                        && matches!(
+                            entry.key,
+                            UiKey::Button
+                                | UiKey::ImageButton
+                                | UiKey::ButtonTable
+                                | UiKey::Check
+                                | UiKey::Field
+                        )
+                    {
                         self.nodes[index].disabled = true;
                     }
                     if prop.key == UiKey::Color {
@@ -1426,16 +1497,17 @@ impl UiTree {
                 self.nodes[parent].prepared = false;
             }
         }
+        Ok(())
     }
-    pub fn update_table(&mut self, table_id: &str, builder: &NodeBuilder) -> bool {
-        let Some(index) = self.id_to_element.get(table_id).copied() else {
-            return false;
+    pub fn update_table(&mut self, table_id: &str, builder: &NodeBuilder) -> io::Result<bool> {
+        let Some(index) = self.contexts[0].ids.get(&table_id.to_owned()).copied() else {
+            return Ok(false);
         };
         if !matches!(
             self.nodes[index].kind,
             UiKey::Table | UiKey::Pane | UiKey::ButtonTable
         ) {
-            return false;
+            return Ok(false);
         }
         self.nodes[index].children.clear();
         // Table.clear detaches focused fields and cancels pointer focus on the old children.
@@ -1447,8 +1519,12 @@ impl UiTree {
         self.scroll_drag = self.scroll_drag.filter(|(id, ..)| attached.contains(id));
         let context = self.contexts.len();
         self.contexts.push(BuildContext::default());
-        self.build_into(index, &builder.entries, context);
-        true
+        self.build_into(index, &builder.entries, context)?;
+        // Menus.menuBuilderUpdate merges into the map captured by the original listeners.
+        // Buttons in the replacement subtree still capture only their own build context.
+        let (original, replacement) = self.contexts.split_at_mut(context);
+        original[0].ids.put_all(&replacement[0].ids);
+        Ok(true)
     }
     pub fn texture_streamed(&mut self, name: &str, atlas: &impl RegionSource) {
         if let Some(images) = self.images.get(name) {
@@ -1473,7 +1549,8 @@ impl UiTree {
             if !element.prepared {
                 let (default, kind) = match element.kind {
                     UiKey::Label => ("defaultLabel", "LabelStyle"),
-                    UiKey::Button | UiKey::ButtonTable => ("defaultt", "TextButtonStyle"),
+                    UiKey::Button => ("defaultt", "TextButtonStyle"),
+                    UiKey::ButtonTable => ("defaultb", "TextButtonStyle"),
                     UiKey::ImageButton => ("defaulti", "ImageButtonStyle"),
                     UiKey::Field => ("defaultField", "TextFieldStyle"),
                     UiKey::Check => ("defaultCheck", "CheckBoxStyle"),
@@ -1494,15 +1571,20 @@ impl UiTree {
                 element.style_applied = applied_style.is_some();
                 element.style = applied_style.unwrap_or(default).into();
                 if element.kind == UiKey::Field {
-                    let field = element.field.get_or_insert_with(|| {
-                        Box::new(TextField::new(&element.text, metrics))
-                    });
+                    let field = element
+                        .field
+                        .get_or_insert_with(|| Box::new(TextField::new(&element.text, metrics)));
                     field.scale = self.scale;
-                    field.style = TextFieldStyle::from_style(styles.get(&element.style), atlas, self.scale);
+                    field.style =
+                        TextFieldStyle::from_style(styles.get(&element.style), atlas, self.scale);
                     field.disabled = element.disabled;
-                    field.max_length = element.properties.number(UiKey::MaxLength)
+                    field.max_length = element
+                        .properties
+                        .number(UiKey::MaxLength)
                         .map_or(1000, |length| (length as usize).min(1000));
-                    field.message_text = element.properties.string(UiKey::Hint)
+                    field.message_text = element
+                        .properties
+                        .string(UiKey::Hint)
                         .map(|hint| bundle.resolve(hint).to_owned());
                     field.prepare(metrics);
                 }
@@ -1556,7 +1638,7 @@ impl UiTree {
         let s = self.scale;
         let font = self.font(index, styles);
         let text = bundle.resolve(&node.text);
-        let line = metrics.line_height(font, s);
+        let line = metrics.wrapped_height(text, font, s, f32::INFINITY);
         let width = metrics.width(text, font, s);
         let mut size = match node.kind {
             UiKey::Table if node.properties.boolean(UiKey::Wrap, false) => {
@@ -1626,7 +1708,7 @@ impl UiTree {
             }
             UiKey::Field => {
                 let field = node.field.as_ref().unwrap();
-                [field.pref_width() * s, field.pref_height()]
+                [field.pref_width(), field.pref_height()]
             }
             UiKey::Check => {
                 let image = node.drawable_size("checkboxOff");
@@ -1636,9 +1718,22 @@ impl UiTree {
                 ]
             }
             UiKey::Slider => {
-                let knob = node.drawable_size("knob");
+                let knob = node.drawable_size(
+                    node.slider_knob(self.pressed == Some(index), self.inside(index)),
+                );
                 let background = node.drawable_size("background");
-                [140.0 * s, knob.min[1].max(background.min[1]) * s]
+                let label = node.slider_label(bundle);
+                let font = FontKind::Outline;
+                // The Arc slider returns an unscaled 140; Stack takes the max of both children.
+                [
+                    140.0_f32.max(metrics.width(&label, font, s)),
+                    (knob.min[1].max(background.min[1]) * s).max(metrics.wrapped_height(
+                        &label,
+                        font,
+                        s,
+                        f32::INFINITY,
+                    )),
+                ]
             }
             _ => [0.0; 2],
         };
@@ -2030,12 +2125,16 @@ impl UiTree {
     fn result(&self, index: usize, result: String) -> io::Result<MenuResult> {
         let mut response = MenuResult::new(Some(result));
         let context = &self.contexts[self.nodes[index].context];
-        for (id, &element) in &context.ids {
-            let node = &self.nodes[element];
+        for (id, element) in &context.ids {
+            let node = &self.nodes[*element.unwrap()];
             let value = match node.kind {
                 UiKey::Slider => Some(MenuValue::Float(node.slider)),
                 UiKey::Field => Some(MenuValue::String(
-                    node.field.as_ref().unwrap().text().map_err(io::Error::other)?,
+                    node.field
+                        .as_ref()
+                        .unwrap()
+                        .text()
+                        .map_err(io::Error::other)?,
                 )),
                 UiKey::Check => Some(MenuValue::Bool(node.checked)),
                 UiKey::Button | UiKey::ImageButton | UiKey::ButtonTable if node.checkable_style => {
@@ -2091,6 +2190,7 @@ impl UiTree {
         (self.nodes[index].kind == UiKey::Pane && self.inside(index)).then_some(index)
     }
     fn slider_at_pointer(&mut self, index: usize) {
+        let over = self.inside(index);
         let node = &mut self.nodes[index];
         let b = node.bounds;
         let s = self.scale;
@@ -2098,20 +2198,24 @@ impl UiTree {
         let max = node.properties.number(UiKey::Max).unwrap_or(1.0);
         let step = node.properties.number(UiKey::Step).unwrap_or(0.1);
         let background = node.drawable_size("background");
-        let knob = node.drawable_size("knob");
-        let fraction = ((self.pointer[0] - b.x - (background.pad[0] + knob.min[0] / 2.0) * s)
-            / (b.width - (background.pad[0] + background.pad[1] + knob.min[0]) * s))
-            .clamp(0.0, 1.0);
-        node.slider = ((((min + (max - min) * fraction) / step + 0.5).floor() as i32) as f32
-            * step)
-            .clamp(min, max);
+        let knob = node.drawable_size(node.slider_knob(self.pressed == Some(index), over));
+        let width = b.width - background.pad[0] * s - background.pad[1] * s;
+        let knob_width = knob.min[0] * s;
+        let position = self.pointer[0] - b.x - background.pad[0] * s - knob_width * 0.5;
+        let fraction = position / (width - knob_width);
+        node.slider = slider_value(min + (max - min) * fraction, min, max, step);
     }
     pub fn focused_text_field_id(&self) -> Option<u64> {
-        self.focused.map(|index| self.nodes[index].field.as_ref().unwrap().instance_id())
+        self.focused
+            .map(|index| self.nodes[index].field.as_ref().unwrap().instance_id())
     }
     pub fn cancel_native_repeat(&mut self, id: u64) {
         if let Some(index) = self.focused {
-            self.nodes[index].field.as_mut().unwrap().cancel_native_repeat(id);
+            self.nodes[index]
+                .field
+                .as_mut()
+                .unwrap()
+                .cancel_native_repeat(id);
         }
     }
     fn focus_field(&mut self, next: Option<usize>) {
@@ -2124,16 +2228,20 @@ impl UiTree {
         }
     }
     fn traverse_fields(&mut self, current: usize, backwards: bool) -> bool {
-        let fields: Vec<_> = self.attached_order().into_iter().filter_map(|id| {
-            let field = self.nodes[id].field.as_ref()?;
-            Some(TextFieldFocusTarget {
-                id,
-                position: [field.bounds.x, field.bounds.y],
-                disabled: field.disabled,
-                visible: true,
-                focus_traversal: field.focus_traversal,
+        let fields: Vec<_> = self
+            .attached_order()
+            .into_iter()
+            .filter_map(|id| {
+                let field = self.nodes[id].field.as_ref()?;
+                Some(TextFieldFocusTarget {
+                    id,
+                    position: [field.bounds.x, field.bounds.y],
+                    disabled: field.disabled,
+                    visible: true,
+                    focus_traversal: field.focus_traversal,
+                })
             })
-        }).collect();
+            .collect();
         let bounds = self.nodes[current].bounds;
         if let Some(next) = next_focus(current, [bounds.x, bounds.y], &fields, backwards) {
             self.focus_field(Some(next));
@@ -2197,20 +2305,31 @@ impl UiTree {
                         self.pressed = None;
                     }
                 }
-                let focused = self.pressed.filter(|&index| self.nodes[index].kind == UiKey::Field);
+                let focused = self
+                    .pressed
+                    .filter(|&index| self.nodes[index].kind == UiKey::Field);
                 self.focus_field(focused);
                 if let Some(index) = focused {
                     let [x, y] = self.pointer;
-                    self.nodes[index].field.as_mut().unwrap()
+                    self.nodes[index]
+                        .field
+                        .as_mut()
+                        .unwrap()
                         .input(&UiInput::PointerMoved { x, y }, metrics);
                 }
-                if let Some(index) = self.pressed.filter(|&index| self.nodes[index].kind == UiKey::Slider) {
+                if let Some(index) = self
+                    .pressed
+                    .filter(|&index| self.nodes[index].kind == UiKey::Slider)
+                {
                     self.slider_at_pointer(index);
                 }
             }
             UiInput::PointerUp => {
                 self.scroll_drag = None;
                 let pressed = self.pressed.take();
+                if let Some(index) = pressed.filter(|&id| self.nodes[id].kind == UiKey::Slider) {
+                    self.slider_at_pointer(index);
+                }
                 if let Some(index) = self.hit(self.root).filter(|i| Some(*i) == pressed) {
                     if matches!(
                         self.nodes[index].kind,
@@ -2234,8 +2353,12 @@ impl UiTree {
                         .clamp(0.0, (node.content_size[1] - node.bounds.height).max(0.0));
                 }
             }
-            UiInput::KeyEnter | UiInput::KeyShiftEnter
-            | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }) => {
+            UiInput::KeyEnter
+            | UiInput::KeyShiftEnter
+            | UiInput::TextField(TextFieldInput::KeyDown {
+                key: TextFieldKey::Enter,
+                ..
+            }) => {
                 if let Some(index) = self.focused {
                     let node = &self.nodes[index];
                     if node.field.as_ref().unwrap().composition.is_none() {
@@ -2281,7 +2404,7 @@ impl UiTree {
         styles: &Styles,
         metrics: &impl TextMetrics,
     ) {
-        self.draw_element(self.root, list, bundle, styles, metrics, WHITE);
+        self.draw_element(self.root, list, bundle, styles, metrics, 1.0);
     }
     fn draw_element(
         &mut self,
@@ -2290,17 +2413,19 @@ impl UiTree {
         bundle: &Bundle,
         styles: &Styles,
         metrics: &impl TextMetrics,
-        parent: Color,
+        parent_alpha: f32,
     ) {
         let node = &self.nodes[index];
         let b = node.bounds;
         let s = self.scale;
         let style = styles.get(&node.style);
         let mut color = node.color;
-        color.r *= parent.r;
-        color.g *= parent.g;
-        color.b *= parent.b;
-        color.a *= parent.a;
+        color.a *= parent_alpha;
+        // Arc Group.drawChildren propagates only alpha. A Table's RGB tints its background.
+        let child_color = Color {
+            a: color.a,
+            ..WHITE
+        };
         let font = self.font(index, styles);
         let text = bundle.resolve(&node.text);
         if let Some(clip) = node.clip {
@@ -2313,6 +2438,9 @@ impl UiTree {
         match node.kind {
             UiKey::Label => {
                 list.color = color;
+                if let Some(font_color) = style.color("fontColor") {
+                    list.color.mul_color(font_color);
+                }
                 let align = node
                     .properties
                     .string(UiKey::LabelAlign)
@@ -2352,16 +2480,16 @@ impl UiTree {
                     node.checked && node.checkable_style,
                     self.inside(index),
                 ) {
-                    drawable.draw(list, b, s, color.a);
+                    drawable.draw_tinted(list, b, s, color, 1.0);
                 }
-                list.color = color;
+                list.color = child_color;
                 if node.kind == UiKey::Button {
                     let pad = node.margin().map(|value| value * s);
                     let icon_width = if node.image.is_some() { 32.0 * s } else { 0.0 };
                     let left = b.x + pad[0];
                     let width = b.width - pad[0] - pad[1] - icon_width;
                     if let Some(image) = &node.image {
-                        list.color = color;
+                        list.color = child_color;
                         image.draw(
                             list,
                             Bounds::new(
@@ -2374,7 +2502,7 @@ impl UiTree {
                             "fit",
                         );
                     }
-                    let mut font_color = color;
+                    let mut font_color = child_color;
                     if let Some(style_color) = button_font_color(
                         style,
                         node.disabled,
@@ -2420,7 +2548,7 @@ impl UiTree {
                             node.checked,
                             over,
                         );
-                        let mut image_color = color;
+                        let mut image_color = child_color;
                         if let Some(tint) = tint {
                             image_color.mul_color(tint);
                         }
@@ -2440,7 +2568,11 @@ impl UiTree {
                 }
             }
             UiKey::Field => {
-                self.nodes[index].field.as_mut().unwrap().draw(list, metrics, color.a);
+                self.nodes[index]
+                    .field
+                    .as_mut()
+                    .unwrap()
+                    .draw(list, metrics, color.a);
             }
             UiKey::Check => {
                 let (image, checkbox) = checkbox_drawable(
@@ -2450,19 +2582,21 @@ impl UiTree {
                     self.inside(index),
                 );
                 let image_size = node.drawable_size(image).min.map(|value| value * s);
+                let label_width = metrics.width(text, font, s);
+                let left = b.x + (b.width - image_size[0] - 4.0 * s - label_width) / 2.0;
                 checkbox.draw_tinted(
                     list,
                     Bounds::new(
-                        b.x,
+                        left,
                         b.y + (b.height - image_size[1]) / 2.0,
                         image_size[0],
                         image_size[1],
                     ),
                     s,
-                    color,
+                    child_color,
                     1.0,
                 );
-                let mut font_color = color;
+                let mut font_color = child_color;
                 if let Some(style_color) = button_font_color(
                     style,
                     node.disabled,
@@ -2475,7 +2609,7 @@ impl UiTree {
                 list.color = font_color;
                 list.text(
                     text,
-                    [b.x + image_size[0] + 4.0 * s, b.y + b.height / 2.0],
+                    [left + image_size[0] + 4.0 * s, b.y + b.height / 2.0],
                     s,
                     0.0,
                     align::LEFT,
@@ -2490,62 +2624,31 @@ impl UiTree {
                 } else {
                     (node.slider - min) / (max - min)
                 };
-                let background_size = node.drawable_size("background");
-                style.drawable("background").unwrap().draw(
+                // Arc draws the horizontal background across the whole element. Its
+                // padding affects input, not the visual travel of the knob.
+                style
+                    .drawable("background")
+                    .unwrap()
+                    .draw(list, b, s, color.a);
+                let knob = node.slider_knob(self.pressed == Some(index), self.inside(index));
+                let [width, height] = node.drawable_size(knob).min.map(|size| size * s);
+                let travel = b.width - width;
+                let position = Mathf::max(0.0, Mathf::min(travel, travel * fraction));
+                let round = |value: f32| (f64::from(value) + 0.5).floor() as i32 as f32;
+                style.drawable(knob).unwrap().draw(
                     list,
                     Bounds::new(
-                        b.x,
-                        b.y + (b.height - background_size.min[1] * s) / 2.0,
-                        b.width,
-                        background_size.min[1] * s,
+                        round(b.x + position),
+                        round(b.y + (b.height - height) / 2.0),
+                        round(width),
+                        round(height),
                     ),
                     s,
                     color.a,
                 );
-                let knob = if self.pressed == Some(index) {
-                    "knobDown"
-                } else if self.inside(index) {
-                    "knobOver"
-                } else {
-                    "knob"
-                };
-                let knob_size = node
-                    .style_sizes
-                    .get(knob)
-                    .copied()
-                    .unwrap_or_else(|| node.drawable_size("knob"));
-                style
-                    .drawable(knob)
-                    .or_else(|| style.drawable("knob"))
-                    .unwrap()
-                    .draw(
-                        list,
-                        Bounds::new(
-                            b.x + background_size.pad[0] * s
-                                + fraction
-                                    * (b.width
-                                        - (background_size.pad[0]
-                                            + background_size.pad[1]
-                                            + knob_size.min[0])
-                                            * s),
-                            b.y + (b.height - knob_size.min[1] * s) / 2.0,
-                            knob_size.min[0] * s,
-                            knob_size.min[1] * s,
-                        ),
-                        s,
-                        color.a,
-                    );
-                let value = crate::arc::util::strings::auto_fixed(node.slider, 2);
-                let label = if let Some(key) = node.text.strip_prefix('@') {
-                    bundle.format(key, &[&value])
-                } else if node.properties.string(UiKey::Text).is_some() {
-                    format!("{}: {value}", node.text)
-                } else {
-                    value
-                };
-                list.color = color;
+                list.color = child_color;
                 list.text(
-                    label,
+                    node.slider_label(bundle),
                     [b.x + b.width / 2.0, b.y + b.height / 2.0],
                     s,
                     0.0,
@@ -2557,7 +2660,7 @@ impl UiTree {
         }
         for child_index in 0..self.nodes[index].children.len() {
             let child = self.nodes[index].children[child_index];
-            self.draw_element(child, list, bundle, styles, metrics, color);
+            self.draw_element(child, list, bundle, styles, metrics, color.a);
         }
         let node = &self.nodes[index];
         if node.kind == UiKey::Pane {
@@ -2715,6 +2818,7 @@ fn image_button_tint(
 #[cfg(test)]
 mod button_tests {
     use super::*;
+    use crate::ui::element::rgba;
 
     fn style(drawables: &[&'static str]) -> crate::ui::styles::Style {
         crate::ui::styles::Style {
@@ -2927,4 +3031,3 @@ fn intersection(a: Bounds, b: Bounds) -> Bounds {
         (a.y + a.height).min(b.y + b.height) - y,
     )
 }
-

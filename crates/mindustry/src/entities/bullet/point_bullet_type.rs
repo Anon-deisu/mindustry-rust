@@ -11,8 +11,9 @@ use crate::{
 };
 use std::io;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct PointUnit {
+    pub reference: crate::entities::UnitRef,
     pub target: BulletTarget,
     pub hitbox: Rect,
     pub hit_size: f32,
@@ -80,16 +81,16 @@ impl PointBulletType {
             let current =
                 Mathf::dst(unit.target.position.x, unit.target.position.y, x, y) - unit.hit_size;
             if result.is_none() || current < distance {
-                result = Some(unit.target);
+                result = Some(unit.reference);
                 distance = current;
             }
         }
         if let Some(target) = result {
-            bullet.collision(&self.base, context, target, x, y)?;
+            bullet.collision(&self.base, context, &target, x, y)?;
         } else if self.collides_tiles {
             if let Some(building) = context.building_at(World::to_tile(x), World::to_tile(y)) {
                 if building.target.team != Some(bullet.team) {
-                    context.building_collision(bullet, building.target.id)?;
+                    context.building_collision(bullet, &building.reference)?;
                     context.hit(bullet, &self.base, x, y)?;
                     bullet.hit = true;
                 }

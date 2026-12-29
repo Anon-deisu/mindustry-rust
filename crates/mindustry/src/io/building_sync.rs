@@ -5,11 +5,9 @@
 //! prefix. The caller owns the snapshot's position/block-ID header and framing.
 use super::{
     building_save::{building_revision, capture_building, read_building_all},
-    entity_save::EntityWriter,
-    map_io::MapEntityContext,
-    save_version::ContentHeader,
+    entity_save::{EntityReader, EntityWriter},
 };
-use crate::{EntityId, content::ContentRegistry, core::World, game::Rules, world::Building};
+use crate::{EntityId, world::Building};
 use std::io::{self, Read, Write};
 
 /// BuildingComp.writeSync delegates to writeAll. StoredBuilding.data is those
@@ -28,13 +26,10 @@ pub fn write_building_sync(
 /// Content mapping and nested payload readers are the same ones used by readAll.
 pub fn read_building_sync(
     input: &mut dyn Read,
-    world: &mut World,
-    registry: &ContentRegistry,
-    header: &ContentHeader,
-    rules: &Rules,
+    reader: &mut EntityReader<'_, '_, '_>,
     id: EntityId,
-    entities: Option<&mut MapEntityContext<'_>>,
 ) -> io::Result<()> {
+    let world = &*reader.world;
     let building = &world.buildings[&id];
     let revision = building_revision(world, building)?;
     // Only Turret and its subclasses override readSync. PointDefenseTurret and
@@ -51,15 +46,13 @@ pub fn read_building_sync(
         None
     };
 
-    read_building_all(
-        input, world, registry, header, rules, id, revision, false, entities,
-    )?;
+    read_building_all(input, reader, id, revision, false)?;
 
     // Source restores these two floating-point turret fields only after readAll
     // returns successfully. Building.rotation is the base integer rotation and
     // is not restored; neither are ammo, health, modules or other synced fields.
     if let Some((rotation, reload_counter)) = old_turret {
-        let turret = world.defense.turrets.states.get_mut(&id).unwrap();
+        let turret = reader.world.defense.turrets.states.get_mut(&id).unwrap();
         turret.rotation = rotation;
         turret.reload_counter = reload_counter;
     }

@@ -3,7 +3,7 @@
 // Source: core/src/mindustry/io/versions/ShortChunkSaveVersion.java
 use super::{
     data::{Reads, Writes},
-    save_file_reader::{map_fallback, write_chunk},
+    save_file_reader::{CustomChunk, map_fallback, read_chunk, skip_chunk, write_chunk},
     type_io,
 };
 use crate::{ContentId, content::ContentRegistry, ctype::ContentType, game::BlockPlan};
@@ -549,25 +549,39 @@ pub fn write_entity_mapping<W: Write>(
     }
     Ok(())
 }
-pub fn read_custom_chunks<R: Read>(input: &mut Reads<R>) -> io::Result<Vec<(String, Vec<u8>)>> {
+pub fn read_custom_chunks<R: Read>(
+    input: &mut Reads<R>,
+    chunks: &mut [(String, Box<dyn CustomChunk>)],
+    logic: &mut crate::core::Logic,
+) -> io::Result<()> {
     let amount = input.read_i32()?;
-    let mut chunks = Vec::new();
     for _ in 0..amount {
         let name = input.read_utf()?;
-        let length = type_io::array_length(input.read_i32()?)?;
-        chunks.push((name, input.read_bytes(length)?));
+        if let Some((_, chunk)) = chunks.iter_mut().find(|(key, _)| *key == name) {
+            read_chunk(input, |input, length| {
+                chunk.read_with_length(input, length, logic)
+            })?;
+        } else {
+            skip_chunk(input)?;
+        }
     }
-    Ok(chunks)
+    Ok(())
 }
 pub fn write_custom_chunks<W: Write>(
     output: &mut Writes<W>,
-    chunks: &[(String, Vec<u8>)],
+    chunks: &mut [(String, Box<dyn CustomChunk>)],
+    logic: &crate::core::Logic,
+    network: bool,
 ) -> io::Result<()> {
-    output.write_i32(chunks.len() as i32)?;
-    for (name, bytes) in chunks {
+    // OrderedMap.select evaluates all predicates before the first write hook.
+    let selected: Vec<_> = chunks
+        .iter_mut()
+        .filter(|(_, chunk)| chunk.should_write(logic) && (!network || chunk.write_net()))
+        .collect();
+    output.write_i32(selected.len() as i32)?;
+    for (name, chunk) in selected {
         output.write_utf(name)?;
-        output.write_i32(bytes.len() as i32)?;
-        output.write_all(bytes)?;
+        write_chunk(output, |output| chunk.write(output, logic))?;
     }
     Ok(())
 }

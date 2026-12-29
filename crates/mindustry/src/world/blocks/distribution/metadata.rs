@@ -219,6 +219,12 @@ impl LogisticsRuntime {
         };
         match &*definition {
             LogisticsBlock::ItemSource(config) => config.set_stats(stats),
+            LogisticsBlock::Core(config) => stats.add(
+                Stat::UNIT_TYPE,
+                StatValue::CoreUnit {
+                    unit: config.unit_type,
+                },
+            ),
             LogisticsBlock::MassDriver(config) => {
                 stats.add_number(
                     Stat::SHOOT_RANGE,

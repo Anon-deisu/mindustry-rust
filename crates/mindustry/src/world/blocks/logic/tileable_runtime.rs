@@ -1,4 +1,5 @@
-// Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/TileableLogicDisplay.java
+// Source: core/src/mindustry/world/blocks/logic/TileableLogicDisplay.java
+// Source: core/src/mindustry/world/blocks/payloads/BuildPayload.java
 use super::{
     runtime::{LogicRuntime, LogicState},
     tileable_logic_display::MergeBuffer,
@@ -19,18 +20,43 @@ impl LogicRuntime {
             self.link_tileable_displays(id, world, units);
         }
     }
-    /// The source uses a stack and selects a root when *either* coordinate is
-    /// smaller, not lexicographic ordering. Proximity already enforces teams.
+    /// A carried display has no slot in the live display registry. Resolve its
+    /// original state through the holder before walking the same proximity graph.
+    pub fn update_tileable_payload(
+        world: &mut World,
+        units: &mut UnitWorld,
+        receiver: &BuildingRef,
+    ) {
+        let LogicState::TileableDisplay(display) =
+            world.processors.tileable_state_ref(world, units, receiver)
+        else {
+            unreachable!()
+        };
+        if display.needs_update {
+            let mut runtime = std::mem::take(&mut world.processors);
+            runtime.link_tileable_group(receiver.clone(), world, units);
+            world.processors = runtime;
+        }
+    }
     pub fn link_tileable_displays(
         &mut self,
         start: EntityId,
         world: &mut World,
         units: &mut UnitWorld,
     ) {
-        let start_building = &world.buildings[&start];
+        self.link_tileable_group(world.buildings[&start].object_ref(), world, units);
+    }
+    /// The source uses a stack and selects a root when *either* coordinate is
+    /// smaller, not lexicographic ordering. Proximity already enforces teams.
+    fn link_tileable_group(
+        &mut self,
+        start: BuildingRef,
+        world: &mut World,
+        units: &mut UnitWorld,
+    ) {
+        let start_building = world.resolve_building_ref(units, &start, None);
         let (mut top_x, mut top_y) = (start_building.tile_x(), start_building.tile_y());
         let (mut bottom_x, mut bottom_y) = (top_x, top_y);
-        let start = start_building.object_ref();
         let mut queue = vec![start.clone()];
         let mut displays = vec![start];
         let mut processed = HashSet::new();

@@ -1,6 +1,13 @@
 // Source: core/src/mindustry/audio/SoundControl.java
+// Source: core/src/mindustry/core/Control.java (WaveEvent)
 use super::{MusicId, SoundBackend, SoundId};
-use std::collections::BTreeMap;
+use crate::{
+    arc::{events::EventListener, math::Mathf},
+    core::simulation_events::{SimulationEventBus, SimulationEvents},
+    entities::{combat_world::CombatEvent, simulation_timers::SimulationTask},
+    game::{GameState, event_type::WaveEvent},
+};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -23,7 +30,6 @@ pub trait MusicBackend {
     fn fade_lowpass_wet(&mut self, wet: f32, seconds: f32);
     fn random_chance(&mut self, chance: f64) -> bool;
     fn random_index(&mut self, length: usize) -> usize;
-    fn random_range(&mut self, minimum: f32, maximum: f32) -> f32;
 }
 
 pub trait MusicAssets {
@@ -103,6 +109,24 @@ impl SoundData {
     }
 }
 
+/// Runs on the same Time queue as the spawned groups. Reset clears queued
+/// callbacks, and a loaded map's tick value never shifts their deadlines.
+#[derive(Clone, Debug, Default)]
+pub struct WaveMusicTask(Rc<RefCell<Vec<bool>>>);
+
+impl WaveMusicTask {
+    pub(crate) fn run(&self, state: &mut GameState) {
+        if state.rules.disable_music {
+            return;
+        }
+        let wave = state.wave.wrapping_sub(2);
+        let boss = state.rules.spawns.iter_mut().any(|group| {
+            group.get_spawned(wave) > 0 && group.effect == Some(crate::content::StatusEffects::BOSS)
+        });
+        self.0.borrow_mut().push(boss);
+    }
+}
+
 #[derive(Debug)]
 pub struct SoundControl {
     pub fin_time: f32,
@@ -122,7 +146,7 @@ pub struct SoundControl {
     was_playing: bool,
     last_filter_tick: f32,
     pub sounds: BTreeMap<SoundId, SoundData>,
-    pending_wave_music: Vec<f32>,
+    wave_music: WaveMusicTask,
 }
 
 impl Default for SoundControl {
@@ -145,7 +169,7 @@ impl Default for SoundControl {
             was_playing: false,
             last_filter_tick: 0.0,
             sounds: BTreeMap::new(),
-            pending_wave_music: Vec::new(),
+            wave_music: WaveMusicTask::default(),
         }
     }
 }
@@ -190,6 +214,7 @@ impl SoundControl {
 
     pub fn reset(&mut self, audio: &mut impl MusicBackend, now_millis: i64) {
         self.last_played = now_millis;
+        self.wave_music.0.borrow_mut().clear();
         audio.sound_bus_stop();
         audio.sound_bus_play();
     }
@@ -213,6 +238,10 @@ impl SoundControl {
         audio: &mut (impl MusicBackend + SoundBackend),
         frame: &MusicFrame<'_>,
     ) {
+        let due = self.wave_music.0.take();
+        for boss in due {
+            self.on_wave_music(audio, boss, frame);
+        }
         if self.current.is_some_and(|id| !audio.music_is_playing(id)) {
             self.current = None;
             self.fade = 0.0;
@@ -320,15 +349,12 @@ impl SoundControl {
         self.play_once(audio, music, frame);
     }
 
-    pub fn on_wave_music(
+    fn on_wave_music(
         &mut self,
         audio: &mut impl MusicBackend,
         boss_spawned: bool,
         frame: &MusicFrame<'_>,
     ) {
-        if frame.disable_music {
-            return;
-        }
         if boss_spawned {
             let music = Self::random_except(
                 audio,
@@ -341,28 +367,24 @@ impl SoundControl {
         }
     }
 
-    pub fn on_wave_event(&mut self, audio: &mut impl MusicBackend, tick: f32) {
-        self.pending_wave_music
-            .push(tick + audio.random_range(8.0, 15.0) * 60.0);
-    }
-
-    /// `boss_spawned` is recomputed when the delayed event runs, from groups at
-    /// `state.wave - 2`, exactly as in the original WaveEvent listener.
-    pub fn update_wave_events(
-        &mut self,
-        audio: &mut impl MusicBackend,
-        frame: &MusicFrame<'_>,
-        boss_spawned: bool,
-    ) {
-        let mut index = 0;
-        while index < self.pending_wave_music.len() {
-            if self.pending_wave_music[index] <= frame.tick {
-                self.pending_wave_music.remove(index);
-                self.on_wave_music(audio, boss_spawned, frame);
-            } else {
-                index += 1;
-            }
-        }
+    pub fn register_wave_events(&self, events: &SimulationEventBus) {
+        let wave_music = self.wave_music.clone();
+        events.on(&EventListener::<SimulationEvents, WaveEvent>::new(
+            move |_, context, _| {
+                context.world.timers.run(
+                    Mathf::random_range(8.0, 15.0) * 60.0,
+                    SimulationTask::WaveMusic(wave_music.clone()),
+                );
+                let combat = &mut context.combat.as_mut().unwrap().combat;
+                combat.events.push(CombatEvent::SoundGlobal {
+                    name: "waveSpawn".into(),
+                    pitch: 1.0,
+                    volume: 1.0,
+                    pan: 0.0,
+                });
+                Ok(())
+            },
+        ));
     }
 
     fn random_except(
@@ -372,9 +394,6 @@ impl SoundControl {
     ) -> Option<MusicId> {
         if tracks.is_empty() {
             return None;
-        }
-        if except.is_none() {
-            return Some(tracks[audio.random_index(tracks.len())]);
         }
         if tracks.len() == 1 {
             return Some(tracks[0]);

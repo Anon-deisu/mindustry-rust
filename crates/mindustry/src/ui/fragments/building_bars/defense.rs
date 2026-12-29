@@ -1,5 +1,10 @@
-// Source: core/src/mindustry/world/blocks/defense/{ForceProjector,OverdriveProjector,TargetDummy}.java
-// Source: core/src/mindustry/world/blocks/defense/turrets/{BaseTurret,Turret,ItemTurret}.java
+// Source: core/src/mindustry/world/blocks/defense/ForceProjector.java
+// Source: core/src/mindustry/world/blocks/defense/OverdriveProjector.java
+// Source: core/src/mindustry/world/blocks/defense/TargetDummy.java
+// Source: core/src/mindustry/world/blocks/defense/turrets/BaseTurret.java
+// Source: core/src/mindustry/world/blocks/defense/turrets/Turret.java
+// Source: core/src/mindustry/world/blocks/defense/turrets/ItemTurret.java
+// Source: core/src/mindustry/world/blocks/defense/turrets/PayloadAmmoTurret.java
 use crate::{
     arc::{graphics::Color, math::Mathf},
     core::World,
@@ -46,7 +51,10 @@ pub(super) fn overrides(
             if turret.heat_requirement > 0.0 {
                 result.push(("heat".into(), Some(DefenseBarKind::Heat)));
             }
-            if matches!(&*turret, TurretDefinition::Item(_)) {
+            if matches!(
+                &*turret,
+                TurretDefinition::Item(_) | TurretDefinition::PayloadAmmo(_)
+            ) {
                 result.push(("ammo".into(), Some(DefenseBarKind::Ammo)));
             }
         }
@@ -269,7 +277,8 @@ mod tests {
             "stat.health=HP\nbar.activationtimer=Ready in {0}\nbar.activated=Ready\nbar.heatpercent={0}:{1}%\nstat.ammo=Ammo",
         ).unwrap();
         let mut bars = BuildingBars::default();
-        bars.prepare(&logic, &selected, 1, &bundle);
+        let icons = crate::ui::fonts::ContentIcons::default();
+        bars.prepare(&logic, &selected, 1, &bundle, &icons);
         assert_eq!(
             bars.bars
                 .iter()
@@ -285,15 +294,13 @@ mod tests {
         state.total_ammo = 0;
         bars.draw(
             &mut DrawList::new(),
-            &logic.world,
-            &logic.units,
+            &logic,
             &selected,
             Bounds::new(0.0, 0.0, 160.0, 104.0),
             1.0,
             &bundle,
-            1.0,
+            &icons,
             24.0,
-            &logic.state.env_attrs,
         );
         assert_eq!(bars.bars[1].1.name, "Ready");
         assert_eq!(bars.bars[1].1.color, Pal::TECH_BLUE);

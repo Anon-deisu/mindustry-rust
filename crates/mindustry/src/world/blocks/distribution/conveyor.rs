@@ -2,7 +2,7 @@
 use super::ItemWorldView;
 
 use super::ItemWorld;
-use crate::{ContentId, TilePosition};
+use crate::{ContentId, TilePosition, arc::math::Mathf, world::Building};
 use std::io::{self, Read, Write};
 
 pub const ITEM_SPACE: f32 = 0.4;
@@ -102,6 +102,67 @@ impl ConveyorBuild {
 
     pub fn should_ambient_sound(&self) -> bool {
         self.clog_heat <= 0.5
+    }
+
+    pub(super) fn begin_update(&mut self, building: &mut Building, delta: f32) -> ConveyorActivity {
+        self.min_item = 1.0;
+        self.mid = 0;
+        if self.len == 0 && Mathf::equal(building.time_scale, 1.0) {
+            self.clog_heat = 0.0;
+            building.sleep(delta);
+            ConveyorActivity::Sleep
+        } else {
+            ConveyorActivity::Awake
+        }
+    }
+
+    pub(super) fn advance_item(&mut self, i: usize, moved: f32, next_max: f32) {
+        let next_pos = if i == self.len - 1 { 100.0 } else { self.ys[i + 1] } - ITEM_SPACE;
+        self.ys[i] += Mathf::clamp_range(next_pos - self.ys[i], 0.0, moved);
+        if self.ys[i] > next_max {
+            self.ys[i] = next_max;
+        }
+        if self.ys[i] > 0.5 && i > 0 {
+            self.mid = i - 1;
+        }
+        self.xs[i] = Mathf::approach(self.xs[i], 0.0, moved * 2.0);
+    }
+
+    pub(super) fn finish_update(&mut self, building: &mut Building, delta: f32) {
+        if self.min_item < ITEM_SPACE + if self.blend_bits == 1 { 0.3 } else { 0.0 } {
+            self.clog_heat = Mathf::approach_delta(self.clog_heat, 1.0, 1.0 / 60.0, delta);
+        } else {
+            self.clog_heat = 0.0;
+        }
+        building.no_sleep();
+    }
+
+    /// ConveyorBuild.read calls updateTile even on a newly decoded BuildPayload.
+    /// Its emptyTile has no cached successor, so pass() cannot transfer an item.
+    pub(crate) fn after_payload_read(
+        &mut self,
+        world: &crate::core::World,
+        building: &mut Building,
+        delta: f32,
+    ) {
+        use super::runtime::LogisticsBlock;
+        if self.begin_update(building, delta) == ConveyorActivity::Sleep {
+            return;
+        }
+        let definition = world.logistics.definition(&building.block).unwrap();
+        let (LogisticsBlock::Conveyor(config) | LogisticsBlock::ArmoredConveyor(config)) =
+            &*definition
+        else {
+            unreachable!()
+        };
+        let moved = config.speed * building.edelta(delta);
+        for i in (0..self.len).rev() {
+            self.advance_item(i, moved, 1.0);
+            if self.ys[i] < self.min_item {
+                self.min_item = self.ys[i];
+            }
+        }
+        self.finish_update(building, delta);
     }
 
     pub fn animation_frame(

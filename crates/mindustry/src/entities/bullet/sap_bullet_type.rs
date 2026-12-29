@@ -10,13 +10,16 @@ use crate::{
         },
     },
     core::World,
-    entities::damage_laser::LineDamageContext,
+    entities::{
+        UnitRef, comp::bullet_comp::BulletPositionData, damage_laser::LineDamageContext,
+    },
     graphics::{DrawList, Drawf, Lod, Pal, draw::RegionSource},
 };
 use std::io;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct SapUnit {
+    pub reference: UnitRef,
     pub target: BulletTarget,
     pub hitbox: Rect,
     pub check_target: bool,
@@ -26,8 +29,6 @@ pub struct SapUnit {
 pub trait SapContext: LineDamageContext {
     fn sap_units(&self, team: TeamId, rect: Rect, air: bool, ground: bool) -> Vec<SapUnit>;
     fn sap_heal_owner(&mut self, bullet: &Bullet, amount: f32) -> io::Result<()>;
-    /// Capture the canonical live target reference, or the unhit endpoint.
-    fn sap_set_target(&mut self, bullet: &mut Bullet, target: Option<BulletTarget>, endpoint: Vec2);
 }
 
 #[derive(Clone, Debug)]
@@ -88,18 +89,27 @@ impl SapBulletType {
         vector.trns(bullet.rotation(), length);
         let endpoint = Vec2::new(bullet.x + vector.x, bullet.y + vector.y);
         let target = self.linecast(bullet, vector, endpoint, context);
-        context.sap_set_target(bullet, target.map(|(target, _)| target), endpoint);
-        if let Some((target, unit)) = target {
-            let result = target.health.unwrap().min(self.damage).max(0.0);
+        bullet.data_position = Some(target.clone());
+        if !matches!(target, BulletPositionData::Position(_)) {
+            let health = context.resolve_target(&target).health.unwrap();
+            let result = health.min(self.damage).max(0.0);
             context.sap_heal_owner(bullet, result * self.sap_strength)?;
-            let position = target.position;
-            if unit {
-                context.unit_collision(target.id, bullet, position.x, position.y)?;
-                bullet.collision(&self.base, context, target, position.x, position.y)?;
-            } else if context.building_collides(bullet, target.id) {
-                context.building_collision(bullet, target.id)?;
-                context.hit(bullet, &self.base, position.x, position.y)?;
+        }
+        match &target {
+            BulletPositionData::Unit(reference) => {
+                let position = context.resolve_target(&target).position;
+                context.unit_collision(reference, bullet, position.x, position.y)?;
+                let position = context.resolve_target(&target).position;
+                bullet.collision(&self.base, context, reference, position.x, position.y)?;
             }
+            BulletPositionData::Building(reference) => {
+                if context.building_collides(bullet, reference) {
+                    context.building_collision(bullet, reference)?;
+                    let position = context.resolve_target(&target).position;
+                    context.hit(bullet, &self.base, position.x, position.y)?;
+                }
+            }
+            BulletPositionData::Position(_) => {}
         }
         Ok(())
     }
@@ -111,7 +121,7 @@ impl SapBulletType {
         vector: Vec2,
         endpoint: Vec2,
         context: &impl SapContext,
-    ) -> Option<(BulletTarget, bool)> {
+    ) -> BulletPositionData {
         let mut building = None;
         if self.collides_ground {
             World::raycast(
@@ -122,7 +132,7 @@ impl SapBulletType {
                 |x, y| {
                     if let Some(other) = context.building_at(x, y) {
                         if other.target.team != Some(bullet.team) {
-                            building = Some(other.target);
+                            building = Some(other);
                             return true;
                         }
                     }
@@ -132,15 +142,20 @@ impl SapBulletType {
         }
         let mut rect = Rect::new(bullet.x, bullet.y, vector.x, vector.y);
         rect.normalize().grow(6.0);
-        let mut unit: Option<BulletTarget> = None;
+        let mut unit: Option<SapUnit> = None;
         for other in context.sap_units(bullet.team, rect, self.collides_air, self.collides_ground) {
-            if unit.is_some_and(|current| {
+            if unit.as_ref().is_some_and(|current| {
                 Mathf::dst2(
                     bullet.x,
                     bullet.y,
                     other.target.position.x,
                     other.target.position.y,
-                ) > Mathf::dst2(bullet.x, bullet.y, current.position.x, current.position.y)
+                ) > Mathf::dst2(
+                    bullet.x,
+                    bullet.y,
+                    current.target.position.x,
+                    current.target.position.y,
+                )
             }) || !other.check_target
                 || !other.targetable
             {
@@ -150,22 +165,23 @@ impl SapBulletType {
             hitbox.grow(6.0);
             if Geometry::raycast_rect(bullet.x, bullet.y, endpoint.x, endpoint.y, hitbox).is_some()
             {
-                unit = Some(other.target);
+                unit = Some(other);
             }
         }
         match (building, unit) {
             (Some(building), Some(unit)) => {
-                if Mathf::dst2(bullet.x, bullet.y, building.position.x, building.position.y)
-                    <= Mathf::dst2(bullet.x, bullet.y, unit.position.x, unit.position.y)
-                {
-                    Some((building, false))
+                let b = building.target.position;
+                let u = unit.target.position;
+                if Mathf::dst2(bullet.x, bullet.y, b.x, b.y)
+                    <= Mathf::dst2(bullet.x, bullet.y, u.x, u.y) {
+                    BulletPositionData::Building(building.reference)
                 } else {
-                    Some((unit, true))
+                    BulletPositionData::Unit(unit.reference)
                 }
             }
-            (Some(building), None) => Some((building, false)),
-            (None, Some(unit)) => Some((unit, true)),
-            (None, None) => None,
+            (Some(building), None) => BulletPositionData::Building(building.reference),
+            (None, Some(unit)) => BulletPositionData::Unit(unit.reference),
+            (None, None) => BulletPositionData::Position(endpoint),
         }
     }
 

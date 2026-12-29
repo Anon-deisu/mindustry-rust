@@ -4,6 +4,7 @@ use std::{error::Error, path::PathBuf};
 pub struct DesktopConfig {
     pub data_directory: Option<PathBuf>,
     pub audio: bool,
+    pub use_discord: bool,
     pub width: u32,
     pub height: u32,
     pub maximized: bool,
@@ -25,6 +26,7 @@ impl Default for DesktopConfig {
         Self {
             data_directory: None,
             audio: true,
+            use_discord: true,
             width: 900,
             height: 700,
             maximized: true,
@@ -77,6 +79,8 @@ impl DesktopConfig {
                 "-height" | "--height" => result.height = value()?.parse()?,
                 "-maximized" | "--maximized" => result.maximized = value()?.parse()?,
                 "-testMobile" | "--test-mobile" => result.test_mobile = true,
+                "-Dnodiscord" => result.use_discord = false,
+                arg if arg.starts_with("-Dnodiscord=") => result.use_discord = false,
                 "-gl" | "--gl" => {
                     let text = value()?;
                     let (major, minor) = text

@@ -25,7 +25,9 @@ pub use core_spawn_filter::CoreSpawnFilter;
 pub use distort_filter::DistortFilter;
 pub use enemy_spawn_filter::EnemySpawnFilter;
 pub use filter::{Filter, FilterKind};
-pub use generate_filter::{FilterContent, GenerateFilter, GenerateInput, PackTile};
+pub use generate_filter::{
+    FilterContent, GenerateFilter, GenerateInput, PackTile, TileProvider, TileSample,
+};
 pub use logic_filter::LogicFilter;
 pub use median_filter::MedianFilter;
 pub use mirror_filter::MirrorFilter;

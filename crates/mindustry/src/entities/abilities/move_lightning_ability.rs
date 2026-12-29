@@ -77,6 +77,21 @@ impl Default for MoveLightningAbility {
     }
 }
 impl MoveLightningAbility {
+    pub fn with_heat_region(
+        damage: f32,
+        length: i32,
+        chance: f32,
+        y: f32,
+        min_speed: f32,
+        max_speed: f32,
+        color: Color,
+        heat_region: impl Into<String>,
+    ) -> Self {
+        Self {
+            heat_region: heat_region.into(),
+            ..Self::new(damage, length, chance, y, min_speed, max_speed, color)
+        }
+    }
     pub fn new(
         damage: f32,
         length: i32,

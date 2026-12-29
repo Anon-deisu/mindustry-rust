@@ -127,7 +127,7 @@ impl MapObjectiveKind {
         let format_content = |key: &str, content: &ContentValue, prefix: Vec<String>| {
             let mut args = prefix;
             args.push(format!("{} ", context.content_emoji(content)));
-            args.push(context.content_localized_name(content).to_owned());
+            args.push(context.content_localized_name(content));
             context.format(key, &args)
         };
         Some(match self {
@@ -517,6 +517,13 @@ impl MapObjectives {
     pub fn all(&self) -> Ref<'_, [ObjectiveRef]> {
         self.membership.all()
     }
+    pub fn bind_texture_buildings(&self, world: &crate::core::World) {
+        for objective in self.all().iter() {
+            for marker in &mut objective.borrow_mut().markers {
+                marker.bind_texture_building(world);
+            }
+        }
+    }
     pub fn into_all(self) -> Vec<ObjectiveRef> {
         // Return a separate Seq of references, not a drain of a captured Seq.
         let all = self.all().to_vec();
@@ -642,7 +649,7 @@ pub trait MapObjectiveContext {
     fn timer_multiplier(&self) -> f32;
     fn building_at(&self, x: i32, y: i32) -> Option<(TeamId, ContentRef)>;
     fn content_emoji(&self, content: &ContentValue) -> &str;
-    fn content_localized_name(&self, content: &ContentValue) -> &str;
+    fn content_localized_name(&self, content: &ContentValue) -> String;
     fn map_locale(&self, key: &str) -> Option<&str>;
     fn format(&self, key: &str, args: &[String]) -> String;
     fn format_raw(&self, template: &str, args: &[String]) -> Result<String, String>;

@@ -125,7 +125,7 @@ impl GlobalVars {
             if let Err(error) = std::fs::read(&path)
                 .and_then(|data| self.load_logic_ids(data.as_slice(), registry, blocks))
             {
-                eprintln!(
+                crate::arc::util::log::error!(
                     "Error reading logic ID mapping '{}': {error}",
                     path.display()
                 );

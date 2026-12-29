@@ -1026,7 +1026,7 @@ pub fn after_destroyed(
             detached_unit.as_deref(),
             detached_building.as_deref(),
         ));
-        let new_core = world.buildings[&tile.building(world).unwrap()].tile;
+        let new_core = tile.building_ref(world).unwrap().clone();
         let invincibility = {
             let definition = enclosing_definition.borrow();
             let LogisticsBlock::Core(config) = &*definition else {
@@ -1034,10 +1034,8 @@ pub fn after_destroyed(
             };
             config.capture_invincibility
         };
-        let LogisticsState::Core(state) = world.logistics.states.get_mut(&new_core).unwrap() else {
-            unreachable!()
-        };
-        state.iframes = invincibility;
+        core_state_mut(world, access, &new_core, detached_unit, detached_building).iframes =
+            invincibility;
         if frame.services.net.server() {
             world.timers.run(
                 0.0,
@@ -1062,7 +1060,6 @@ pub fn run_core_capture(
     let tile = block_unit_world::source_tile(core);
     let block = core.block.clone();
     let team = core_state(world, access, &task.core, None).last_damage;
-    let position = tile.position();
     // Tile.setNet -> generated Call.setTile: run the local body before encoding
     // or sending, and keep the arguments evaluated at the lambda invocation.
     if frame.services.net.invokes_locally(RpcId::SetTile) {
@@ -1082,7 +1079,7 @@ pub fn run_core_capture(
             .services
             .net
             .send_rpc(&RpcPacket::new(RpcId::SetTile, |output| {
-                output.write_i32(position)?;
+                crate::io::type_io::write_tile(output, Some(tile.reference()))?;
                 output.write_i16(world.resolve_block(&block).id)?;
                 output.write_u8(team)?;
                 output.write_i32(0)

@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/maps/filters/RiverNoiseFilter.java
-use super::{FilterContent, GenerateFilter, GenerateInput};
-use crate::{arc::util::noise::Ridged, ctype::ContentRef, world::Tiles};
+use super::{FilterContent, GenerateFilter, GenerateInput, TileProvider};
+use crate::{arc::util::noise::Ridged, ctype::ContentRef};
 
 #[derive(Clone, Debug)]
 pub struct RiverNoiseFilter {
@@ -39,7 +39,12 @@ impl RiverNoiseFilter {
 }
 
 impl GenerateFilter for RiverNoiseFilter {
-    fn apply_tile(&self, input: &mut GenerateInput, _tiles: &Tiles, content: &impl FilterContent) {
+    fn apply_tile(
+        &self,
+        input: &mut GenerateInput,
+        _tiles: &impl TileProvider,
+        content: &impl FilterContent,
+    ) {
         let noise = Ridged::noise2d(
             self.seed.wrapping_add(1),
             input.x as f64,

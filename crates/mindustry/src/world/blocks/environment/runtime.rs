@@ -290,19 +290,24 @@ impl EnvironmentRuntime {
             _ => None,
         }
     }
-    pub fn floor_changed(world: &mut World, x: i32, y: i32) {
+    pub fn floor_changed(world: &mut World, x: i32, y: i32, headless: bool) {
         let tile = world.tiles.getn(x, y).object_ref();
-        Self::floor_changed_on_tile(world, &tile);
+        Self::floor_changed_on_tile(world, &tile, headless);
     }
-    pub fn floor_changed_on_tile(world: &mut World, tile: &TileRef) {
+    pub fn floor_changed_on_tile(world: &mut World, tile: &TileRef, headless: bool) {
         let block = world.resolve_tile(tile).floor.clone();
-        Self::floor_changed_ref_on_tile(world, tile, &block);
+        Self::floor_changed_ref_on_tile(world, tile, &block, headless);
     }
-    pub fn overlay_changed_on_tile(world: &mut World, tile: &TileRef) {
+    pub fn overlay_changed_on_tile(world: &mut World, tile: &TileRef, headless: bool) {
         let block = world.resolve_tile(tile).overlay.clone();
-        Self::floor_changed_ref_on_tile(world, tile, &block);
+        Self::floor_changed_ref_on_tile(world, tile, &block, headless);
     }
-    fn floor_changed_ref_on_tile(world: &mut World, tile: &TileRef, block: &ContentRef) {
+    fn floor_changed_ref_on_tile(
+        world: &mut World,
+        tile: &TileRef,
+        block: &ContentRef,
+        headless: bool,
+    ) {
         let Some(definition) = world
             .environment
             .definitions
@@ -320,16 +325,12 @@ impl EnvironmentRuntime {
             // point; map generation remains inert while World.generating is set.
             EnvironmentBlock::TiledFloor(config) => {
                 let tile_value = world.resolve_tile(tile);
-                config.floor_changed(world.resolve_block(block), world, tile_value, false);
+                config.floor_changed(world.resolve_block(block), world, tile_value, headless);
             }
             _ => {}
         }
     }
-    pub fn block_changed(world: &mut World, x: i32, y: i32) {
-        let tile = world.tiles.getn(x, y).object_ref();
-        Self::block_changed_on_tile(world, &tile);
-    }
-    pub fn block_changed_on_tile(world: &mut World, tile: &TileRef) {
+    pub fn block_changed_on_tile(world: &mut World, tile: &TileRef, headless: bool) {
         let block = world.resolve_tile(tile).block.clone();
         let Some(definition) = world
             .environment
@@ -348,7 +349,7 @@ impl EnvironmentRuntime {
             EnvironmentBlock::TiledWall(config) => {
                 let tile_value = world.resolve_tile(tile);
                 let block = world.resolve_block(&tile_value.block);
-                config.block_changed(block, world, tile_value, false);
+                config.block_changed(block, world, tile_value, headless);
             }
             _ => {}
         }
@@ -411,8 +412,8 @@ impl EnvironmentRuntime {
         match &mut *definition.borrow_mut() {
             EnvironmentBlock::ColoredFloor(config) => config.editor_picked(base, tile),
             EnvironmentBlock::ColoredWall(config) => config.editor_picked(base, tile),
-            EnvironmentBlock::CharacterOverlay(config) => config.editor_picked(tile),
-            EnvironmentBlock::RuneOverlay(config) => config.editor_picked(tile),
+            EnvironmentBlock::CharacterOverlay(config) => config.editor_picked(base, tile),
+            EnvironmentBlock::RuneOverlay(config) => config.editor_picked(base, tile),
             _ => {}
         }
     }
@@ -585,7 +586,7 @@ impl EnvironmentRuntime {
         };
         // Release the actual config borrow before callbacks can reach the same object.
         match operation {
-            1 => RemoveOre::place_ended_on_tile(world, tile, access, frame),
+            1 => RemoveOre::place_ended_on_tile(world, tile, access, frame)?,
             2 => {
                 RemoveWall::place_ended_on_tile(world, tile, combat, access, frame, detached_unit)?
             }
@@ -799,7 +800,13 @@ mod tests {
             BlockClass::RemoveOre,
             EnvironmentBlock::RemoveOre(remove),
         );
-        let mut renderer = PlanRenderer::new(&world, &Regions, Default::default(), "removal");
+        let units = crate::entities::UnitWorld::new(
+            world.sync_entities.clone(),
+            world.draw_entities.clone(),
+            crate::game::GameState::default().teams.unit_counts(),
+            0,
+        );
+        let mut renderer = PlanRenderer::new(&world, &units, &Regions, Default::default(), "removal");
         let mut draw = DrawList::new();
         for valid in [true, false] {
             renderer.draw_plan(&plan, &[&plan], valid, 0.5, 12.0, &mut draw);

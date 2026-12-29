@@ -7,7 +7,7 @@ use crate::{
     ctype::{ContentRef, ContentType},
     io::{
         data::{Reads, Writes},
-        json_reader,
+        json_io, json_reader,
         save_file_reader::map_fallback,
         type_io::{self, Object, WireObject},
     },
@@ -143,15 +143,21 @@ impl Schematics {
                 let kind = ContentType::from_ordinal(kind)
                     .ok_or_else(|| invalid("Unknown schematic content type"))?;
                 for (name, id) in names {
-                    content_map.insert((kind, id as ContentId), registry.id(kind, &name));
+                    content_map.insert((kind, id), registry.id(kind, &name));
                 }
             }
         }
+        let map_content = |kind: ContentType, id: ContentId| {
+            if has_content_map {
+                content_map.get(&(kind, i32::from(id))).copied().flatten()
+            } else {
+                registry.name(kind, id).map(|_| id)
+            }
+        };
         // Upstream ignores malformed label metadata without discarding the schematic.
         let labels = tags
             .get("labels")
-            .and_then(|text| json_reader::parse(text).ok())
-            .and_then(|value| serde_json::from_value::<Vec<String>>(value).ok())
+            .and_then(|text| json_io::read_strings::<Vec<String>>(text).ok())
             .unwrap_or_default();
         let mut blocks = Vec::new();
         for _ in 0..input.read_u8()? {
@@ -178,14 +184,15 @@ impl Schematics {
                 .ok_or_else(|| invalid("Unknown schematic block dictionary entry"))?
                 .clone();
             let position = input.read_i32()?;
-            let mut config = if version[0] == 0 {
+            let config = if version[0] == 0 {
                 map_config(kind(&block), input.read_i32()?, position, registry)
             } else {
-                type_io::read_object(&mut input)?
+                // Only contentType uses the schematic's dictionary. The old
+                // unitCommandType carries a direct ordinal, including in Object[].
+                let mut config = type_io::read_object_mapped(&mut input, &map_content)?;
+                resolve_commands(&mut config, registry);
+                config
             };
-            if version[0] != 0 && has_content_map {
-                remap_config(&mut config, &content_map);
-            }
             let rotation = input.read_i8()?;
             if block != block_store.current_ref(0) {
                 tiles.push(Stile::new(
@@ -232,7 +239,7 @@ impl Schematics {
         output.write_i16(schematic.height as i16)?;
         schematic.tags.insert(
             "labels".into(),
-            serde_json::to_string(&schematic.labels).map_err(invalid)?,
+            json_io::write_value(&serde_json::to_value(&schematic.labels).map_err(invalid)?),
         );
         let mut content_map: HashMap<String, HashMap<String, ContentId>> = HashMap::new();
         for tile in &schematic.tiles {
@@ -267,7 +274,7 @@ impl Schematics {
         }
         schematic.tags.insert(
             "contentMap".into(),
-            serde_json::to_string(&content_map).map_err(invalid)?,
+            json_io::write_value(&serde_json::to_value(&content_map).map_err(invalid)?),
         );
         output.write_u8(schematic.tags.len() as u8)?;
         for (key, value) in &schematic.tags {
@@ -304,41 +311,14 @@ impl Schematics {
 fn invalid(error: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error.to_string())
 }
-fn remap_config(
-    config: &mut WireObject,
-    mapping: &HashMap<(ContentType, ContentId), Option<ContentId>>,
-) {
-    // TypeIO's explicit ContentMapper applies to content values. Tech nodes
-    // retain their historical direct lookup semantics, while UnitCommand is
-    // represented as a content value in current schematic files.
+fn resolve_commands(config: &mut WireObject, registry: &ContentRegistry) {
     match config {
-        WireObject::Block(id) => {
-            *config = mapping
-                .get(&(ContentType::Block, *id))
-                .copied()
-                .flatten()
-                .map_or(WireObject::Null, WireObject::Block);
-        }
-        WireObject::Content(kind, id) => {
-            *config = mapping
-                .get(&(*kind, *id))
-                .copied()
-                .flatten()
-                .map_or(WireObject::Null, |id| WireObject::Content(*kind, id));
-        }
-        // Current TypeIO writes UnitCommand through the content tag. Older
-        // files can still contain the dedicated tag, which is remapped by id
-        // and name just like other mappable content.
-        WireObject::UnitCommand(id) => {
-            *config = mapping
-                .get(&(ContentType::UnitCommand, *id as ContentId))
-                .copied()
-                .flatten()
-                .map_or(WireObject::Null, |id| WireObject::UnitCommand(id as u16));
+        WireObject::UnitCommand(id) if *id as usize >= registry.count(ContentType::UnitCommand) => {
+            *config = WireObject::Null;
         }
         WireObject::Objects(objects) => {
             for object in objects {
-                remap_config(object, mapping);
+                resolve_commands(object, registry);
             }
         }
         _ => {}
@@ -357,7 +337,7 @@ fn map_config(
             } else {
                 ContentType::Liquid
             };
-            if registry.name(content_type, value as ContentId).is_some() {
+            if (value as usize) < registry.count(content_type) {
                 WireObject::Content(content_type, value as ContentId)
             } else {
                 WireObject::Null

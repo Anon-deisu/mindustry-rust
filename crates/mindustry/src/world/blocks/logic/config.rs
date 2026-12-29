@@ -11,7 +11,6 @@ use crate::{
     io::{data::Reads, type_io::Object},
     logic::AssembleError,
 };
-use std::collections::HashSet;
 use std::io;
 
 #[derive(Debug)]
@@ -232,7 +231,7 @@ impl LogicRuntime {
                 if processor.links.len() < before {
                     if auto_reset {
                         let target = world.buildings.get_mut(&id).unwrap();
-                        if target.last_disabler == Some(base.tile) {
+                        if target.last_disabler.as_ref() == Some(&base.reference) {
                             target.enabled = true;
                         }
                     }
@@ -471,40 +470,14 @@ fn read_compressed_links(
     data: &[u8],
 ) -> (io::Result<String>, Option<Vec<LogicLink>>) {
     let mut links = None;
-    let code = (|| -> io::Result<String> {
-        let mut input = Reads::new(flate2::read::ZlibDecoder::new(data));
-        let version = input.read_u8()?;
-        let length = input.read_i32()?;
-        if length < 0 || length > LogicBlock::MAX_BYTE_LEN as i32 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("Malformed logic data! Length: {length}"),
-            ));
+    let code = LogicBlock::read_program(data, &mut links);
+    if let Some(links) = &mut links {
+        for link in links.iter_mut() {
+            link.x = (link.x as i16).wrapping_add(base.tile_x() as i16) as i32;
+            link.y = (link.y as i16).wrapping_add(base.tile_y() as i16) as i32;
         }
-        let bytes = input.read_bytes(length as usize)?;
-        let current = links.insert(Vec::new());
-        let total = input.read_i32()?.min(LogicBlock::MAX_LINKS);
-        let mut used = HashSet::new();
-        for _ in 0..total {
-            if version == 0 {
-                input.read_i32()?;
-            } else if let Some((mut name, x, y)) = LogicBlock::read_link(&mut input)? {
-                let x = x.wrapping_add(base.tile_x() as i16) as i32;
-                let y = y.wrapping_add(base.tile_y() as i16) as i32;
-                if let Some(building) = world.build(x, y) {
-                    if !used.insert(building.id) {
-                        continue;
-                    }
-                    let block = world.blocks.resolve(&building.block);
-                    if !name.starts_with(LogicBlock::link_name(block)) {
-                        name = LogicBuild::find_link_name_in(current, block);
-                    }
-                }
-                current.push(LogicLink::new(x, y, name, false));
-            }
-        }
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
-    })();
+        LogicBuild::resolve_links(world, links);
+    }
     (code, links)
 }
 
@@ -545,9 +518,7 @@ fn configure_compressed(
             processor.links = links;
             processor.apply_code(prepared?);
         }
-        // LogicBuild.readCompressed ignores malformed input, including the
-        // partial links read before an IOException. Assembly errors above remain
-        // distinct so an unported instruction never becomes an empty program.
+        // The earlier links have already been consumed when IOException fires.
         Err(_error) => {
             if let Some(links) = links {
                 let LogicState::Processor(processor) =
@@ -574,13 +545,13 @@ fn configure_link(world: &mut World, id: EntityId, position: crate::TilePosition
         return;
     }
     let target = target.unwrap();
-    let (target_id, target_reference, target_x, target_y, target_block, base_position) = (
+    let (target_id, target_reference, target_x, target_y, target_block, base_reference) = (
         target.id,
         target.object_ref(),
         target.tile_x(),
         target.tile_y(),
         target.block.clone(),
-        base.tile,
+        base.object_ref(),
     );
     let auto_reset = world.blocks.resolve(&target.block).auto_reset_enabled;
     let LogicState::Processor(processor) = &world.processors.states[&id] else {
@@ -615,7 +586,7 @@ fn configure_link(world: &mut World, id: EntityId, position: crate::TilePosition
         processor.links.push(link);
     } else if auto_reset {
         let target = world.buildings.get_mut(&target_id).unwrap();
-        if target.last_disabler == Some(base_position) {
+        if target.last_disabler.as_ref() == Some(&base_reference) {
             target.enabled = true;
         }
     }

@@ -27,9 +27,7 @@ pub struct MapLocalesModel {
 
 impl MapLocalesModel {
     pub fn read_json(text: &str) -> Result<MapLocales, String> {
-        let value = crate::io::json_reader::parse(&text.replace("io.anuke.", ""))
-            .map_err(|error| error.to_string())?;
-        serde_json::from_value(value).map_err(|error| error.to_string())
+        crate::io::json_io::read_strings(text)
     }
 
     pub fn new(selected_locale: String) -> Self {

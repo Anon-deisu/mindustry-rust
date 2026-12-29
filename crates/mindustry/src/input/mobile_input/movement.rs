@@ -227,15 +227,8 @@ impl MobileInput {
             && ty.face_target
         {
             Angles::angle(unit.aim_x - unit.x, unit.aim_y - unit.y)
-        } else if unit.actively_building(
-            &ty,
-            ctx.world,
-            &ctx.frame.state.rules,
-            ctx.frame.state.is_editor(),
-        ) {
-            unit.pref_rotation(&ty, ctx.world)
         } else {
-            unit.pref_rotation_without_building(&ty)
+            unit.pref_rotation(&ty, ctx.world, ctx.frame.state)
         };
         ctx.units
             .resolve_ref_mut(ctx.world, &reference, None)
@@ -484,7 +477,7 @@ pub(super) fn with_mobile_context(
         logic.world.create_map_tile(i, Blocks::STONE, Blocks::AIR);
     }
     let mut indexer = std::mem::take(&mut logic.world.block_indexer);
-    indexer.world_loaded(&logic.world);
+    indexer.world_loaded(&logic.world, &logic.combat.bullet_types);
     logic.world.block_indexer = indexer;
     let visibility = logic.build_visibility();
     let advanced_launch_pad_unlocked = logic.advanced_launch_pad_unlocked();

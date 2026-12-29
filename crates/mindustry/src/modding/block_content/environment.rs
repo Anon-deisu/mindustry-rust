@@ -6,7 +6,11 @@ use crate::{
     core::World,
     ctype::ContentRef,
     io::json_reader::Jval,
-    modding::{block_content_fields::assign_declared, patch_fields::Field},
+    modding::{
+        block_content_fields::assign_declared,
+        patch_blocks::BlockPatch,
+        patch_fields::{Field, PatchObject},
+    },
     ui::Bundle,
     world::{
         Block, BlockClass, Definition,
@@ -73,9 +77,8 @@ pub(in crate::modding) fn localize(world: &mut World, reference: &ContentRef, bu
     let Some(definition) = world.environment.definitions.get(&reference.object_id()) else {
         return;
     };
-    if let (E::OreBlock(ore), Some(suffix)) = (&mut *definition.borrow_mut(), bundle.get("wallore"))
-    {
-        ore.wall_ore_suffix = suffix.to_owned();
+    if let E::OreBlock(ore) = &mut *definition.borrow_mut() {
+        ore.load_wall_ore_suffix(bundle);
     }
 }
 
@@ -105,97 +108,106 @@ pub(super) fn read_field(
         }
     }
     let field = match (&mut *definition, name) {
-        // Arc Json.getFields visits superclasses first: Cliff.size (float)
-        // hides Block.size (int) without changing the tile footprint.
-        (E::Cliff(v), "size") => Field::F32(&mut v.size),
-        (E::CharacterOverlay(v), "color") => Field::Color(&mut v.color),
-        (E::RuneOverlay(v), "color") => Field::Color(&mut v.color),
-        (E::ColoredFloor(v), "defaultColor") => Field::Color(&mut v.default_color),
-        (E::ColoredWall(v), "defaultColor") => Field::Color(&mut v.default_color),
+        // Declarations normally handle Block.size before the patchable fields.
+        // Cliff hides that field with its own float, not a tile footprint.
+        (v @ E::Cliff(_), "size") => v.block_field(world.blocks.resolve_mut(reference), name)?,
         (E::ColoredFloor(v), "defaultColorRgba") => Field::I32(&mut v.default_color_rgba),
         (E::ColoredWall(v), "defaultColorRgba") => Field::I32(&mut v.default_color_rgba),
-        (E::TiledFloor(v), "maxSize") => Field::I32(&mut v.max_size),
-        (E::TiledWall(v), "maxSize") => Field::I32(&mut v.max_size),
         (E::TiledFloor(v), "sizedRegions") => {
             return read_sized_regions(&mut v.sized_regions_declared, value);
         }
         (E::TiledWall(v), "sizedRegions") => {
             return read_sized_regions(&mut v.sized_regions_declared, value);
         }
-        (E::SteamVent(v), "parent") => Field::OptionalBlock(&mut v.parent),
-        (E::SteamVent(v), "effect") => Field::EffectName(&mut v.effect),
-        (E::SteamVent(v), "effectColor") => Field::Color(&mut v.effect_color),
-        (E::SteamVent(v), "effectSpacing") => Field::F32(&mut v.effect_spacing),
-        (E::ShallowLiquid(v), "liquidOpacity") => Field::F32(&mut v.liquid_opacity),
-        (E::ShallowLiquid(_), "liquidBase" | "floorBase") => {
-            // ContentParser.init registers the base Block.class only. These
-            // two fields are declared Floor, not Block; internalRead uses an
-            // exact class lookup and never invokes ShallowLiquid.set.
-            return Err("No content type for class: Floor".into());
-        }
-        (E::SeaBush(v), "lobesMin") => Field::I32(&mut v.lobes_min),
-        (E::SeaBush(v), "lobesMax") => Field::I32(&mut v.lobes_max),
-        (E::SeaBush(v), "botAngle") => Field::F32(&mut v.bot_angle),
-        (E::SeaBush(v), "origin") => Field::F32(&mut v.origin),
-        (E::SeaBush(v), "sclMin") => Field::F32(&mut v.scl_min),
-        (E::SeaBush(v), "sclMax") => Field::F32(&mut v.scl_max),
-        (E::SeaBush(v), "magMin") => Field::F32(&mut v.mag_min),
-        (E::SeaBush(v), "magMax") => Field::F32(&mut v.mag_max),
-        (E::SeaBush(v), "timeRange") => Field::F32(&mut v.time_range),
-        (E::SeaBush(v), "spread") => Field::F32(&mut v.spread),
-        (E::TallBlock(v), "shadowOffset") => Field::F32(&mut v.shadow_offset),
-        (E::TallBlock(v), "layer") => Field::F32(&mut v.layer),
-        (E::TallBlock(v), "shadowLayer") => Field::F32(&mut v.shadow_layer),
-        (E::TallBlock(v), "rotationRand") => Field::F32(&mut v.rotation_rand),
-        (E::TallBlock(v), "shadowAlpha") => Field::F32(&mut v.shadow_alpha),
-        (E::TreeBlock(v), "shadowOffset") => Field::F32(&mut v.shadow_offset),
-        (E::WobbleProp(v), "wscl") => Field::F32(&mut v.wscl),
-        (E::WobbleProp(v), "wmag") => Field::F32(&mut v.wmag),
-        (E::WobbleProp(v), "wtscl") => Field::F32(&mut v.wtscl),
-        (E::WobbleProp(v), "wmag2") => Field::F32(&mut v.wmag2),
-        (E::Prop(v), "layer") => Field::F32(&mut v.layer),
-        (E::SeaBush(v), "layer") => Field::F32(&mut v.prop.layer),
-        (E::Seaweed(v), "layer") => Field::F32(&mut v.prop.layer),
-        (E::StaticProp(v), "layer") => Field::F32(&mut v.prop.layer),
-        (E::WobbleProp(v), "layer") => Field::F32(&mut v.prop.layer),
-        (E::CharacterOverlay(_) | E::RuneOverlay(_), "letterRegions")
-        | (E::Cliff(_), "cliffs")
-        | (E::SeaBush(_), "botRegion" | "centerRegion")
-        | (E::TreeBlock(_), "shadow") => return Err(render_field_error(name)),
-        (
-            v,
-            "tilingRegions"
-            | "autotileRegions"
-            | "autotileMidRegions"
-            | "autotileVariantRegions"
-            | "tilingSize"
-            | "edges"
-            | "blenders"
-            | "blended"
-            | "dirs"
-            | "edgeRegion",
-        ) if v.floor().is_some() => {
-            return Err(render_field_error(name));
-        }
-        (v, _) => {
-            // Floor fields are already shared with data patches through
-            // Floor::block_field; the parent reader calls it on Ok(false).
-            let Some(wall) = v.static_wall_mut() else {
-                return Ok(false);
-            };
-            match name {
-                "layer" => Field::F32(&mut wall.prop.layer),
-                "autotile" => Field::Bool(&mut wall.autotile),
-                "autotileMidVariants" => Field::I32(&mut wall.autotile_mid_variants),
-                "large" | "split" | "autotileRegions" | "autotileMidRegions" => {
-                    return Err(render_field_error(name));
-                }
-                _ => return Ok(false),
-            }
-        }
+        _ => return Ok(false),
     };
     assign_declared(field, value, registry, warnings)?;
     Ok(true)
+}
+
+impl BlockPatch for E {
+    fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
+        Ok(match (self, name) {
+            (E::Cliff(v), "size") => Field::F32(&mut v.size),
+            (E::CharacterOverlay(v), "color") => Field::Color(&mut v.color),
+            (E::RuneOverlay(v), "color") => Field::Color(&mut v.color),
+            (E::ColoredFloor(v), "defaultColor") => Field::Color(&mut v.default_color),
+            (E::ColoredWall(v), "defaultColor") => Field::Color(&mut v.default_color),
+            (E::ColoredFloor(_) | E::ColoredWall(_), "defaultColorRgba") => {
+                return Err(format!("Field '{name}' cannot be edited (protected)"));
+            }
+            (E::TiledFloor(v), "maxSize") => Field::I32(&mut v.max_size),
+            (E::TiledWall(v), "maxSize") => Field::I32(&mut v.max_size),
+            (E::SteamVent(v), "parent") => Field::Block(v.parent.as_mut().unwrap()),
+            (E::SteamVent(v), "effect") => Field::EffectName(&mut v.effect),
+            (E::SteamVent(v), "effectColor") => Field::Color(&mut v.effect_color),
+            (E::SteamVent(v), "effectSpacing") => Field::F32(&mut v.effect_spacing),
+            (E::ShallowLiquid(v), "liquidOpacity") => Field::F32(&mut v.liquid_opacity),
+            (E::ShallowLiquid(v), "liquidBase") => Field::Floor(&mut v.liquid_base),
+            (E::ShallowLiquid(v), "floorBase") => Field::Floor(&mut v.floor_base),
+            (E::SeaBush(v), "lobesMin") => Field::I32(&mut v.lobes_min),
+            (E::SeaBush(v), "lobesMax") => Field::I32(&mut v.lobes_max),
+            (E::SeaBush(v), "botAngle") => Field::F32(&mut v.bot_angle),
+            (E::SeaBush(v), "origin") => Field::F32(&mut v.origin),
+            (E::SeaBush(v), "sclMin") => Field::F32(&mut v.scl_min),
+            (E::SeaBush(v), "sclMax") => Field::F32(&mut v.scl_max),
+            (E::SeaBush(v), "magMin") => Field::F32(&mut v.mag_min),
+            (E::SeaBush(v), "magMax") => Field::F32(&mut v.mag_max),
+            (E::SeaBush(v), "timeRange") => Field::F32(&mut v.time_range),
+            (E::SeaBush(v), "spread") => Field::F32(&mut v.spread),
+            (E::TallBlock(v), "shadowOffset") => Field::F32(&mut v.shadow_offset),
+            (E::TallBlock(v), "layer") => Field::F32(&mut v.layer),
+            (E::TallBlock(v), "shadowLayer") => Field::F32(&mut v.shadow_layer),
+            (E::TallBlock(v), "rotationRand") => Field::F32(&mut v.rotation_rand),
+            (E::TallBlock(v), "shadowAlpha") => Field::F32(&mut v.shadow_alpha),
+            (E::TreeBlock(v), "shadowOffset") => Field::F32(&mut v.shadow_offset),
+            (E::WobbleProp(v), "wscl") => Field::F32(&mut v.wscl),
+            (E::WobbleProp(v), "wmag") => Field::F32(&mut v.wmag),
+            (E::WobbleProp(v), "wtscl") => Field::F32(&mut v.wtscl),
+            (E::WobbleProp(v), "wmag2") => Field::F32(&mut v.wmag2),
+            (E::Prop(v), "layer") => Field::F32(&mut v.layer),
+            (E::SeaBush(v), "layer") => Field::F32(&mut v.prop.layer),
+            (E::Seaweed(v), "layer") => Field::F32(&mut v.prop.layer),
+            (E::StaticProp(v), "layer") => Field::F32(&mut v.prop.layer),
+            (E::WobbleProp(v), "layer") => Field::F32(&mut v.prop.layer),
+            (E::CharacterOverlay(_) | E::RuneOverlay(_), "letterRegions")
+            | (E::Cliff(_), "cliffs")
+            | (E::TiledFloor(_) | E::TiledWall(_), "sizedRegions")
+            | (E::SeaBush(_), "botRegion" | "centerRegion")
+            | (E::TreeBlock(_), "shadow") => return Err(render_field_error(name)),
+            (
+                v,
+                "tilingRegions"
+                | "autotileRegions"
+                | "autotileMidRegions"
+                | "autotileVariantRegions"
+                | "tilingSize"
+                | "edges"
+                | "blenders"
+                | "blended"
+                | "dirs"
+                | "edgeRegion",
+            ) if v.floor().is_some() => {
+                return Err(format!("Field '{name}' cannot be edited (protected)"));
+            }
+            (v, _) if v.floor().is_some() => return v.floor_mut().unwrap().block_field(base, name),
+            (v, _) => {
+                let Some(wall) = v.static_wall_mut() else {
+                    return base.field(name);
+                };
+                match name {
+                    "layer" => Field::F32(&mut wall.prop.layer),
+                    "autotile" => Field::Bool(&mut wall.autotile),
+                    "autotileMidVariants" => Field::I32(&mut wall.autotile_mid_variants),
+                    "large" | "split" => return Err(render_field_error(name)),
+                    "autotileRegions" | "autotileMidRegions" => {
+                        return Err(format!("Field '{name}' cannot be edited (protected)"));
+                    }
+                    _ => return base.field(name),
+                }
+            }
+        })
+    }
 }
 
 fn render_field_error(name: &str) -> String {

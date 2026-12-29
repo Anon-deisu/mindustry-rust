@@ -235,14 +235,14 @@ impl<'a> UnitCombatAccess<'a> {
         }
         let unit_team = unit.team;
         let definition = self.world.unit_type(unit.type_id);
-        let (owner, team, check_target) = if let Some(reference) = &bullet.owner_unit {
+        let (owner, team, check_target) = if let Some(reference) = bullet.owner_unit() {
             let owner = self.resolve_ref(world, reference, detached);
             (
                 CommandTarget::Unit(reference.clone()),
                 owner.team,
                 owner.check_target(definition.target_air, definition.target_ground),
             )
-        } else if let Some(reference) = &bullet.owner_building {
+        } else if let Some(reference) = bullet.owner_building() {
             let owner = world.resolve_building_ref_with_detached(
                 self.world,
                 reference,
@@ -382,7 +382,7 @@ impl<'a> UnitCombatAccess<'a> {
         detached_unit: Option<&mut Unit>,
         detached_building: Option<&mut crate::world::Building>,
         context: &mut super::unit_creation::UnitCreateContext<'_, '_, '_>,
-    ) -> std::io::Result<EntityId> {
+    ) -> std::io::Result<super::UnitRef> {
         let definition = self.world.unit_type_ref(type_id);
         let mut detached =
             self.world
@@ -397,21 +397,26 @@ impl<'a> UnitCombatAccess<'a> {
             );
         }
         if let UnitControllerKind::Missile { shooter } = &mut detached.unit.controller {
-            *shooter = if let Some(building) = &spawn.shooter_building {
-                crate::core::runtime_context::RuntimePlayerUnitResolver::new()
-                    .control_block_unit_ref(
-                        context.world,
-                        self.world,
-                        building,
-                        &context.frame.state.rules,
-                        detached_unit,
-                        detached_building,
-                    )?
-            } else {
-                spawn.shooter_unit.clone()
+            use super::bullet::BulletOwner;
+            *shooter = match &spawn.shooter {
+                Some(BulletOwner::Unit(unit)) => Some(unit.clone()),
+                Some(BulletOwner::Building(building)) => {
+                    crate::core::runtime_context::RuntimePlayerUnitResolver::new()
+                        .control_block_unit_ref(
+                            context.world,
+                            self.world,
+                            building,
+                            &context.frame.state.rules,
+                            detached_unit,
+                            detached_building,
+                        )?
+                }
+                Some(BulletOwner::Bullet(_)) | None => None,
             };
         }
-        self.world.add_detached(detached, context)
+        let reference = detached.unit.unit_ref();
+        self.world.add_detached(detached, context)?;
+        Ok(reference)
     }
     pub fn unit_type(&self, id: ContentId) -> &UnitType {
         &self.world.unit_types[&id]
@@ -444,20 +449,6 @@ impl<'a> UnitCombatAccess<'a> {
             .values()
             .find(|proxy| &proxy.unit.reference == reference)
             .and_then(|proxy| proxy.tile.clone())
-    }
-    pub fn unit(&self, id: EntityId) -> Option<&Unit> {
-        self.world
-            .units
-            .get(&id)
-            .or_else(|| self.world.block_units.get(&id).map(|proxy| &proxy.unit))
-    }
-    pub fn unit_mut(&mut self, id: EntityId) -> Option<&mut Unit> {
-        self.world.units.get_mut(&id).or_else(|| {
-            self.world
-                .block_units
-                .get_mut(&id)
-                .map(|proxy| &mut proxy.unit)
-        })
     }
     pub fn damage_unit(&mut self, id: EntityId, amount: f32, rules: &Rules) -> ShieldDamage {
         let unit = self.world.units.get_mut(&id).unwrap();

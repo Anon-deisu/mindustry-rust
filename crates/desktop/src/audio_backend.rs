@@ -7,6 +7,8 @@
 // Source: core/src/mindustry/mod/DataAudioLoader.java
 // Source: annotations/src/main/java/mindustry/annotations/impl/AssetsProcess.java
 //! Native CPAL output and Rust Ogg/MP3 decoding for the core audio controllers.
+pub(super) mod logic_sound;
+
 use mindustry::{
     arc::math::{Mathf, Rand},
     audio::{
@@ -75,6 +77,7 @@ struct Clip {
 }
 
 struct SoundAsset {
+    entry_name: String,
     data: SoundAssetData,
     inspected_duration: Option<f32>,
     ui: bool,
@@ -226,7 +229,7 @@ fn patch_sound_data(file: Option<&Path>, headless: bool) -> AudioResult<SoundAss
         Ok(_) => SoundAssetData::Stream(path.to_path_buf()),
         Err(error) => {
             // Sound.createStream keeps its Sound object after a decode error.
-            eprintln!("Failed loading sound from {}: {error}", path.display());
+            crate::native_log::error!("Failed loading sound from {}: {error}", path.display());
             SoundAssetData::Empty
         }
     })
@@ -240,7 +243,7 @@ fn patch_music_file(file: Option<&Path>, headless: bool) -> Option<PathBuf> {
     match decode_music(path) {
         Ok(_) => Some(path.to_path_buf()),
         Err(error) => {
-            eprintln!("Failed loading music from {}: {error}", path.display());
+            crate::native_log::error!("Failed loading music from {}: {error}", path.display());
             None
         }
     }
@@ -656,6 +659,7 @@ pub struct NativeAudio {
     ambient_sources: BTreeMap<mindustry::EntityId, Arc<BuildingAmbientSnapshot>>,
     ambient_thread: Option<AmbientThread>,
     ambient_output: Vec<SoundData>,
+    dialogs: mindustry::ui::dialogs::base_dialog::BaseDialogSounds,
 }
 
 impl NativeAudio {
@@ -825,7 +829,7 @@ impl NativeAudio {
         for asset in sounds {
             let name = format!("dp-{}", asset.base.name.replace(' ', "_"));
             if patch.names.contains(&name) {
-                eprintln!("Duplicate audio file: {}", asset.base.name);
+                crate::native_log::warn!("Duplicate audio file: {}", asset.base.name);
                 continue;
             }
             let file = asset.base.cache_file(cache);
@@ -844,6 +848,7 @@ impl NativeAudio {
             self.sounds.insert(
                 id,
                 SoundAsset {
+                    entry_name: name.clone(),
                     data,
                     inspected_duration: None,
                     ui: false,
@@ -876,7 +881,7 @@ impl NativeAudio {
         for asset in music {
             let name = format!("dp-{}", asset.base.name.replace(' ', "_"));
             if patch.names.contains(&name) {
-                eprintln!("Duplicate audio file: {}", asset.base.name);
+                crate::native_log::warn!("Duplicate audio file: {}", asset.base.name);
                 continue;
             }
             let file = asset.base.cache_file(cache);
@@ -1056,6 +1061,7 @@ impl NativeAudio {
             ambient_sources: BTreeMap::new(),
             ambient_thread: None,
             ambient_output: Vec::new(),
+            dialogs: Default::default(),
         };
         // AssetsProcess leaves these two unloaded sentinel objects unregistered.
         audio.sound_names.insert("none".into(), -1);
@@ -1094,7 +1100,7 @@ impl NativeAudio {
                 let data = match decode_clip(&file) {
                     Ok(clip) => SoundAssetData::Decoded(clip),
                     Err(error) => {
-                        eprintln!("Failed loading sound from {}: {error}", file.display());
+                        crate::native_log::error!("Failed loading sound from {}: {error}", file.display());
                         SoundAssetData::Empty
                     }
                 };
@@ -1145,6 +1151,7 @@ impl NativeAudio {
         self.sounds.insert(
             id,
             SoundAsset {
+                entry_name: logical.to_owned(),
                 inspected_duration,
                 data,
                 ui: Path::new(logical)
@@ -1364,7 +1371,7 @@ impl NativeAudio {
                         }
                     }
                     Ok(Err(error)) => {
-                        eprintln!("Error loading sound: {error}");
+                        crate::native_log::error!("Error loading sound: {error}");
                         asset.data = SoundAssetData::Empty;
                     }
                     Err(std::sync::mpsc::TryRecvError::Empty) => {}
@@ -1399,6 +1406,12 @@ impl NativeAudio {
             if progress >= 1.0 {
                 self.filter_fade = None;
             }
+        }
+    }
+
+    pub(crate) fn sync_dialog_sounds(&mut self, ui: &mindustry::ui::Ui) {
+        if self.dialogs.closed(ui) {
+            self.play_ui("uiBack");
         }
     }
 
@@ -1850,9 +1863,6 @@ impl MusicBackend for NativeAudio {
     }
     fn random_index(&mut self, length: usize) -> usize {
         self.random.next_int_bound(length as i32) as usize
-    }
-    fn random_range(&mut self, minimum: f32, maximum: f32) -> f32 {
-        self.random.random(minimum, maximum)
     }
 }
 

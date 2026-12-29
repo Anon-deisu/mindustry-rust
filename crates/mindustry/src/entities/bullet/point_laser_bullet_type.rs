@@ -221,16 +221,16 @@ impl PointLaserBulletType {
                 if bullet.damage > 0.0 {
                     let health = building.target.health.unwrap();
                     if building.target.team != Some(bullet.team)
-                        && context.building_collides(bullet, building.target.id)
+                        && context.building_collides(bullet, &building.reference)
                     {
-                        context.building_collision(bullet, building.target.id)?;
+                        context.building_collision(bullet, &building.reference)?;
                         context.hit(bullet, &self.base, x, y)?;
                     }
-                    if context.type_test_collision(bullet, building.target.id) {
+                    if context.type_test_collision(bullet, &building.reference) {
                         context.hit_tile(
                             bullet,
                             &self.base,
-                            building.target.id,
+                            &building.reference,
                             x,
                             y,
                             health,
@@ -247,8 +247,8 @@ impl PointLaserBulletType {
             self.collides_ground,
         ) {
             if unit.check_target && unit.hittable {
-                context.unit_collision(unit.target.id, bullet, x, y)?;
-                bullet.collision(&self.base, context, unit.target, x, y)?;
+                context.unit_collision(&unit.reference, bullet, x, y)?;
+                bullet.collision(&self.base, context, &unit.reference, x, y)?;
             }
         }
         Ok(())

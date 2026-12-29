@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
+// Source: core/src/mindustry/world/blocks/payloads/PayloadConveyor.java
 // Source: core/src/mindustry/world/blocks/production/GenericCrafter.java
 // Source: core/src/mindustry/world/blocks/production/Drill.java
 // Source: core/src/mindustry/world/blocks/production/Pump.java
@@ -678,53 +679,29 @@ impl ProductionRuntime {
         env_attrs: &Attributes,
     ) -> bool {
         self.production_consumption(building, &state.state, state.heat.as_ref(), base, env_attrs)
-            .0
             .should_consume
     }
 
     /// ConsumePower.requestedPower calls the concrete building's shouldConsume
     /// at graph-update time, not its previous efficiency or enabled flag.
-    pub(crate) fn requested_power<'a>(
-        world: &World,
+    pub(crate) fn production_should_consume(
+        &self,
         building: &Building,
-        payload: impl FnOnce() -> Option<&'a super::super::payloads::BuildPayload>,
-    ) -> Option<f32> {
-        let runtime = &world.production;
-        runtime.blocks.get(&building.block.object_id())?;
-        let block = world.resolve_block(&building.block);
-        let power = block.cons_power.as_ref().unwrap().power();
-        if power.buffered {
-            return Some(power.requested_power(building, false));
-        }
-        let env = &world.logistics.power_environment.attributes;
-        let live = world
-            .buildings
-            .get(&building.id)
-            .is_some_and(|owner| owner.reference == building.reference);
-        let should_consume = if !live && let Some(payload) = payload() {
-            runtime.payload_should_consume(
-                building,
-                payload.production.as_deref().unwrap(),
-                block,
-                env,
-            )
-        } else {
-            runtime
-                .production_consumption(
-                    building,
-                    &runtime.states[&building.id],
-                    runtime.heat_states.get(&building.id),
-                    block,
-                    env,
-                )
-                .0
-                .should_consume
-        };
-        Some(power.requested_power(building, should_consume))
+        block: &Block,
+        env: &Attributes,
+    ) -> bool {
+        self.production_consumption(
+            building,
+            &self.states[&building.id],
+            self.heat_states.get(&building.id),
+            block,
+            env,
+        )
+        .should_consume
     }
 
-    // Building.updateConsumption precedes every production updateTile. Use
-    // the same subclass fields when the receiver is carried or placed.
+    // Building.updateConsumption and power demand read the same subclass
+    // fields whether the receiver is carried or placed.
     fn production_consumption(
         &self,
         building: &Building,
@@ -732,7 +709,7 @@ impl ProductionRuntime {
         heat: Option<&crate::world::blocks::heat::runtime::HeatState>,
         base: &Block,
         env_attrs: &Attributes,
-    ) -> (ConsumptionState, CrafterModifiers) {
+    ) -> ConsumptionState {
         let definition = self.blocks[&building.block.object_id()].borrow();
         let mut consumption = ConsumptionState::base(building);
         let mut modifiers = CrafterModifiers::default();
@@ -757,7 +734,7 @@ impl ProductionRuntime {
             };
             consumption.should_consume = has_heat
                 && GenericCrafterBuild::should_consume_base(building, crafter, base, modifiers);
-            return (consumption, modifiers);
+            return consumption;
         }
         consumption.should_consume = match (&*definition, state) {
             (ProductionBlock::Drill(_), ProductionState::Drill { dominant_item, .. }) => {
@@ -803,7 +780,7 @@ impl ProductionRuntime {
             ) => building.enabled,
             _ => unreachable!("production state matches registered type"),
         };
-        (consumption, modifiers)
+        consumption
     }
 
     pub fn state_revision(&self, block: &ContentRef) -> Option<i8> {
@@ -824,21 +801,17 @@ impl ProductionRuntime {
     pub fn read_payload_state(
         &self,
         block: &ContentRef,
-        tile: TilePosition,
+        state: &mut ProductionPayloadState,
         input: &mut dyn std::io::Read,
         revision: i8,
-    ) -> std::io::Result<Option<ProductionPayloadState>> {
-        let Some(mut state) = self.create_payload_state(block, tile) else {
-            return Ok(None);
-        };
+    ) -> std::io::Result<()> {
         Self::read_subclass_state(
             &self.blocks[&block.object_id()].borrow(),
             &mut state.state,
             state.heat.as_mut(),
             input,
             revision,
-        )?;
-        Ok(Some(state))
+        )
     }
     pub fn write_payload_state(
         &self,
@@ -1738,6 +1711,27 @@ impl ProductionRuntime {
         crate::world::blocks::defense::runtime::finish_building_update(world, base);
         result
     }
+
+    /// PayloadConveyor calls next.updateTile() directly, outside the target's
+    /// scheduled Building.update and its time-scale and consumption pass.
+    pub(crate) fn update_tile_ref(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        receiver: &BuildingRef,
+        delta: f32,
+    ) -> io::Result<()> {
+        let id = receiver.id();
+        let base = world.buildings.remove(&id).unwrap();
+        let previous = world.production.states.remove(&id).unwrap();
+        let (base, state, result) =
+            Self::update_tile_owned(world, combat, access, frame, base, previous, delta, None);
+        world.production.states.insert(id, state);
+        crate::world::blocks::defense::runtime::finish_building_update(world, base);
+        result
+    }
+
     fn update_owned(
         world: &mut World,
         combat: &mut CombatWorld,
@@ -1748,15 +1742,11 @@ impl ProductionRuntime {
         delta: f32,
         mut detached_unit: Option<&mut Unit>,
     ) -> (Building, ProductionState, io::Result<()>) {
-        if base.sleeping {
-            return (base, previous, Ok(()));
-        }
         let id = base.id;
         base.update_time_scale(delta);
         let content = base.block.clone();
-        let definition = world.production.blocks[&content.object_id()].clone();
         let block = world.resolve_block(&content);
-        let (mut consumption, mut modifiers) = world.production.production_consumption(
+        let mut consumption = world.production.production_consumption(
             &base,
             &previous,
             world.production.heat_states.get(&id),
@@ -1787,6 +1777,24 @@ impl ProductionRuntime {
         if !base.enabled && world.resolve_block(&content).no_update_disabled {
             return (base, previous, Ok(()));
         }
+        Self::update_tile_owned(
+            world, combat, access, frame, base, previous, delta, detached_unit,
+        )
+    }
+
+    fn update_tile_owned(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        base: Building,
+        previous: ProductionState,
+        delta: f32,
+        mut detached_unit: Option<&mut Unit>,
+    ) -> (Building, ProductionState, io::Result<()>) {
+        let id = base.id;
+        let content = base.block.clone();
+        let definition = world.production.blocks[&content.object_id()].clone();
         let previous = Some(previous);
         let mut result = Ok(());
         let kind = definition.borrow().kind();
@@ -1810,6 +1818,13 @@ impl ProductionRuntime {
                 build.total_progress = total_progress;
                 build.warmup = warmup;
                 build.output_accumulator = accumulator;
+                let mut modifiers = match &*definition.borrow() {
+                    ProductionBlock::AttributeCrafter(attribute) => attribute.modifiers(
+                        attrsum,
+                        frame.state.env_attrs.get(attribute.attribute),
+                    ),
+                    _ => CrafterModifiers::default(),
+                };
                 if matches!(kind, ProductionKind::HeatCrafter) {
                     let (amount, side_heat, _) =
                         crate::world::blocks::heat::runtime::calculate_heat(
@@ -2205,7 +2220,7 @@ impl ProductionRuntime {
                     consumer.efficiency(
                         &build.base,
                         delta,
-                        consumption,
+                        ConsumptionState::base(&build.base),
                         ConsumerContext {
                             items: &world.items,
                             liquids: &world.liquids,

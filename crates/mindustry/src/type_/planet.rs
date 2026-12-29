@@ -487,16 +487,6 @@ impl Planet {
                 .max(child.orbit_radius + child.total_radius);
         }
     }
-    pub fn apply_rules(
-        &self,
-        rules: &mut Rules,
-        custom_game: bool,
-        is_game: bool,
-        reset_controllers: impl FnMut(TeamId),
-    ) {
-        let registry = ContentRegistry::new();
-        let _ = self.apply_rules_with_registry(rules, custom_game, is_game, &registry, reset_controllers);
-    }
     pub fn apply_rules_with_registry(
         &self,
         rules: &mut Rules,
@@ -513,11 +503,11 @@ impl Planet {
         Ok(())
     }
     /// The source's customGame branch does not apply campaign rules or reset controllers.
-    pub fn apply_custom_rules(&self, rules: &mut Rules) {
-        let registry = ContentRegistry::new();
-        let _ = self.apply_custom_rules_with_registry(rules, &registry);
-    }
-    pub fn apply_custom_rules_with_registry(&self, rules: &mut Rules, registry: &ContentRegistry) -> Result<(), String> {
+    pub fn apply_custom_rules_with_registry(
+        &self,
+        rules: &mut Rules,
+        registry: &ContentRegistry,
+    ) -> Result<(), String> {
         (self.rule_setter)(rules, registry)?;
         rules.attributes.clear();
         rules.attributes.add(&self.default_attributes);
@@ -659,9 +649,14 @@ impl Planet {
             self.sectors[id].threat = threat;
         }
     }
-    pub fn load_data(&mut self, assets: &Path) -> io::Result<Option<&PlanetData>> {
+    pub fn load_data(
+        &mut self,
+        assets: &Path,
+        file_tree: Option<&crate::core::FileTree>,
+    ) -> io::Result<Option<&PlanetData>> {
         if self.load_planet_data && self.data.is_none() {
-            let path = assets.join("planets").join(format!("{}.json", self.name));
+            let file = format!("planets/{}.json", self.name);
+            let path = file_tree.map_or_else(|| assets.join(&file), |tree| tree.get(&file));
             if path.exists() {
                 let value = crate::io::json_reader::parse(&std::fs::read_to_string(path)?)
                     .map_err(io::Error::other)?;

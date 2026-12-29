@@ -14,7 +14,7 @@ pub enum UnitControllerKind {
     Ai,
     Ground,
     Command,
-    Player(EntityId),
+    Player(crate::entities::entity_pool::EntityHandle),
     Logic(Option<BuildingRef>),
     Missile {
         shooter: Option<crate::entities::UnitRef>,

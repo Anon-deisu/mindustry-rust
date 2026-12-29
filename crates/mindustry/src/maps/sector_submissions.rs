@@ -4,7 +4,7 @@ use crate::{
     ctype::ContentType,
     type_::{Planet, Sector, SectorId, SectorPreset},
 };
-use std::{collections::HashMap, io, path::Path};
+use std::{collections::HashMap, io};
 
 #[derive(Clone, Debug, Default)]
 pub struct MapSubmission {
@@ -603,7 +603,7 @@ impl SectorSubmissions {
         registry: &mut ContentRegistry,
         planets: &mut [Planet],
         all: &mut Vec<SectorPreset>,
-        assets: Option<&Path>,
+        assets: Option<&crate::core::FileTree>,
         build: i32,
         bundle: Option<&crate::ui::Bundle>,
     ) -> io::Result<()> {
@@ -693,7 +693,7 @@ impl SectorSubmissions {
         registry: &mut ContentRegistry,
         planets: &mut [Planet],
         all: &mut Vec<SectorPreset>,
-        assets: Option<&Path>,
+        assets: Option<&crate::core::FileTree>,
         build: i32,
         bundle: Option<&crate::ui::Bundle>,
     ) -> io::Result<()> {

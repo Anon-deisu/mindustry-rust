@@ -1,10 +1,12 @@
 // Source: core/src/mindustry/graphics/OverlayRenderer.java (selected block)
+// Source: core/src/mindustry/world/blocks/campaign/Accelerator.java
 // Source: core/src/mindustry/world/blocks/logic/LogicBlock.java
 // Source: core/src/mindustry/world/blocks/logic/MessageBlock.java
 use super::Application;
 use mindustry::{
     ctype::RuntimeUnlockContext,
-    graphics::{Layer, building_selection, draw::RegionSource},
+    graphics::{Layer, Viewport, building_selection, draw::RegionSource, overlay_renderer},
+    input::Binding,
     ui::fragments::placement_fragment::PlacementContext,
     world::{TILE_SIZE, blocks::logic::selection::LogicSelection},
 };
@@ -14,7 +16,9 @@ impl Application {
     /// the building hover display; a configuration panel is not a world target.
     pub(super) fn native_world_mouse_captured(&mut self) -> bool {
         if self.performance_overlay.captures_pointer(self.input.pointer)
+            || self.console_field_contains(self.input.pointer)
             || self.native_hints.has_mouse(self.input.pointer)
+            || self.desktop_controls.has_mouse(self.input.pointer)
             || self.ui.has_dialog()
             || (self.ui.menu.platform.mobile && self.mobile_hit(self.input.pointer).is_some())
             || self.ui.config.has_config_mouse(self.input.pointer)
@@ -82,41 +86,78 @@ impl Application {
 
     pub(super) fn append_native_item_selection(
         &mut self,
+        view: Viewport,
         pixelate: bool,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let player = self.logic.players.player(self.local_player_id);
-        if !player.dead(&self.logic.world, &self.logic.units) {
-            let active = self.desktop_input.handler.is_placing()
-                || !self.desktop_input.handler.select_plans.is_empty();
-            self.desktop_input.build_fade = mindustry::arc::math::Mathf::lerp_delta(
-                self.desktop_input.build_fade,
-                if active { 1.0 } else { 0.0 },
-                0.06,
-                self.logic.time.delta,
-            );
-            if self.desktop_input.build_fade > 0.005 {
-                self.draw_list.reset();
-                self.draw_list.z = Layer::OVERLAY_UI;
-                building_selection::draw_protected_core_edges(
-                    &self.logic.world,
-                    &self.logic.units,
-                    &self.logic.state.rules,
-                    &self.logic.state.teams,
-                    player.team,
-                    self.logic.world.time,
-                    self.desktop_input.build_fade,
-                    &mut self.draw_list,
-                );
-            }
-        }
-        self.draw_list.stroke = 2.0;
-        if self.desktop_input.handler.block.is_some() || self.native_world_mouse_captured() {
-            return Ok(());
-        }
-        let player = self.logic.players.player(self.local_player_id);
+        let player_id = self.local_player_id;
+        let player = self.logic.players.player(player_id);
         if player.dead(&self.logic.world, &self.logic.units) {
             return Ok(());
         }
+        let handler = &self.desktop_input.handler;
+        let placing = match &self.mobile_input {
+            Some(mobile) => mobile.input.is_placing(handler),
+            None => handler.is_placing(),
+        };
+        let active = placing || !handler.select_plans.is_empty();
+        self.desktop_input.build_fade = mindustry::arc::math::Mathf::lerp_delta(
+            self.desktop_input.build_fade,
+            if active { 1.0 } else { 0.0 },
+            0.06,
+            self.logic.time.delta,
+        );
+        overlay_renderer::draw_zones(
+            &self.logic,
+            player_id,
+            view,
+            self.desktop_input.build_fade,
+            &mut self.draw_list,
+        );
+        if handler.block.is_none() && !self.native_world_mouse_captured() {
+            self.append_hovered_building(pixelate)?;
+        }
+        if let Some(reference) = self.ui.placement.hovered_unit_ref() {
+            overlay_renderer::draw_logic_control(&self.logic, reference, &mut self.draw_list);
+        }
+        if self.desktop_input.handler.dropping_item {
+            let size = self.native.as_ref().unwrap().window.inner_size();
+            let point = self.camera.world_point(self.input.pointer, size.width, size.height);
+            let target = overlay_renderer::draw_dragged_item(
+                &self.logic,
+                player_id,
+                &self.desktop_input.handler,
+                self.mobile_input.is_some(),
+                point,
+                &mut self.draw_list,
+            );
+            if let Some(target) = target {
+                let accepts = self.with_simulation(|logic, services| {
+                    overlay_renderer::accepts_drop(logic, services, player_id, &target)
+                })?;
+                if accepts {
+                    let native = self.native.as_ref().unwrap();
+                    let scale = 0.25 / (native.window.scale_factor() as f32 * self.ui_scale);
+                    overlay_renderer::draw_drop_target(
+                        &self.logic,
+                        &target,
+                        &self.ui.bundle,
+                        pixelate,
+                        &|text| super::native_draw_group::measure_player_text(
+                            &native.renderer, text, scale, None,
+                        ),
+                        &mut self.draw_list,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn append_hovered_building(
+        &mut self,
+        pixelate: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let player = self.logic.players.player(self.local_player_id);
         let native = self.native.as_mut().unwrap();
         let size = native.window.inner_size();
         let point = self
@@ -138,6 +179,29 @@ impl Application {
         if building.team != player.team {
             return Ok(());
         }
+        let team = player.team;
+        self.append_building_select(&reference, pixelate)?;
+        let native = self.native.as_ref().unwrap();
+        let building = self.logic.world.resolve_building_ref(&self.logic.units, &reference, None);
+        overlay_renderer::draw_hover_status(
+            &self.logic.world,
+            building,
+            team,
+            self.input.down(&self.bindings, Binding::RotatePlaced),
+            || native.renderer.icon_region("cancel"),
+            || native.renderer.region("place-arrow"),
+            &mut self.draw_list,
+        );
+        Ok(())
+    }
+
+    fn append_building_select(
+        &mut self,
+        reference: &mindustry::world::BuildingRef,
+        pixelate: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let native = self.native.as_mut().unwrap();
+        let building = self.logic.world.resolve_building_ref(&self.logic.units, reference, None);
         self.draw_list.reset();
         self.draw_list.z = Layer::OVERLAY_UI;
         if mindustry::world::blocks::storage::draw_select(
@@ -155,12 +219,24 @@ impl Application {
             &self.logic.units,
             &self.logic.combat.bullet_types,
             &native.renderer,
-            &reference,
+            reference,
             &mut self.draw_list,
         ) {
             return Ok(());
         }
         let scale = 0.25 / (native.window.scale_factor() as f32 * self.ui_scale);
+        if mindustry::world::blocks::campaign::accelerator::draw_select(
+            &self.logic.world,
+            building,
+            &self.ui.bundle,
+            pixelate,
+            &|text| {
+                super::native_draw_group::measure_player_text(&native.renderer, text, scale, None)
+            },
+            &mut self.draw_list,
+        ) {
+            return Ok(());
+        }
         let icon = LogicSelection {
             logic: &self.logic,
             bundle: &self.ui.bundle,

@@ -2,25 +2,34 @@
 // Source: core/src/mindustry/world/blocks/sandbox/ItemVoid.java (flowItems)
 // Source: core/src/mindustry/world/blocks/campaign/LaunchPad.java (display)
 // Source: core/src/mindustry/world/blocks/campaign/LandingPad.java (display)
+// Source: core/src/mindustry/world/blocks/units/UnitFactory.java (display)
+// Source: core/src/mindustry/world/blocks/units/UnitAssembler.java (display)
+// Source: core/src/mindustry/world/blocks/logic/TileableLogicDisplay.java
 //! Borrowed header, persistent bars and flow rows for the placement hover panel.
 //! Flow sampling belongs to PlacementFragment's update listener, never to drawing.
 use crate::{
     arc::util::strings,
-    core::World,
+    core::{Logic, World},
+    ctype::ContentRef,
     entities::UnitWorld,
     graphics::draw::{DrawList, FontKind, TextureRegion, align},
     type_::Category,
     ui::{
         Bundle, Styles,
-        dialogs::{campaign_build_config, research_dialog::CampaignView},
+        dialogs::{
+            building_view::payload_state, campaign_build_config, research_dialog::CampaignView,
+        },
         element::{Bounds, TextMetrics, WHITE, rgba},
-        fonts::ContentIcons,
+        fonts::{ContentIcons, icon_code},
     },
     world::{
         Building, BuildingRef,
         blocks::{
             campaign::landing_pad,
             distribution::runtime::{LogisticsBlock, LogisticsState},
+            logic::runtime::{LogicDefinition, LogicState},
+            payloads::{PayloadDefinition, PayloadState},
+            units::{UnitDefinition, UnitState},
         },
         modules::ItemModule,
     },
@@ -30,10 +39,219 @@ use std::borrow::Cow;
 const PAD_LABEL_WIDTH: f32 = 200.0;
 const PAD_LABEL_PADDING: f32 = 4.0;
 
-fn display_header<'a>(
+/// The assembler's module images are added when display(Table) builds the row.
+/// The produced unit and the factory's current plan are live label providers.
+#[derive(Default)]
+pub(super) enum OutputRow {
+    #[default]
+    None,
+    Factory,
+    Assembler(Vec<ContentRef>),
+    DisplayTooLarge(i32),
+}
+
+impl OutputRow {
+    pub(super) fn build(logic: &Logic, building: &Building, team: crate::TeamId) -> Self {
+        let world = &logic.world;
+        if let Some(handle) = world.processors.definitions.get(&building.block.object_id()) {
+            if let LogicDefinition::TileableDisplay(config) = &*handle.borrow() {
+                let LogicState::TileableDisplay(display) = crate::ui::dialogs::building_view::logic_state(
+                    world, &logic.units, &building.reference,
+                ) else {
+                    unreachable!()
+                };
+                if display.display_too_large(config) {
+                    return Self::DisplayTooLarge(config.max_display_dimensions);
+                }
+            }
+        }
+        let Some(handle) = world.payloads.definitions.get(&building.block.object_id()) else {
+            return Self::None;
+        };
+        match &*handle.borrow() {
+            PayloadDefinition::Units(UnitDefinition::Factory(_)) => Self::Factory,
+            PayloadDefinition::Units(UnitDefinition::Assembler(_)) if building.team == team => {
+                let PayloadState::Units(UnitState::Assembler(state)) =
+                    payload_state(world, &logic.units, &building.reference)
+                else {
+                    unreachable!()
+                };
+                let mut modules = Vec::new();
+                for reference in &state.modules {
+                    let module = world.resolve_building_ref(&logic.units, reference, None);
+                    if modules.last() != Some(&module.block) {
+                        modules.push(module.block.clone());
+                    }
+                }
+                Self::Assembler(modules)
+            }
+            _ => Self::None,
+        }
+    }
+
+    fn factory_unit<'a>(
+        world: &World,
+        units: &'a UnitWorld,
+        building: &Building,
+    ) -> Option<&'a crate::type_::UnitType> {
+        let definition = world.payloads.definitions[&building.block.object_id()].borrow();
+        let PayloadDefinition::Units(UnitDefinition::Factory(factory)) = &*definition else {
+            unreachable!()
+        };
+        let PayloadState::Units(UnitState::Factory(state)) =
+            payload_state(world, units, &building.reference)
+        else {
+            unreachable!()
+        };
+        state.unit_type(factory).map(|id| units.unit_type(id))
+    }
+
+    fn height(
+        &self,
+        world: &World,
+        units: &UnitWorld,
+        building: &Building,
+        scale: f32,
+        bundle: &Bundle,
+        metrics: &dyn TextMetrics,
+        width: f32,
+    ) -> f32 {
+        match self {
+            Self::None => 0.0,
+            Self::DisplayTooLarge(limit) => metrics.wrapped_height(
+                &bundle.format("bar.displaytoolarge", &[&limit.to_string()]),
+                FontKind::Default,
+                scale,
+                width,
+            ),
+            Self::Factory => {
+                let name = Self::factory_unit(world, units, building).map_or_else(
+                    || bundle.get("none").unwrap(),
+                    |unit| unit.localized_name.as_str(),
+                );
+                (28.0 * scale).max(metrics.wrapped_height(
+                    name,
+                    FontKind::Default,
+                    scale,
+                    230.0 * scale,
+                ))
+            }
+            Self::Assembler(modules) => {
+                let icons_height = if modules.is_empty() {
+                    0.0
+                } else {
+                    32.0 * scale
+                };
+                metrics
+                    .line_height(FontKind::Default, scale)
+                    .max(icons_height)
+                    + 8.0 * scale
+            }
+        }
+    }
+
+    fn draw(
+        &self,
+        list: &mut DrawList,
+        logic: &Logic,
+        building: &Building,
+        x: f32,
+        y: f32,
+        scale: f32,
+        bundle: &Bundle,
+        icons: &ContentIcons,
+        metrics: &dyn TextMetrics,
+        width: f32,
+    ) {
+        let world = &logic.world;
+        let units = &logic.units;
+        let size = 32.0 * scale;
+        match self {
+            Self::None => return,
+            Self::DisplayTooLarge(limit) => {
+                list.color = crate::arc::graphics::Color::SCARLET;
+                list.text_wrapped(
+                    bundle.format("bar.displaytoolarge", &[&limit.to_string()]),
+                    [x, y],
+                    width,
+                    scale,
+                    align::LEFT | align::TOP,
+                    FontKind::Default,
+                );
+            }
+            Self::Factory => {
+                let unit = Self::factory_unit(world, units, building);
+                let name = unit.map_or_else(
+                    || bundle.get("none").unwrap(),
+                    |unit| unit.localized_name.as_str(),
+                );
+                let label_height =
+                    metrics.wrapped_height(name, FontKind::Default, scale, 230.0 * scale);
+                let center = y - (28.0 * scale).max(label_height) * 0.5;
+                let top = center + 14.0 * scale;
+                if let Some(unit) = unit {
+                    icon(list, unit.ui_icon.as_ref().unwrap(), x, top, size);
+                } else {
+                    list.color = rgba(0xbfbfbfff);
+                    list.glyph_region_fit(
+                        icon_code("cancel").unwrap(),
+                        FontKind::Icon,
+                        [x, top - size, size, size],
+                    );
+                }
+                list.color = rgba(0xbfbfbfff);
+                list.text_wrapped(
+                    name,
+                    [x + 34.0 * scale, center + label_height / 2.0],
+                    230.0 * scale,
+                    scale,
+                    align::LEFT | align::TOP,
+                    FontKind::Default,
+                );
+            }
+            Self::Assembler(modules) => {
+                let definition = world.payloads.definitions[&building.block.object_id()].borrow();
+                let PayloadDefinition::Units(UnitDefinition::Assembler(config)) = &*definition
+                else {
+                    unreachable!()
+                };
+                let PayloadState::Units(UnitState::Assembler(state)) =
+                    payload_state(world, units, &building.reference)
+                else {
+                    unreachable!()
+                };
+                let unit = units.unit_type(state.plan(config).unit);
+                let center = y - self.height(world, units, building, scale, bundle, metrics, width) * 0.5;
+                let mut left = x;
+                for module in modules {
+                    let image = world.resolve_block(module).ui_icon.as_ref().unwrap();
+                    icon(list, image, left, center + size * 0.5, size);
+                    left += 36.0 * scale;
+                }
+                list.color = WHITE;
+                list.text(
+                    format!(
+                        "[accent] -> []{} {}",
+                        icons.unicode_str(&unit.name),
+                        unit.localized_name
+                    ),
+                    [left, center],
+                    scale,
+                    0.0,
+                    align::LEFT,
+                    FontKind::Default,
+                );
+            }
+        }
+        list.color = WHITE;
+    }
+}
+
+pub(super) fn display_header<'a>(
     world: &'a World,
     units: &'a UnitWorld,
     building: &Building,
+    player_team: crate::TeamId,
     bundle: &Bundle,
 ) -> (Cow<'a, str>, &'a TextureRegion) {
     let own_tile = world.resolve_tile(building.tile_ref());
@@ -56,10 +274,18 @@ fn display_header<'a>(
             );
         }
         let block = world.resolve_block(&displayed.block);
-        return (
-            Cow::Borrowed(&block.localized_name),
-            block.ui_icon.as_ref().unwrap(),
-        );
+        let mut name = Cow::Borrowed(block.localized_name.as_str());
+        if displayed.team == crate::game::team::DERELICT {
+            name.to_mut().push('\n');
+            name.to_mut().push_str(bundle.get("block.derelict").unwrap());
+        } else if displayed.team != player_team {
+            let emoji = crate::game::Team::get(displayed.team as i32).emoji();
+            if !emoji.is_empty() {
+                name.to_mut().push(' ');
+                name.to_mut().push_str(&emoji);
+            }
+        }
+        return (name, block.ui_icon.as_ref().unwrap());
     }
     let block = world.resolve_block(&building.block);
     (
@@ -130,6 +356,7 @@ pub fn height(
     world: &World,
     units: &UnitWorld,
     building: &Building,
+    name: &str,
     pad_label: Option<&str>,
     network_active: bool,
     bars: &super::building_bars::BuildingBars,
@@ -137,9 +364,12 @@ pub fn height(
     scale: f32,
     bundle: &Bundle,
     metrics: &dyn TextMetrics,
+    content_width: f32,
 ) -> f32 {
-    let (name, _) = display_header(world, units, building, bundle);
-    let mut height = 10.0 * scale + header_height(&name, scale, metrics);
+    let mut height = 10.0 * scale + header_height(name, scale, metrics);
+    height += bars
+        .output
+        .height(world, units, building, scale, bundle, metrics, content_width);
     if !consumption.displayed_for_team() {
         return height;
     }
@@ -206,9 +436,9 @@ fn rate_label(rate: f32, suffix: &str) -> String {
 
 pub fn draw(
     list: &mut DrawList,
-    world: &World,
-    units: &UnitWorld,
+    logic: &crate::core::Logic,
     building: &Building,
+    (name, header_icon): (&str, &TextureRegion),
     pad_label: Option<String>,
     network_active: bool,
     bars: &mut super::building_bars::BuildingBars,
@@ -218,41 +448,45 @@ pub fn draw(
     bundle: &Bundle,
     _styles: &Styles,
     metrics: &dyn TextMetrics,
-    delta: f32,
     bar_top_width: f32,
-    environment_attributes: &crate::world::blocks::Attributes,
+    icons: &ContentIcons,
 ) {
-    let (name, header_icon) = display_header(world, units, building, bundle);
+    let world = &logic.world;
+    let units = &logic.units;
     let x = bounds.x + 5.0 * scale;
     let mut y = bounds.y + bounds.height - 5.0 * scale;
     list.color = WHITE;
     list.nine_patch("button-edge-2", bounds.rect(), scale);
-    icon(list, header_icon, x, y, 32.0 * scale);
+    let text_height = metrics.wrapped_height(name, FontKind::Default, scale, 190.0 * scale);
+    let header = (32.0 * scale).max(text_height);
+    let center = y - header * 0.5;
+    icon(list, header_icon, x, center + 16.0 * scale, 32.0 * scale);
     list.text_wrapped(
-        name.as_ref(),
-        [x + 37.0 * scale, y],
+        name,
+        [x + 37.0 * scale, center + text_height * 0.5],
         190.0 * scale,
         scale,
         align::LEFT | align::TOP,
         FontKind::Default,
     );
-    y -= header_height(&name, scale, metrics);
+    y -= header;
+    let content_width = bounds.width - 10.0 * scale;
     if !consumption.displayed_for_team() {
+        bars.output
+            .draw(list, logic, building, x, y, scale, bundle, icons, metrics, content_width);
         list.color = WHITE;
         return;
     }
     let bar_height = bars.height(scale);
     bars.draw(
         list,
-        world,
-        units,
+        logic,
         &building.reference,
         Bounds::new(x, y - bar_height, bounds.width - 10.0 * scale, bar_height),
         scale,
         bundle,
-        delta,
+        icons,
         bar_top_width,
-        environment_attributes,
     );
     y -= bar_height;
     let consumption_height = consumption.height(scale, bundle, metrics);
@@ -335,6 +569,8 @@ pub fn draw(
         }
     }
     list.color = WHITE;
+    bars.output
+        .draw(list, logic, building, x, y, scale, bundle, icons, metrics, content_width);
     if let Some(label) = pad_label {
         let padding = PAD_LABEL_PADDING * scale;
         list.text_wrapped(

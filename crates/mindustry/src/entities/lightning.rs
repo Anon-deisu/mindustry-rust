@@ -23,9 +23,7 @@ pub struct LightningTarget {
 #[derive(Clone, Debug)]
 pub struct LightningBranch {
     pub bullet_type: ContentId,
-    pub owner: Option<EntityId>,
-    pub owner_unit: Option<super::unit_ref::UnitRef>,
-    pub owner_building: Option<crate::world::BuildingRef>,
+    pub owner: Option<super::bullet::BulletOwner>,
     pub team: TeamId,
     pub color: Color,
     pub damage: f32,
@@ -34,7 +32,6 @@ pub struct LightningBranch {
     pub rotation: f32,
     pub length: i32,
     pub hitter: bool,
-    pub damage_multiplier: f32,
     pub collides_air: bool,
     pub collides_ground: bool,
     pub pierce_cap: i32,

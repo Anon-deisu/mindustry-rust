@@ -8,6 +8,7 @@ use glow::HasContext;
 use mindustry::{
     arc::{graphics::Color, math::Mat},
     core::World,
+    entities::UnitWorld,
     game::SchematicHandle,
     graphics::{
         DrawList,
@@ -291,14 +292,15 @@ impl Renderer {
         &mut self,
         schematic: &SchematicHandle,
         world: &World,
+        units: &UnitWorld,
     ) -> TextureRegion {
         if self.schematics.previews.errored(schematic) {
             return RegionSource::region(self, "error");
         }
-        match self.schematic_buffer(schematic, world) {
+        match self.schematic_buffer(schematic, world, units) {
             Ok(region) => region,
             Err(error) => {
-                eprintln!(
+                crate::native_log::error!(
                     "Failed to get preview for schematic '{}' ({:?}): {error}",
                     schematic.borrow().name(),
                     schematic.borrow().file
@@ -313,6 +315,7 @@ impl Renderer {
         &mut self,
         schematic: &SchematicHandle,
         world: &World,
+        units: &UnitWorld,
     ) -> Result<TextureRegion, Box<dyn Error>> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i64;
         for buffer in self
@@ -331,6 +334,7 @@ impl Renderer {
         let frame = SchematicRenderer::prepare(
             &schematic.borrow(),
             world,
+            units,
             self,
             self.schematics.options,
             &namespace,
@@ -420,9 +424,10 @@ impl Renderer {
         &mut self,
         schematic: &SchematicHandle,
         world: &World,
+        units: &UnitWorld,
         path: &Path,
     ) -> Result<(), Box<dyn Error>> {
-        self.schematic_buffer(schematic, world)?;
+        self.schematic_buffer(schematic, world, units)?;
         let previous = TargetState::capture(self);
         let buffer = self.schematics.previews.get(schematic).unwrap();
         let texture = buffer.target.texture;

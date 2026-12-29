@@ -93,11 +93,11 @@ impl CoreBlock {
     ) -> io::Result<()> {
         let next = crate::game::Team::get(team).id;
         if let Some(builder) = builder
-            && let crate::entities::units::UnitControllerKind::Player(id) =
-                units.resolve_ref(world, builder, detached.as_deref()).controller
+            && let crate::entities::units::UnitControllerKind::Player(handle) =
+                &units.resolve_ref(world, builder, detached.as_deref()).controller
         {
+            let player = frame.players.resolve_handle_mut(handle);
             units.resolve_ref_mut(world, builder, detached.as_deref_mut()).team = next;
-            let player = frame.players.player_mut(id);
             player.team = next;
             if let Some(unit) = &player.unit {
                 units.resolve_ref_mut(world, unit, detached.as_deref_mut()).team = next;
@@ -118,7 +118,7 @@ impl CoreBlock {
         controlled_type: Option<&mut Option<ContentId>>,
     ) -> io::Result<()> {
         let selected = units.resolve_ref(world, unit, None);
-        let crate::entities::units::UnitControllerKind::Player(player) = selected.controller else {
+        let crate::entities::units::UnitControllerKind::Player(player) = &selected.controller else {
             return Ok(());
         };
         let building = world.resolve_building_ref(units, core, None);
@@ -134,7 +134,7 @@ impl CoreBlock {
         if !allow_spawn {
             return Ok(());
         }
-        let player = frame.players.player(player).reference.clone();
+        let player = player.clone();
         let actor = frame.players.resolve_handle(&player);
         let (x, y) = (actor.x, actor.y);
         frame.emit_position_effect(
@@ -168,7 +168,7 @@ impl CoreBlock {
         player: &crate::entities::entity_pool::EntityHandle,
     ) -> io::Result<()> {
         use crate::net::{rpc::RpcPacket, rpc_schema::RpcId};
-        let position = {
+        let tile = {
             let building = world.resolve_building_ref(units, core, None);
             let definition = world.logistics.definitions[&building.block.object_id()].borrow();
             let crate::world::blocks::distribution::runtime::LogisticsBlock::Core(config) =
@@ -183,17 +183,17 @@ impl CoreBlock {
             {
                 return Ok(());
             }
-            building.tile
+            building.tile_ref_opt().cloned()
         };
         if frame.services.net.invokes_locally(RpcId::PlayerSpawn) {
-            Self::player_spawn(world, units, combat, frame, Some(position), Some(player))?;
+            Self::player_spawn(world, units, combat, frame, tile.as_ref(), Some(player))?;
         }
         if frame.services.net.transmits(RpcId::PlayerSpawn) {
             frame
                 .services
                 .net
                 .send_rpc(&RpcPacket::new(RpcId::PlayerSpawn, |output| {
-                    output.write_i32(position)?;
+                    crate::io::type_io::write_tile(output, tile.as_ref())?;
                     output.write_i32(player.id())
                 })?)?;
         }
@@ -206,15 +206,16 @@ impl CoreBlock {
         units: &mut crate::entities::UnitWorld,
         combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-        position: Option<crate::TilePosition>,
+        tile: Option<&crate::world::TileRef>,
         player: Option<&crate::entities::entity_pool::EntityHandle>,
     ) -> io::Result<()> {
-        let (Some(position), Some(player)) = (position, player) else {
+        let (Some(tile), Some(player)) = (tile, player) else {
             return Ok(());
         };
-        let Some(building) = world.build_at(position) else {
+        let Some(reference) = world.resolve_tile(tile).build.as_ref() else {
             return Ok(());
         };
+        let building = world.resolve_building_ref(units, reference, None);
         let Some(definition) = world.logistics.definitions.get(&building.block.object_id()) else {
             return Ok(());
         };
@@ -256,7 +257,7 @@ impl CoreBlock {
             // UnitComp.controller assigns the player before calling PlayerComp.unit.
             // Consequently PlayerComp.unit does not save the discarded AI's command.
             detached.unit.controller =
-                crate::entities::units::UnitControllerKind::Player(player.id());
+                crate::entities::units::UnitControllerKind::Player(player.clone());
             let reference = detached.unit.unit_ref();
             drop(detached.controller);
             units.retain_removed_with_controller(detached.unit, None);

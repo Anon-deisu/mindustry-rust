@@ -7,6 +7,9 @@ use crate::{
 };
 use serde_json::Value;
 
+mod minimal;
+pub use minimal::{pretty_print, write_value};
+
 /// Content references need a registry context rather than global numeric serde IDs.
 pub trait ContextJson: Sized {
     fn to_json(&self, registry: &ContentRegistry, blocks: &BlockStore) -> Result<Value, String>;
@@ -46,7 +49,13 @@ pub fn write<T: ContextJson>(
     registry: &ContentRegistry,
     blocks: &BlockStore,
 ) -> Result<String, String> {
-    serde_json::to_string(&value.to_json(registry, blocks)?).map_err(|e| e.to_string())
+    Ok(write_value(&value.to_json(registry, blocks)?))
+}
+/// MapLocales and SaveMeta.mods have declared String leaf types.
+pub fn read_strings<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
+    let value = super::json_reader::parse_string_values(&text.replace("io.anuke.", ""))
+        .map_err(|e| e.to_string())?;
+    serde_json::from_value(value).map_err(|e| e.to_string())
 }
 pub fn read<T: ContextJson>(text: &str, registry: &ContentRegistry) -> Result<T, String> {
     let value =
@@ -68,9 +77,9 @@ pub fn copy<T: ContextJson>(
     registry: &ContentRegistry,
     blocks: &BlockStore,
 ) -> Result<T, String> {
-    T::from_json(&value.to_json(registry, blocks)?, registry)
+    read(&write(value, registry, blocks)?, registry)
 }
 pub fn print(text: &str) -> Result<String, String> {
-    serde_json::to_string_pretty(&super::json_reader::parse(text).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())
+    let value = super::json_reader::parse_document(text).map_err(|e| e.to_string())?;
+    Ok(pretty_print(&value))
 }

@@ -1,7 +1,6 @@
 // Source: core/src/mindustry/service/GameService.java
 //! The activated platform service owns the enum state and synchronous listeners.
-//! Event registration is provided by event_registration; its activation, Timer
-//! scheduling and remaining build/research/UI listeners need their application owners.
+//! Events are registered on the simulation bus when the client service becomes active.
 use super::{Achievement, AchievementBook, AchievementContext, GameService, SStat, StatState};
 use crate::{
     ContentId, TeamId,
@@ -155,7 +154,7 @@ impl<S: GameService> ServiceRuntime<S> {
         }
     }
 
-    fn is_t5(unit: &Unit) -> bool {
+    pub(crate) fn is_t5(unit: &Unit) -> bool {
         matches!(
             unit.type_id,
             UnitTypes::OMURA
@@ -175,18 +174,6 @@ impl<S: GameService> ServiceRuntime<S> {
     ) {
         if state.is_campaign() && unit.is_player() {
             self.complete(Achievement::Drown, context);
-        }
-    }
-
-    pub fn pickup(
-        &mut self,
-        carrier: &Unit,
-        unit: Option<&Unit>,
-        state: &GameState,
-        context: &AchievementContext<'_>,
-    ) {
-        if carrier.is_player() && state.is_campaign() && unit.is_some_and(Self::is_t5) {
-            self.complete(Achievement::PickupT5, context);
         }
     }
 

@@ -207,8 +207,19 @@ pub fn update(
     position: TilePosition,
     delta: f32,
 ) -> io::Result<()> {
-    let building = world.build_at(position).unwrap();
-    let source = building.object_ref();
+    let source = world.build_at(position).unwrap().object_ref();
+    update_ref(world, combat, access, frame, source, delta)
+}
+
+pub(crate) fn update_ref(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    source: BuildingRef,
+    delta: f32,
+) -> io::Result<()> {
+    let building = world.resolve_building_ref(access.world, &source, None);
     let capacity = world.resolve_block(&building.block).item_capacity;
     update_timers(world, combat, access, frame, capacity, delta)?;
     if state_for_ref(world, access.world, &source)
@@ -222,7 +233,8 @@ pub fn update(
             });
             if emit {
                 let building = world.resolve_building_ref(access.world, &source, None);
-                let block = world.resolve_block(&building.block);
+                let origin = building.tile_ref().clone();
+                let block = world.resolve_block(&world.resolve_tile(&origin).block);
                 let (x, y, tx, ty, size, offset) = (
                     building.x,
                     building.y,
@@ -233,7 +245,14 @@ pub fn update(
                 );
                 for dx in 0..size {
                     for dy in 0..size {
-                        if let Some(tile) = world.tile(tx + dx + offset, ty + dy + offset) {
+                        // Tile.getLinkedTiles visits the tile itself for a
+                        // single block, including a carried pad's emptyTile.
+                        let tile = if size > 1 {
+                            world.tile(tx + dx + offset, ty + dy + offset)
+                        } else {
+                            Some(world.resolve_tile(&origin))
+                        };
+                        if let Some(tile) = tile {
                             let (wx, wy, color) = (
                                 tile.x as f32 * TILE_SIZE,
                                 tile.y as f32 * TILE_SIZE,

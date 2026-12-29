@@ -12,7 +12,7 @@ use super::{
 use crate::{
     arc::{
         graphics::Color,
-        math::{Mathf, Rand},
+        math::{Mathf, Rand, Vec2},
     },
     core::World,
     ctype::ContentRef,
@@ -708,17 +708,8 @@ fn draw_beam(
     if carried {
         return;
     }
-    let facing = if state.facing.lasers.is_empty() {
-        beam.scan(
-            block,
-            world,
-            building.tile_x(),
-            building.tile_y(),
-            building.rotation,
-        )
-    } else {
-        state.facing.clone()
-    };
+    // Only updateTile and onProximityUpdate populate BeamDrillBuild.facing.
+    let facing = &state.facing;
     let (dx, dy) = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][building.rotation as usize];
     let (ddx, ddy) =
         [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][(building.rotation as usize + 1) % 4];
@@ -839,25 +830,16 @@ fn draw_beam(
                     % beam.spark_recurrence;
                 let offset = random.range(2.0);
                 let angle = building.rotation as f32 * 90.0 + random.range(beam.spark_spread);
-                let distance = beam.spark_range * fin;
-                let (vx, vy) = (
-                    Mathf::cos_deg(angle) * distance,
-                    Mathf::sin_deg(angle) * distance,
-                );
+                let mut velocity = Vec2::new(beam.spark_range * fin, 0.0);
+                velocity.rotate(angle);
                 draw.color = spark;
                 draw.color.lerp(color, fin);
                 draw.color.a *= lod.alpha2;
                 if fin <= 1.0 {
-                    let angle = Mathf::atan2(vx, vy) * 180.0 / std::f32::consts::PI;
-                    let length = Mathf::slope(fin) * beam.spark_size;
-                    let start = [lx + vx + offset * ddx, ly + vy + offset * ddy];
-                    draw.line(
-                        start,
-                        [
-                            start[0] + Mathf::cos_deg(angle) * length,
-                            start[1] + Mathf::sin_deg(angle) * length,
-                        ],
-                    );
+                    let start = [lx + velocity.x + offset * ddx, ly + velocity.y + offset * ddy];
+                    let mut line = Vec2::ZERO;
+                    line.trns(velocity.angle(), Mathf::slope(fin) * beam.spark_size);
+                    draw.line(start, [start[0] + line.x, start[1] + line.y]);
                 }
             }
             draw.reset();

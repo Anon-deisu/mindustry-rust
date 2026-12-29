@@ -453,7 +453,7 @@ impl Renderer {
                     }
                     let region = base.split('.').next().unwrap();
                     if !prefix && !self.regions.contains_key(region) {
-                        eprintln!(
+                        crate::native_log::warn!(
                             "[Mods] Sprite '{region}' in mod '{}' attempts to override a non-existent sprite.",
                             loaded.name
                         );
@@ -483,7 +483,7 @@ impl Renderer {
                     // Original Mods logs each failed PNG/fit independently and
                     // continues the remaining original task sequence.
                     if let Err(error) = result {
-                        eprintln!(
+                        crate::native_log::error!(
                             "[Mods] Failed to load/pack image {} for mod {}: {error}",
                             path.display(),
                             loaded.name
@@ -503,7 +503,7 @@ impl Renderer {
             // This call is the standalone equivalent of the original build-time
             // base atlas generator; no mod sprite has been overlaid yet.
             for missing in self.prepare_blocks_phase(world, assets, Some(&mut base_environment))? {
-                eprintln!("[Icons] {missing}");
+                crate::native_log::warn!("[Icons] {missing}");
             }
             let mut generated: Vec<_> = self
                 .regions
@@ -541,6 +541,8 @@ impl Renderer {
                     .map_or(IconPage::Main, |(_, p)| *p)
             } else if base_environment.contains(name) {
                 IconPage::Environment
+            } else if region.image.to_string_lossy().starts_with("generated://scorch-") {
+                IconPage::Rubble
             } else if region.image.to_string_lossy().starts_with("generated:")
                 && ((name.ends_with("-ui")
                     && ["block-", "unit-", "item-", "liquid-", "status-"]
@@ -791,31 +793,34 @@ impl Renderer {
     /// Original loadSync visits every mod, including disabled entries.
     pub fn load_mod_icons(&mut self, mods: &Mods) -> Result<(), Box<dyn Error>> {
         for loaded in &mods.mods {
-            let icon = loaded.root.join("icon.png");
-            let path = if icon.exists() {
-                icon
-            } else {
-                loaded.root.join("preview.png")
-            };
-            if !path.exists() {
-                continue;
-            }
-            let result = (|| -> Result<(), Box<dyn Error>> {
-                let image = load_image(&path)?;
-                self.register_linear_rgba(
-                    &format!("mod-icon:{}", loaded.name),
-                    image.width,
-                    image.height,
-                    &image.pixels,
-                )
-            })();
-            if let Err(error) = result {
-                eprintln!(
-                    "[Mods] Failed to load icon for mod '{}': {error}",
-                    loaded.name
-                );
-            }
+            self.load_mod_icon(loaded);
         }
         Ok(())
+    }
+
+    pub fn load_mod_icon(&mut self, loaded: &mindustry::modding::LoadedMod) {
+        let icon = loaded.root.join("icon.png");
+        let path = if icon.exists() {
+            icon
+        } else {
+            loaded.root.join("preview.png")
+        };
+        if !path.exists() {
+            return;
+        }
+        let result = load_image(&path).and_then(|image| {
+            self.register_linear_rgba(
+                &format!("mod-icon:{}", loaded.name),
+                image.width,
+                image.height,
+                &image.pixels,
+            )
+        });
+        if let Err(error) = result {
+            crate::native_log::error!(
+                "[Mods] Failed to load icon for mod '{}': {error}",
+                loaded.name
+            );
+        }
     }
 }

@@ -1,5 +1,6 @@
 pub mod binding;
 pub mod command_selection;
+mod desktop_cursor;
 pub mod desktop_input;
 pub mod input_handler;
 pub mod mobile_input;

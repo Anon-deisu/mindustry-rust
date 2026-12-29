@@ -75,13 +75,13 @@ pub fn read_data_patches<R: Read>(
             input.read_exact(&mut hash)?;
             asset.base_mut().set_hash(hash);
             if !asset.base().is_cached(cache) {
-                eprintln!("Asset {}: cache file not found.", asset.base().path);
+                crate::arc::util::log::warn!("Asset {}: cache file not found.", asset.base().path);
             }
         }
         if DataAsset::valid_path(&path) {
             assets.push(asset);
         } else {
-            eprintln!("Skipping asset with an invalid path: {path}");
+            crate::arc::util::log::warn!("Skipping asset with an invalid path: {path}");
         }
     }
     Ok(assets)

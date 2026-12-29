@@ -293,12 +293,10 @@ impl TractorBeamBuild {
             self.last_y = y;
             self.strength = Mathf::lerp_delta(self.strength, 1.0, 0.1, delta);
             if !units.headless {
-                events.push(TurretEvent::Loop {
-                    building: building.id,
+                events.push(TurretEvent::Ambient {
                     name: config.shoot_sound.clone(),
                     x: building.x,
                     y: building.y,
-                    playing: true,
                     volume: config.shoot_sound_volume,
                 });
             }

@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/maps/filters/MirrorFilter.java
-use super::{FilterContent, GenerateFilter, GenerateInput};
-use crate::{arc::math::Vec2, world::Tiles};
+use super::{FilterContent, GenerateFilter, GenerateInput, TileProvider};
+use crate::arc::math::Vec2;
 
 #[derive(Clone, Debug)]
 pub struct MirrorFilter {
@@ -71,7 +71,12 @@ impl MirrorFilter {
 }
 
 impl GenerateFilter for MirrorFilter {
-    fn apply_tile(&self, input: &mut GenerateInput, tiles: &Tiles, content: &impl FilterContent) {
+    fn apply_tile(
+        &self,
+        input: &mut GenerateInput,
+        tiles: &impl TileProvider,
+        content: &impl FilterContent,
+    ) {
         let mut direction = Vec2::ZERO;
         direction.trns_exact(self.angle.wrapping_sub(90) as f32, 1.0);
         let (dx, dy) = (direction.x, direction.y);
@@ -86,12 +91,11 @@ impl GenerateFilter for MirrorFilter {
             self.mirror(input.width, input.height, &mut point, start, end);
             let tile = input.tile(tiles, point.x, point.y);
             input.floor = tile.floor.clone();
-            if !content.synthetic(&tile.block) {
+            if !content.synthetic(tile.block) {
                 input.block = tile.block.clone();
             }
             input.overlay = tile.overlay.clone();
-            input.packed_data =
-                GenerateInput::from_tile(tile, input.width, input.height).packed_data;
+            input.packed_data = tile.packed_data;
         }
     }
 }

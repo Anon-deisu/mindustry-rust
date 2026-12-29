@@ -17,7 +17,7 @@ use std::{collections::HashMap, error::Error, path::Path};
 
 pub(super) struct EnvironmentGpu {
     renderers: EnvRenderers,
-    textures: HashMap<String, Texture>,
+    pub(super) textures: HashMap<String, Texture>,
     rays_region: TextureRegion,
     distortion_region: TextureRegion,
     program: glow::Program,

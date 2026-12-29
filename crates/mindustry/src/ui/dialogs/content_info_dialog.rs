@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/ui/dialogs/ContentInfoDialog.java
 // Source: core/src/mindustry/world/meta/StatValues.java
+// Source: core/src/mindustry/world/blocks/storage/CoreBlock.java (setStats)
 // Source: core/src/mindustry/entities/abilities/Ability.java
 // Source: core/src/mindustry/entities/abilities/ArmorPlateAbility.java
 // Source: core/src/mindustry/entities/abilities/EnergyFieldAbility.java
@@ -131,6 +132,7 @@ enum Cell {
 /// from the live UnitType, Ability, Weapon and BulletDefinition during display.
 #[derive(Clone)]
 enum InfoCell {
+    ContentButton(ContentValue),
     Space {
         width: f32,
         height: f32,
@@ -325,6 +327,7 @@ impl ContentInfoDialog {
     fn info_cell_size(&self, cell: &InfoCell, metrics: &impl TextMetrics) -> [f32; 2] {
         let line = metrics.line_height(FontKind::Default, self.scale);
         match cell {
+            InfoCell::ContentButton(_) => [40.0 * self.scale; 2],
             InfoCell::Space { width, height } => [width * self.scale, height * self.scale],
             InfoCell::Glyph { size, .. } => [size * self.scale, size * self.scale],
             InfoCell::Text {
@@ -486,6 +489,32 @@ impl ContentInfoDialog {
                     cell_size[0].max(uniform)
                 };
                 match cell {
+                    InfoCell::ContentButton(content) => {
+                        let side = cell_size[0];
+                        let bounds = Bounds::new(cx, cy - side, side, side);
+                        let state = if self.pressed == Some(self.links.len() + 2) {
+                            "down"
+                        } else if bounds.contains(self.pointer[0], self.pointer[1]) {
+                            "over"
+                        } else {
+                            "up"
+                        };
+                        styles
+                            .get("flatBordert")
+                            .drawable(state)
+                            .unwrap()
+                            .draw(list, bounds, self.scale, 1.0);
+                        list.color = WHITE;
+                        list.text(
+                            "?",
+                            [cx + side / 2.0, cy - side / 2.0],
+                            self.scale,
+                            0.0,
+                            align::CENTER,
+                            FontKind::Default,
+                        );
+                        self.links.push((bounds, content.clone(), String::new()));
+                    }
                     InfoCell::Space { .. } => { /* Table padding occupies layout without a drawable. */
                     }
                     InfoCell::Glyph {
@@ -2377,6 +2406,43 @@ impl ContentInfoDialog {
                 cells.push(Cell::RowBreak);
                 cells.push(Cell::Table(table));
             }
+            StatValue::CoreUnit { unit } => {
+                let unit = logic.units.unit_type(*unit);
+                let mut names = InfoTable::default();
+                names.text(&unit.localized_name);
+                if self.console {
+                    names.text(format!("[lightgray]{}", unit.name));
+                }
+                let button = if unit.unlocked_now_rules(
+                    logic.state.is_campaign(),
+                    network_client,
+                    &logic.state.rules.researched,
+                ) {
+                    InfoCell::ContentButton(unit.content_value())
+                } else {
+                    // Element.visible(false) keeps the button's Table cell occupied.
+                    InfoCell::Space {
+                        width: 40.0,
+                        height: 40.0,
+                    }
+                };
+                let mut panel = InfoTable::panel(false);
+                panel.gap = 10.0;
+                panel.grow_column = Some(1);
+                panel.rows.push(vec![
+                    // Only the question button links to the unit's content dialog.
+                    InfoCell::content(&unit.unlockable, true, 40.0),
+                    InfoCell::Table(names),
+                    button,
+                ]);
+                let mut card = InfoTable {
+                    margin: 5.0,
+                    ..InfoTable::default()
+                };
+                card.table(panel);
+                cells.push(Cell::RowBreak);
+                cells.push(Cell::Table(card));
+            }
             StatValue::UnitAbilities { unit } => {
                 let abilities: Vec<_> = logic
                     .units
@@ -2527,44 +2593,73 @@ impl ContentInfoDialog {
                     }));
                 }
             }
-            StatValue::ItemFilter { items, time_period } => {
-                let visible = items
-                    .iter()
-                    .filter(|id| {
-                        let item = &world.items[**id as usize];
-                        item.unlocked_now_rules(
+            StatValue::RequiredPayload { stack } => {
+                let stack = stack.borrow();
+                let (content, hidden) = Self::payload_stat_content(logic, &stack.item);
+                let mut icon = InfoCell::content_tooltip(content, hidden, 32.0, true);
+                if let InfoCell::Image { amount, .. } = &mut icon {
+                    *amount = (stack.amount != 0).then(|| {
+                        crate::ui::format::format_amount(i64::from(stack.amount), bundle)
+                    });
+                }
+                cells.push(Cell::Table(InfoTable {
+                    gap: 4.0,
+                    rows: vec![vec![icon, InfoCell::text(&content.localized_name)]],
+                    ..InfoTable::default()
+                }));
+            }
+            StatValue::PayloadList { entries } => {
+                let mut table = InfoTable {
+                    gap: 4.0,
+                    ..InfoTable::default()
+                };
+                if entries.is_empty() {
+                    table.text(bundle.resolve("@none.inmap"));
+                }
+                for group in entries.chunks(5) {
+                    let mut row = Vec::new();
+                    for content in group {
+                        let (content, hidden) = Self::payload_stat_content(logic, content);
+                        if let Some(region) = &content.ui_icon
+                            && atlas.has_region(&region.name)
+                        {
+                            row.push(InfoCell::content(content, hidden, 24.0));
+                        }
+                        row.push(InfoCell::text(&content.localized_name));
+                    }
+                    table.rows.push(row);
+                }
+                cells.push(Cell::Table(table));
+            }
+            StatValue::ItemFilter {
+                consumer,
+                time_period,
+            } => {
+                let visible = world.items.iter().filter(|item| {
+                    consumer.accepts_item(item)
+                        && item.unlocked_now_rules(
                             logic.state.is_campaign(),
                             network_client,
                             &logic.state.rules.researched,
-                        ) && !item.is_hidden()
-                    })
-                    .copied()
-                    .collect::<Vec<_>>();
-                for (index, id) in visible.iter().enumerate() {
-                    self.stat_cells(
-                        &StatValue::Items {
-                            stacks: vec![crate::type_::ItemStack {
-                                item: *id,
-                                amount: if *time_period > 0.0 { 1 } else { 0 },
-                            }],
-                            display_name: true,
-                            time_period: (*time_period > 0.0).then_some(*time_period),
-                        },
-                        logic,
-                        network_client,
-                        bundle,
-                        icons,
-                        atlas,
-                        path,
-                        cells,
-                    );
-                    if index + 1 != visible.len() {
+                        )
+                        && !item.is_hidden()
+                });
+                for (index, item) in visible.enumerate() {
+                    if index != 0 {
                         cells.push(Cell::Text("/".into()));
                     }
+                    Self::item_stack_cells(
+                        &crate::type_::ItemStack::new(item.id, i32::from(*time_period > 0.0)),
+                        world,
+                        true,
+                        (*time_period > 0.0).then_some(*time_period),
+                        bundle,
+                        cells,
+                    );
                 }
             }
             StatValue::ItemEfficiency {
-                entries,
+                consumer,
                 time_period,
             } => {
                 let mut table = InfoTable {
@@ -2572,16 +2667,18 @@ impl ContentInfoDialog {
                     gap: 5.0,
                     ..InfoTable::default()
                 };
-                for (id, efficiency, duration_multiplier) in entries {
-                    let item = &world.items[*id as usize];
-                    if !item.unlocked_now_rules(
-                        logic.state.is_campaign(),
-                        network_client,
-                        &logic.state.rules.researched,
-                    ) || item.is_hidden()
+                for item in &world.items {
+                    if !consumer.accepts_item(item)
+                        || !item.unlocked_now_rules(
+                            logic.state.is_campaign(),
+                            network_client,
+                            &logic.state.rules.researched,
+                        )
+                        || item.is_hidden()
                     {
                         continue;
                     }
+                    let (efficiency, duration_multiplier) = consumer.item_efficiency_stat(item);
                     let time = 1.0 / (time_period * duration_multiplier / 60.0);
                     let label = if *time_period > 0.0 {
                         format!(
@@ -2594,6 +2691,7 @@ impl ContentInfoDialog {
                         item.localized_name.clone()
                     };
                     let mut panel = InfoTable::panel(false);
+                    panel.grow_column = Some(1);
                     panel.rows.push(vec![
                         InfoCell::Image {
                             region: item.ui_icon.clone().expect("Content icon is loaded"),
@@ -2614,6 +2712,52 @@ impl ContentInfoDialog {
                 cells.push(Cell::RowBreak);
                 cells.push(Cell::Table(table));
                 cells.push(Cell::RowBreak);
+            }
+            StatValue::LiquidFilter { consumer, amount }
+            | StatValue::LiquidEfficiency { consumer, amount } => {
+                let efficiency = matches!(value, StatValue::LiquidEfficiency { .. });
+                let mut table = InfoTable {
+                    margin: 5.0,
+                    gap: 5.0,
+                    ..InfoTable::default()
+                };
+                let visible = world.liquids.iter().filter(|liquid| {
+                    consumer.accepts_liquid(liquid)
+                        && liquid.unlocked_now_rules(
+                            logic.state.is_campaign(),
+                            network_client,
+                            &logic.state.rules.researched,
+                        )
+                        && !liquid.is_hidden()
+                });
+                for (index, liquid) in visible.enumerate() {
+                    let display = Self::liquid_table(liquid, *amount, true, bundle);
+                    if efficiency {
+                        let mut panel = InfoTable::panel(false);
+                        panel.grow_column = Some(0);
+                        panel.rows.push(vec![
+                            InfoCell::Table(display),
+                            InfoCell::text(format!(
+                                "[stat]{}",
+                                bundle.format(
+                                    "stat.efficiency",
+                                    &[&auto_fixed(liquid.flammability * 100.0, 3)],
+                                )
+                            )),
+                        ]);
+                        table.table(panel);
+                    } else {
+                        if index != 0 {
+                            cells.push(Cell::Text("/".into()));
+                        }
+                        cells.push(Cell::Table(display));
+                    }
+                }
+                if efficiency {
+                    cells.push(Cell::RowBreak);
+                    cells.push(Cell::Table(table));
+                    cells.push(Cell::RowBreak);
+                }
             }
             StatValue::ItemPercent {
                 item,
@@ -2923,30 +3067,9 @@ impl ContentInfoDialog {
                 per_second,
             } => {
                 let liquid = &world.liquids[*liquid as usize];
-                let mut table = InfoTable {
-                    gap: 3.0,
-                    ..InfoTable::default()
-                };
-                let mut icon = InfoCell::content(&liquid.unlockable, liquid.is_hidden(), 32.0);
-                if let InfoCell::Image {
-                    amount: overlay,
-                    amount_padding,
-                    ..
-                } = &mut icon
-                {
-                    *overlay = (*amount != 0.0).then(|| auto_fixed(*amount, 3));
-                    *amount_padding = true;
-                }
-                let mut row = vec![icon];
-                if *per_second && *amount != 0.0 {
-                    row.push(InfoCell::outline(format!(
-                        "[lightgray]{}",
-                        bundle.get("unit.persecond").unwrap()
-                    )));
-                }
-                row.push(InfoCell::text(&liquid.localized_name));
-                table.rows.push(row);
-                cells.push(Cell::Table(table));
+                cells.push(Cell::Table(Self::liquid_table(
+                    liquid, *amount, *per_second, bundle,
+                )));
             }
             StatValue::Attribute {
                 attribute,
@@ -3076,6 +3199,53 @@ impl ContentInfoDialog {
             }
         }
     }
+    fn payload_stat_content<'a>(
+        logic: &'a crate::core::Logic,
+        payload: &crate::world::blocks::payloads::PayloadContent,
+    ) -> (&'a UnlockableContent, bool) {
+        use crate::world::blocks::payloads::PayloadContent;
+        let value = match payload {
+            PayloadContent::Block(block) => ContentValue::Block(block.clone()),
+            PayloadContent::Unit(id) => ContentValue::Other(ContentKey {
+                content_type: ContentType::Unit,
+                id: *id,
+            }),
+            PayloadContent::Other(key) => ContentValue::Other(*key),
+        };
+        Self::stat_content(logic, &value)
+    }
+
+    fn liquid_table(
+        liquid: &crate::type_::Liquid,
+        amount: f32,
+        per_second: bool,
+        bundle: &Bundle,
+    ) -> InfoTable {
+        let mut icon = InfoCell::content(&liquid.unlockable, liquid.is_hidden(), 32.0);
+        if let InfoCell::Image {
+            amount: overlay,
+            amount_padding,
+            ..
+        } = &mut icon
+        {
+            *overlay = (amount != 0.0).then(|| auto_fixed(amount, 3));
+            *amount_padding = true;
+        }
+        let mut row = vec![icon];
+        if per_second && amount != 0.0 {
+            row.push(InfoCell::outline(format!(
+                "[lightgray]{}",
+                bundle.get("unit.persecond").unwrap()
+            )));
+        }
+        row.push(InfoCell::text(&liquid.localized_name));
+        InfoTable {
+            gap: 3.0,
+            rows: vec![row],
+            ..InfoTable::default()
+        }
+    }
+
     fn scaled_item_table(
         item: &crate::type_::Item,
         amount: f32,
@@ -3134,7 +3304,13 @@ impl ContentInfoDialog {
     ) -> InfoTable {
         let item = &world.items[stack.item as usize];
         let mut table = InfoTable {
-            gap: 4.0,
+            gap: if time_period.is_some() {
+                2.0
+            } else if stack.amount.wrapping_add(4) > 99 {
+                4.0
+            } else {
+                0.0
+            },
             ..InfoTable::default()
         };
         let mut icon =
@@ -3152,7 +3328,7 @@ impl ContentInfoDialog {
                 } else {
                     String::new()
                 },
-                auto_fixed(stack.amount as f32 * 60.0 / period, 3),
+                auto_fixed(stack.amount as f32 / (period / 60.0), 3),
                 bundle.get("unit.persecond").unwrap()
             )));
         } else if display_name {

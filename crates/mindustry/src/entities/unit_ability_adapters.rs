@@ -258,11 +258,7 @@ impl ShieldArcWorld for UnitAbilityContext<'_, '_, '_> {
         bullet.x = x;
         bullet.y = y;
         bullet.vel = Vec2::new(vel_x, vel_y);
-        bullet.owner = Some(owner.id);
-        bullet.owner_unit = Some(owner.unit_ref());
-        bullet.owner_building = None;
-        bullet.owner_damage_multiplier =
-            owner.damage_multiplier * self.frame.state.rules.unit_damage(owner.team);
+        bullet.owner = Some(owner.unit_ref().into());
         bullet.team = owner.team;
         bullet.time = time;
         if let Some(multiplier) = building_damage {
@@ -358,11 +354,7 @@ impl MoveLightningWorld for UnitAbilityContext<'_, '_, '_> {
         rotation: f32,
     ) -> std::io::Result<()> {
         let mut spawn = BulletSpawn::new(bullet, owner.team, x, y, rotation);
-        spawn.owner = Some(owner.id);
-        spawn.owner_unit = Some(owner.unit_ref());
-        spawn.owner_velocity = Some(owner.vel);
-        spawn.damage_multiplier =
-            owner.damage_multiplier * self.frame.state.rules.unit_damage(owner.team);
+        spawn.set_owner(Some(owner.unit_ref().into()));
         self.combat.create_with_owner(
             self.world,
             spawn,

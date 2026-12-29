@@ -6,9 +6,20 @@
 //! realm alive across map reloads while preventing stale `World`/`Settings`
 //! borrows from escaping the frame in which a script runs.
 
+mod event_objects;
+mod game_events;
 mod game_objects;
 mod global_vars;
+mod logic_packets;
+mod menu_result;
+mod network_host;
+mod renderer;
+pub mod settings;
+pub(super) mod packets;
 
+use self::event_objects::EventObject;
+use self::game_events::GameEvent;
+pub use self::game_events::register_simulation_events;
 use super::scripts::call_global;
 use crate::{
     ContentId,
@@ -38,13 +49,20 @@ use std::{
 /// or move to a payload slot without becoming a different Java object.
 #[derive(Clone, Debug)]
 enum HostReference {
-    PlayerEvent(Rc<(crate::entities::entity_pool::EntityHandle, PlayerEvent)>),
+    GameEvent(Rc<GameEvent>),
+    EventObject(EventObject),
+    PlayerEvent(Rc<(Option<EntityHandle>, PlayerEvent)>),
+    MenuResult(Rc<RefCell<crate::ui::menu_builder::MenuResult>>),
+    ServerHost(Rc<RefCell<crate::net::Host>>),
+    Gamemode(crate::game::Gamemode),
     Player(EntityHandle),
     Unit(UnitRef),
     Building(BuildingRef),
     Tile(TileRef),
     Items(ItemModule),
+    Block(crate::ctype::ContentRef),
     Logic(global_vars::LogicBinding),
+    Drawing(renderer::DrawObject),
 }
 
 #[derive(Clone, Debug)]
@@ -94,6 +112,7 @@ pub enum HostValue {
     Bool(bool),
     Number(f64),
     String(String),
+    Utf16(Vec<u16>),
     Object(HostHandle),
     Array(Vec<HostValue>),
     /// ID of a callback rooted by the Boa realm.  The provider stores only the
@@ -136,15 +155,35 @@ pub(crate) enum PlayerEvent {
     Join,
     Leave,
     Chat(String),
+    ClientChat(String),
+    ClientPreConnect(Rc<RefCell<crate::net::Host>>),
+    ClientServerConnect { ip: String, port: i32 },
+    TextureStream(String),
+    Ban(String),
+    Unban(String),
+    IpBan(String),
+    IpUnban(String),
+    MenuChoice {
+        menu_id: i32,
+        option: i32,
+    },
+    TextInput {
+        text_input_id: i32,
+        text: Option<String>,
+    },
+    MenuBuilderChoice {
+        menu_id: i32,
+        result: Rc<RefCell<crate::ui::menu_builder::MenuResult>>,
+    },
     AdminRequest {
-        other: Option<crate::entities::entity_pool::EntityHandle>,
+        other: Option<EntityHandle>,
         action: crate::net::packets::AdminAction,
     },
 }
 
 impl HostEvent {
     pub(crate) fn player(
-        player: crate::entities::entity_pool::EntityHandle,
+        player: impl Into<Option<EntityHandle>>,
         event: PlayerEvent,
     ) -> Self {
         let class = match &event {
@@ -153,10 +192,21 @@ impl HostEvent {
             PlayerEvent::Join => "PlayerJoin",
             PlayerEvent::Leave => "PlayerLeave",
             PlayerEvent::Chat(_) => "PlayerChatEvent",
+            PlayerEvent::ClientChat(_) => "ClientChatEvent",
+            PlayerEvent::ClientPreConnect(_) => "ClientPreConnectEvent",
+            PlayerEvent::ClientServerConnect { .. } => "ClientServerConnectEvent",
+            PlayerEvent::TextureStream(_) => "TextureStreamEvent",
+            PlayerEvent::Ban(_) => "PlayerBanEvent",
+            PlayerEvent::Unban(_) => "PlayerUnbanEvent",
+            PlayerEvent::IpBan(_) => "PlayerIpBanEvent",
+            PlayerEvent::IpUnban(_) => "PlayerIpUnbanEvent",
+            PlayerEvent::MenuChoice { .. } => "MenuOptionChooseEvent",
+            PlayerEvent::TextInput { .. } => "TextInputEvent",
+            PlayerEvent::MenuBuilderChoice { .. } => "MenuBuilderOptionChooseEvent",
             PlayerEvent::AdminRequest { .. } => "AdminRequestEvent",
         };
         // Each firing is a separate Event, even for the same player and action.
-        let event = Rc::new((player, event));
+        let event = Rc::new((player.into(), event));
         let handle = HostHandle::new(
             format!("mindustry.game.EventType.{class}"),
             format!("event:{class}:{:p}", Rc::as_ptr(&event)),
@@ -176,16 +226,35 @@ struct Subscription {
     callback: u64,
 }
 
+/// UI calls made by scripts are consumed in order on the desktop application thread.
+pub enum ScriptUiRequest {
+    UiHotReload,
+    Settings(settings::MenuRequest),
+    SettingChanged {
+        callback: u64,
+        value: SettingValue,
+        label: Option<Rc<RefCell<String>>>,
+    },
+}
+
 /// Shared event registrations for one persistent Scripts realm.  Runtime
 /// providers are short-lived, so this hub is the ownership boundary for JS
 /// callback IDs and survives every map/runtime borrow.
 #[derive(Clone, Default)]
 pub struct HostEventHub {
     subscriptions: Rc<RefCell<Vec<Subscription>>>,
+    ui_requests: Rc<RefCell<Vec<ScriptUiRequest>>>,
     /// ItemModule.empty is shared by all coreless teams in one realm.
     empty_items: Rc<OnceCell<ItemModule>>,
+    graphics: renderer::Graphics,
 }
 impl HostEventHub {
+    pub fn request_ui(&self, request: ScriptUiRequest) {
+        self.ui_requests.borrow_mut().push(request);
+    }
+    pub fn take_ui_requests(&self) -> Vec<ScriptUiRequest> {
+        self.ui_requests.take()
+    }
     pub fn subscribe(&self, class: Option<String>, trigger: Option<String>, callback: u64) {
         self.subscriptions.borrow_mut().push(Subscription {
             class,
@@ -388,6 +457,7 @@ pub(crate) fn into_js(value: HostValue, context: &mut Context) -> JsResult<JsVal
         HostValue::Bool(value) => value.into(),
         HostValue::Number(value) => value.into(),
         HostValue::String(value) => JsString::from(value).into(),
+        HostValue::Utf16(value) => JsString::from(value.as_slice()).into(),
         HostValue::Callback(value) => (value as f64).into(),
         HostValue::Dispatch(_, _) => {
             return Err(JsNativeError::typ()
@@ -431,7 +501,10 @@ fn from_js(value: &JsValue, context: &mut Context) -> JsResult<HostValue> {
         return Ok(HostValue::Number(value));
     }
     if let Some(value) = value.as_string() {
-        return Ok(HostValue::String(value.to_std_string_escaped()));
+        return Ok(match value.to_std_string() {
+            Ok(text) => HostValue::String(text),
+            Err(_) => HostValue::Utf16(value.iter().collect()),
+        });
     }
     let object = value
         .as_object()
@@ -560,6 +633,7 @@ pub struct GameHost<'a> {
     pub net: Option<&'a mut Net>,
     pub local_player: Option<crate::EntityId>,
     pub mouse_world: Option<(f32, f32)>,
+    render_frame: Option<renderer::Frame<'a>>,
     pub headless: bool,
     pub event_hub: HostEventHub,
     pub event_cursor: &'a mut usize,
@@ -588,6 +662,7 @@ impl<'a> GameHost<'a> {
             net,
             local_player,
             mouse_world,
+            render_frame: None,
             headless,
             event_hub,
             event_cursor,
@@ -618,12 +693,14 @@ impl<'a> GameHost<'a> {
             .get(2)
             .and_then(|value| value.parse::<usize>().ok())
             .ok_or_else(|| HostError::new("Malformed connection handle identity"))?;
-        let connection = self
-            .net
+        let store = &self.net
             .as_deref()
             .ok_or_else(|| HostError::new("Network is not available in this application scope"))?
-            .connections
-            .reference(id);
+            .connections;
+        if store.get(&id).is_none() {
+            return Err(HostError::new("Connection handle refers to a retired session"));
+        }
+        let connection = store.reference(id);
         if connection.allocation_id() != allocation {
             return Err(HostError::new(
                 "Connection handle refers to a retired session",
@@ -648,6 +725,9 @@ impl<'a> GameHost<'a> {
     }
 
     fn event_field(&self, object: &HostHandle, field: &str) -> Result<HostValue, HostError> {
+        if let Some(HostReference::GameEvent(event)) = &object.reference {
+            return event.field(field);
+        }
         if let Some(HostReference::Unit(unit)) = &object.reference {
             return match field {
                 "unit" => Ok(Self::unit_value(unit)),
@@ -657,8 +737,47 @@ impl<'a> GameHost<'a> {
         if let Some(HostReference::PlayerEvent(event)) = &object.reference {
             let (player, event) = event.as_ref();
             return match (event, field) {
-                (_, "player") => Ok(Self::player_value(player)),
-                (PlayerEvent::Chat(message), "message") => Ok(HostValue::String(message.clone())),
+                (PlayerEvent::Chat(message) | PlayerEvent::ClientChat(message), "message") => {
+                    Ok(HostValue::String(message.clone()))
+                }
+                (PlayerEvent::ClientPreConnect(host), "host") => Ok(HostHandle::new(
+                    "mindustry.net.Host",
+                    format!("server-host:{:p}", Rc::as_ptr(host)),
+                ).retaining(HostReference::ServerHost(host.clone()))),
+                (PlayerEvent::ClientServerConnect { ip, .. }, "ip") => {
+                    Ok(HostValue::String(ip.clone()))
+                }
+                (PlayerEvent::ClientServerConnect { port, .. }, "port") => {
+                    Ok(HostValue::Number(*port as f64))
+                }
+                (PlayerEvent::TextureStream(name), "name") => Ok(HostValue::String(name.clone())),
+                (PlayerEvent::Ban(uuid) | PlayerEvent::Unban(uuid), "uuid") => {
+                    Ok(HostValue::String(uuid.clone()))
+                }
+                (PlayerEvent::IpBan(ip) | PlayerEvent::IpUnban(ip), "ip") => {
+                    Ok(HostValue::String(ip.clone()))
+                }
+                (
+                    PlayerEvent::MenuChoice { menu_id, .. }
+                    | PlayerEvent::MenuBuilderChoice { menu_id, .. },
+                    "menuId",
+                ) => Ok(HostValue::Number(*menu_id as f64)),
+                (PlayerEvent::MenuChoice { option, .. }, "option") => {
+                    Ok(HostValue::Number(*option as f64))
+                }
+                (PlayerEvent::TextInput { text_input_id, .. }, "textInputId") => {
+                    Ok(HostValue::Number(*text_input_id as f64))
+                }
+                (PlayerEvent::TextInput { text, .. }, "text") => {
+                    Ok(text.clone().map_or(HostValue::Null, HostValue::String))
+                }
+                (PlayerEvent::MenuBuilderChoice { result, .. }, "result") => {
+                    Ok(menu_result::result_handle(result))
+                }
+                (_, "player") if player.is_some()
+                    || matches!(event, PlayerEvent::Ban(_) | PlayerEvent::Unban(_)) => {
+                    Ok(player.as_ref().map_or(HostValue::Null, Self::player_value))
+                }
                 (PlayerEvent::AdminRequest { other, .. }, "other") => {
                     Ok(other.as_ref().map_or(HostValue::Null, Self::player_value))
                 }
@@ -726,20 +845,17 @@ impl<'a> GameHost<'a> {
         )
     }
     fn content(kind: ContentType, id: ContentId) -> HostValue {
-        let class = match kind {
-            ContentType::Item => "mindustry.type.Item",
-            ContentType::Block => "mindustry.world.Block",
-            ContentType::Liquid => "mindustry.type.Liquid",
-            ContentType::Status => "mindustry.type.StatusEffect",
-            ContentType::Unit => "mindustry.type.UnitType",
-            ContentType::Weather => "mindustry.type.Weather",
-            ContentType::Planet => "mindustry.type.Planet",
-            ContentType::Sector => "mindustry.type.Sector",
-            _ => "mindustry.ctype.UnlockableContent",
-        };
+        let class = kind.content_class().unwrap().java_name();
         Self::handle(class, format!("content:{kind}:{id}"))
     }
+    fn block_value(block: &crate::ctype::ContentRef) -> HostValue {
+        HostHandle::new("mindustry.world.Block", format!("content:block:{}", block.object_id()))
+            .retaining(HostReference::Block(block.clone()))
+    }
     fn parse_content(handle: &HostHandle) -> Result<(ContentType, ContentId), HostError> {
+        if let Some(HostReference::Block(block)) = &handle.reference {
+            return Ok((ContentType::Block, block.id()));
+        }
         let Some(value) = handle.key().strip_prefix("content:") else {
             return Err(HostError::new("Expected a content handle"));
         };
@@ -768,6 +884,9 @@ impl<'a> GameHost<'a> {
     fn setting_value(value: HostValue) -> Result<SettingValue, HostError> {
         match value {
             HostValue::Bool(value) => Ok(SettingValue::Bool(value)),
+            HostValue::Number(value) if value == value as i32 as f64 => {
+                Ok(SettingValue::Int(value as i32))
+            }
             HostValue::Number(value) if value.fract() == 0.0 => {
                 Ok(SettingValue::Long(value as i64))
             }
@@ -802,7 +921,11 @@ impl<'a> GameHost<'a> {
         if id < 0 || self.registry.name(kind, id).is_none() {
             return Err(HostError::new(format!("Unknown {kind} content '{name}'")));
         }
-        Ok(Self::content(kind, id))
+        Ok(if kind == ContentType::Block {
+            Self::block_value(&self.logic.world.block_ref(id))
+        } else {
+            Self::content(kind, id)
+        })
     }
     fn content_name(&self, kind: ContentType, id: ContentId) -> Result<String, HostError> {
         self.registry
@@ -1101,8 +1224,11 @@ impl HostRuntime for GameHost<'_> {
             "Vars" => Self::handle("mindustry.Vars", "singleton:Vars"),
             "Call" => Self::handle("mindustry.gen.Call", "singleton:Call"),
             "Core" => Self::handle("arc.Core", "singleton:Core"),
+            "Draw" | "Fill" | "Lines" | "Color" | "Time" | "Layer" => renderer::root(name),
             "Units" => Self::handle("mindustry.entities.Units", "singleton:Units"),
+            "UiHotReload" => Self::handle("mindustry.ui.builder.UiHotReload", "singleton:UiHotReload"),
             "LAccess" => Self::handle("mindustry.logic.LAccess", "singleton:LAccess"),
+            "Gamemode" => Self::handle("mindustry.game.Gamemode", "singleton:Gamemode"),
             "GlobalVars" => Self::handle("mindustry.logic.GlobalVars", "singleton:GlobalVars"),
             "ItemModule" => Self::handle("mindustry.world.modules.ItemModule", "singleton:ItemModule"),
             "Team" => Self::handle("mindustry.game.Team", "singleton:Team"),
@@ -1123,8 +1249,24 @@ impl HostRuntime for GameHost<'_> {
     }
 
     fn get(&mut self, object: &HostHandle, name: &str) -> Result<HostValue, HostError> {
+        if let Some(HostReference::EventObject(event_object)) = &object.reference {
+            return event_object.field(self, name);
+        }
+        if let Some(HostReference::MenuResult(result)) = &object.reference {
+            return menu_result::get(result, object.class(), name);
+        }
+        if let Some(HostReference::ServerHost(host)) = &object.reference {
+            return network_host::host_field(&host.borrow(), name);
+        }
+        if object.class() == "mindustry.game.Gamemode" {
+            return network_host::mode_field(object, name);
+        }
         Ok(match object.key() {
             "singleton:Vars" => match name {
+                "ui" if self.headless => HostValue::Null,
+                "ui" => Self::handle("mindustry.core.UI", "singleton:UI"),
+                "renderer" if self.headless => HostValue::Null,
+                "renderer" => Self::handle("mindustry.core.Renderer", "graphics:Renderer"),
                 "mods" => Self::handle("mindustry.mod.Mods", "singleton:Mods"),
                 "logicVars" => Self::handle("mindustry.logic.GlobalVars", "singleton:GlobalVars"),
                 "player" => self.local_player.map_or(HostValue::Null, |id| {
@@ -1134,14 +1276,20 @@ impl HostRuntime for GameHost<'_> {
                 "state" => Self::handle("mindustry.core.GameState", "singleton:State"),
                 "content" => Self::handle("mindustry.core.ContentLoader", "singleton:Content"),
                 "net" => Self::handle("mindustry.net.Net", "singleton:Net"),
+                "netServer" => Self::handle("mindustry.core.NetServer", "singleton:NetServer"),
+                "netClient" => Self::handle("mindustry.core.NetClient", "singleton:NetClient"),
                 "tilesize" => HostValue::Number(crate::world::TILE_SIZE as f64),
                 "headless" => HostValue::Bool(self.headless),
                 _ => Err(HostError::new(format!("Unknown Vars field '{name}'")))?,
             },
+            key if key.starts_with("graphics:") => self.graphics_field(object, name)?,
             "singleton:GlobalVars" => self.global_field(name)?,
             "singleton:LAccess" => Self::access_field(name)?,
             key if key.starts_with("logic:") => Self::logic_field(object, name)?,
             "singleton:Core" => match name {
+                "camera" => Self::handle("arc.graphics.Camera", "graphics:Camera"),
+                "atlas" => Self::handle("arc.graphics.g2d.TextureAtlas", "graphics:Atlas"),
+                "graphics" => Self::handle("arc.Graphics", "graphics:Graphics"),
                 "settings" => Self::handle("arc.Settings", "singleton:Settings"),
                 "bundle" => Self::handle("arc.util.I18NBundle", "singleton:Bundle"),
                 "input" => Self::handle("arc.Input", "singleton:Input"),
@@ -1167,6 +1315,14 @@ impl HostRuntime for GameHost<'_> {
                 _ => Err(HostError::new(format!("Unknown State field '{name}'")))?,
             },
             "singleton:Rules" => match name {
+                "customBackgroundCallback" => self.logic.state.rules.custom_background_callback.clone()
+                    .map_or(HostValue::Null, HostValue::String),
+                "backgroundTexture" => self.logic.state.rules.background_texture.clone()
+                    .map_or(HostValue::Null, HostValue::String),
+                "backgroundSpeed" => HostValue::Number(self.logic.state.rules.background_speed as f64),
+                "backgroundScl" => HostValue::Number(self.logic.state.rules.background_scl as f64),
+                "backgroundOffsetX" => HostValue::Number(self.logic.state.rules.background_offset_x as f64),
+                "backgroundOffsetY" => HostValue::Number(self.logic.state.rules.background_offset_y as f64),
                 "waves" => HostValue::Bool(self.logic.state.rules.waves),
                 "waveTimer" => HostValue::Bool(self.logic.state.rules.wave_timer),
                 "attackMode" => HostValue::Bool(self.logic.state.rules.attack_mode),
@@ -1203,14 +1359,13 @@ impl HostRuntime for GameHost<'_> {
                     .state
                     .rules
                     .sector
-                    .map_or(HostValue::Null, |sector| {
-                        Self::handle(
-                            "mindustry.type.Sector",
-                            format!("sector:{}:{}", sector.planet, sector.id),
-                        )
-                    }),
+                    .map_or(HostValue::Null, EventObject::sector),
                 _ => Err(HostError::new(format!("Unknown Rules field '{name}'")))?,
             },
+            "singleton:UI" if name == "settings" => Self::handle(
+                "mindustry.ui.dialogs.SettingsMenuDialog",
+                "singleton:SettingsMenuDialog",
+            ),
             "singleton:Settings" => {
                 if name == "modified" {
                     HostValue::Bool(self.settings.modified())
@@ -1411,6 +1566,7 @@ impl HostRuntime for GameHost<'_> {
                 let player = self.logic.players.resolve_handle(object.player()?);
                 match name {
                     "id" => HostValue::Number(player.id as f64),
+                    "con" => self.player_connection(&player.reference),
                     "x" => HostValue::Number(player.x as f64),
                     "y" => HostValue::Number(player.y as f64),
                     "name" => player
@@ -1462,7 +1618,7 @@ impl HostRuntime for GameHost<'_> {
                     "maxHealth" => HostValue::Number(building.max_health as f64),
                     "dead" => HostValue::Bool(building.dead),
                     "team" => Self::team_value(building.team),
-                    "block" => Self::content(ContentType::Block, building.block.id()),
+                    "block" => Self::block_value(&building.block),
                     "tile" => building.tile_ref_opt().map_or(HostValue::Null, |tile| {
                         Self::tile_value(tile.clone())
                     }),
@@ -1485,9 +1641,9 @@ impl HostRuntime for GameHost<'_> {
                     "y" => HostValue::Number(tile.y as f64),
                     "data" => HostValue::Number(tile.data as f64),
                     "build" => tile.build.as_ref().map_or(HostValue::Null, Self::building_value),
-                    "block" => Self::content(ContentType::Block, tile.block.id()),
-                    "floor" => Self::content(ContentType::Block, tile.floor.id()),
-                    "overlay" => Self::content(ContentType::Block, tile.overlay.id()),
+                    "block" => Self::block_value(&tile.block),
+                    "floor" => Self::block_value(&tile.floor),
+                    "overlay" => Self::block_value(&tile.overlay),
                     _ => return Err(HostError::new(format!("Unknown Tile field '{name}'"))),
                 }
             }
@@ -1517,7 +1673,24 @@ impl HostRuntime for GameHost<'_> {
     }
 
     fn set(&mut self, object: &HostHandle, name: &str, value: HostValue) -> Result<(), HostError> {
+        if let Some(HostReference::EventObject(event_object)) = &object.reference {
+            return event_object.set(self, name, value);
+        }
+        if let Some(HostReference::MenuResult(result)) = &object.reference
+            && object.class() == "mindustry.ui.builder.MenuResult"
+        {
+            return menu_result::set(result, name, value);
+        }
+        if let Some(HostReference::ServerHost(host)) = &object.reference {
+            match name {
+                "ping" => host.borrow_mut().ping = number_value(value)? as i32,
+                "port" => host.borrow_mut().port = number_value(value)? as i32,
+                _ => return Err(HostError::new(format!("Host field '{name}' is read-only"))),
+            }
+            return Ok(());
+        }
         match object.key() {
+            key if key.starts_with("graphics:") => self.set_graphics_field(object, name, value),
             key if key.starts_with("logic:") => self.set_logic_field(object, name, value),
             "singleton:Settings" => {
                 self.settings
@@ -1537,6 +1710,12 @@ impl HostRuntime for GameHost<'_> {
             "singleton:Rules" => {
                 let rules = &mut self.logic.state.rules;
                 match name {
+                    "customBackgroundCallback" => rules.custom_background_callback = renderer::nullable_string(value)?,
+                    "backgroundTexture" => rules.background_texture = renderer::nullable_string(value)?,
+                    "backgroundSpeed" => rules.background_speed = number_value(value)? as f32,
+                    "backgroundScl" => rules.background_scl = number_value(value)? as f32,
+                    "backgroundOffsetX" => rules.background_offset_x = number_value(value)? as f32,
+                    "backgroundOffsetY" => rules.background_offset_y = number_value(value)? as f32,
                     "waves" => rules.waves = bool_value(value)?,
                     "waveTimer" => rules.wave_timer = bool_value(value)?,
                     "attackMode" => rules.attack_mode = bool_value(value)?,
@@ -1648,7 +1827,26 @@ impl HostRuntime for GameHost<'_> {
         name: &str,
         args: &[HostValue],
     ) -> Result<HostValue, HostError> {
+        if let Some(HostReference::EventObject(event_object)) = &object.reference {
+            return event_object.call(self, name, args);
+        }
+        if let Some(HostReference::MenuResult(result)) = &object.reference {
+            return menu_result::call(result, object.class(), name, args);
+        }
+        if object.class() == "mindustry.game.Gamemode" {
+            return self.gamemode_method(object, name, args);
+        }
         match object.key() {
+            "singleton:Net" => self.net_method(name),
+            "singleton:Call" if matches!(name, "clientLogicDataReliable" | "clientLogicDataUnreliable") => {
+                self.send_logic_data(name == "clientLogicDataReliable", args)
+            }
+            "singleton:Call" if matches!(name,
+                "clientPacketReliable" | "clientPacketUnreliable"
+                | "clientBinaryPacketReliable" | "clientBinaryPacketUnreliable"
+                | "serverPacketReliable" | "serverPacketUnreliable"
+                | "serverBinaryPacketReliable" | "serverBinaryPacketUnreliable"
+            ) => self.send_packet(name, args),
             "singleton:Call" if name == "sendMessage" => {
                 let message = string_arg(args, 0)?;
                 let net = self.net.as_deref_mut().ok_or_else(|| {
@@ -1723,6 +1921,11 @@ impl HostRuntime for GameHost<'_> {
                 _ => Err(HostError::new(format!("Unknown Team method '{name}'"))),
             },
             "singleton:Units" => self.units_method(name, args),
+            "singleton:UiHotReload" if name == "show" && !self.headless => {
+                self.event_hub.request_ui(ScriptUiRequest::UiHotReload);
+                Ok(HostValue::Undefined)
+            }
+            key if key.starts_with("graphics:") => self.graphics_method(object, name, args),
             "singleton:GlobalVars" => self.global_method(name, args),
             "singleton:LAccess" if name == "values" => Self::access_field("all"),
             key if key.starts_with("logic:") => self.logic_method(object, name, args),
@@ -1744,42 +1947,8 @@ impl HostRuntime for GameHost<'_> {
                     ))),
                 }
             }
-            "singleton:Settings" => match name {
-                "get" => Ok(self
-                    .settings
-                    .get(string_arg(args, 0)?)
-                    .map_or(HostValue::Null, Self::setting)),
-                "has" => Ok(HostValue::Bool(self.settings.has(string_arg(args, 0)?))),
-                "getBool" => Ok(HostValue::Bool(
-                    self.settings.get_bool_or(string_arg(args, 0)?, false),
-                )),
-                "getInt" => Ok(HostValue::Number(
-                    self.settings.get_int_or(string_arg(args, 0)?, 0) as f64,
-                )),
-                "getFloat" => Ok(HostValue::Number(
-                    self.settings.get_float_or(string_arg(args, 0)?, 0.0) as f64,
-                )),
-                "getString" => Ok(self
-                    .settings
-                    .get_string(string_arg(args, 0)?)
-                    .map_or(HostValue::Null, |value| HostValue::String(value.to_owned()))),
-                "put" => {
-                    self.settings.put(
-                        string_arg(args, 0)?.to_owned(),
-                        Self::setting_value(
-                            args.get(1)
-                                .cloned()
-                                .ok_or_else(|| HostError::new("Settings.put requires a value"))?,
-                        )?,
-                    );
-                    Ok(HostValue::Undefined)
-                }
-                "remove" => {
-                    self.settings.remove(string_arg(args, 0)?);
-                    Ok(HostValue::Undefined)
-                }
-                _ => Err(HostError::new(format!("Unknown Settings method '{name}'"))),
-            },
+            "singleton:Settings" => self.settings_method(name, args),
+            "singleton:SettingsMenuDialog" => self.settings_menu_method(name, args),
             "singleton:Bundle" => match name {
                 "get" => Ok(self
                     .bundle
@@ -1958,6 +2127,7 @@ impl HostRuntime for GameHost<'_> {
         Ok(())
     }
     fn drain_events(&mut self) -> Result<Vec<HostEvent>, HostError> {
+        self.logic.events.append(&mut self.logic.world.script_events);
         let cursor = &mut *self.event_cursor;
         let events = &self.logic.events;
         if *cursor > events.len() {
@@ -2061,20 +2231,13 @@ fn event_field(key: &str, field: &str, logic: &Logic) -> Result<HostValue, HostE
                 id.ok_or_else(|| HostError::new("GameOverEvent lacks winner"))?
             ),
         ))),
-        ("UnitCreateEvent", "unit") => {
-            let entity = id.ok_or_else(|| HostError::new("UnitCreateEvent lacks unit"))?;
-            let unit = logic.units.units.get(&entity).ok_or_else(|| {
-                HostError::new(format!("Created Unit {entity} is no longer live"))
-            })?;
-            Ok(GameHost::unit_value(&unit.reference))
-        }
         ("WaveEvent", "wave") => Ok(HostValue::Number(logic.state.wave as f64)),
         _ => Err(HostError::new(format!(
             "Event {class} has no field '{field}'"
         ))),
     }
 }
-fn logic_event(event: &LogicEvent) -> HostEvent {
+pub(super) fn logic_event(event: &LogicEvent) -> HostEvent {
     match event {
         LogicEvent::Trigger(trigger) => HostEvent {
             class: "Trigger".to_owned(),
@@ -2099,6 +2262,7 @@ fn logic_event(event: &LogicEvent) -> HostEvent {
         LogicEvent::Play => simple_event("PlayEvent"),
         LogicEvent::Reset => simple_event("ResetEvent"),
         LogicEvent::Wave => simple_event("WaveEvent"),
+        LogicEvent::Simulation(event) => event.clone(),
         LogicEvent::GameOver { winner } => HostEvent {
             class: "GameOverEvent".to_owned(),
             trigger: None,
@@ -2107,7 +2271,7 @@ fn logic_event(event: &LogicEvent) -> HostEvent {
                 format!("event:GameOverEvent:{winner}"),
             )),
         },
-        LogicEvent::SectorCaptured => simple_event("SectorCaptureEvent"),
+        LogicEvent::SectorCaptured(event) => GameEvent::sector_captured(event),
         LogicEvent::UnitDestroyed { unit, .. } => unit_event("UnitDestroyEvent", unit),
         LogicEvent::UnitSpawn { unit } => unit_event("UnitSpawnEvent", unit),
     }

@@ -1,6 +1,7 @@
 pub mod filters;
 pub mod map;
 pub mod map_exception;
+pub mod map_preview_loader;
 pub mod maps;
 
 pub use map::Map;

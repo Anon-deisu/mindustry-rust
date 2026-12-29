@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/io/SaveVersion.java
+// Source: core/src/mindustry/io/TypeIO.java (readTile/writeTile)
 // Source: annotations/src/main/java/mindustry/annotations/entity/EntityIO.java
 // Source: annotations/src/main/resources/revisions/FireComp/1.json
 // Source: annotations/src/main/resources/revisions/PuddleComp/1.json
@@ -47,8 +48,12 @@ impl DecodedWorldEntity {
         match self {
             Self::Fire(entity) => entity
                 .tile
-                .map(|tile| (FIRE_CLASS, tile, entity.identity.clone())),
-            Self::Puddle(entity) => Some((PUDDLE_CLASS, entity.tile, entity.identity.clone())),
+                .as_ref()
+                .map(|tile| (FIRE_CLASS, tile.pos(), entity.identity.clone())),
+            Self::Puddle(entity) => entity
+                .tile
+                .as_ref()
+                .map(|tile| (PUDDLE_CLASS, tile.pos(), entity.identity.clone())),
             Self::Weather(_) | Self::LaunchPayload(_) => None,
         }
     }
@@ -141,7 +146,7 @@ pub fn write_entity<W: Write>(
 // writeSync. Only the save path above prefixes the revision.
 pub(super) fn write_fire_fields<W: Write>(output: &mut Writes<W>, entity: &Fire) -> io::Result<()> {
     output.write_f32(entity.lifetime)?;
-    output.write_i32(entity.tile.unwrap_or(-1))?;
+    super::type_io::write_tile(output, entity.tile.as_ref())?;
     output.write_f32(entity.time)?;
     output.write_f32(entity.x)?;
     output.write_f32(entity.y)
@@ -153,7 +158,7 @@ pub(super) fn write_puddle_fields<W: Write>(
 ) -> io::Result<()> {
     output.write_f32(entity.amount)?;
     output.write_i16(entity.liquid)?;
-    output.write_i32(entity.tile)?;
+    super::type_io::write_tile(output, entity.tile.as_ref())?;
     output.write_f32(entity.x)?;
     output.write_f32(entity.y)
 }
@@ -212,8 +217,7 @@ pub fn read_entity_with_id<R: Read>(
                 1 => entity.lifetime = input.read_f32()?,
                 _ => return Err(unknown_revision(class, revision)),
             }
-            let tile = input.read_i32()?;
-            entity.tile = world.tile_at(tile).map(|tile| tile.pos());
+            entity.tile = super::type_io::read_tile(input, &world.tiles)?;
             entity.time = input.read_f32()?;
             entity.x = input.read_f32()?;
             entity.y = input.read_f32()?;
@@ -222,7 +226,7 @@ pub fn read_entity_with_id<R: Read>(
         PUDDLE_CLASS => {
             let mut entity = Puddle::new(
                 entity_group::next_id(),
-                -1,
+                None,
                 -1,
                 0.0,
                 0.0,
@@ -245,7 +249,7 @@ pub fn read_entity_with_id<R: Read>(
                 _ => return Err(unknown_revision(class, revision)),
             }
             entity.liquid = read_content(input, ContentType::Liquid, mapper)?;
-            entity.tile = input.read_i32()?;
+            entity.tile = super::type_io::read_tile(input, &world.tiles)?;
             entity.x = input.read_f32()?;
             entity.y = input.read_f32()?;
             Ok(DecodedWorldEntity::Puddle(entity))

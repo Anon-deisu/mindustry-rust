@@ -9,8 +9,10 @@ use crate::{
     ctype::{ContentRef, ContentType},
     io::json_reader::Jval,
     modding::{
-        block_content_fields::{assign_declared, declared_float, declared_int},
-        patch_fields::{Field, content, payload_content, string},
+        block_content_fields::{declared_float, declared_int},
+        patch_blocks::BlockPatch,
+        patch_fields::{Field, PatchObject, content, payload_content, string},
+        patch_plans::PlanField,
     },
     type_::PayloadStack,
     world::{
@@ -130,30 +132,11 @@ pub(super) fn read_field(
     name: &str,
     value: &Jval,
     registry: &ContentRegistry,
-    warnings: &mut Vec<String>,
+    _: &mut Vec<String>,
 ) -> Result<bool, String> {
     let id = reference.object_id();
-    if let Some(handle) = world.cargo.definitions.get(&id) {
-        let mut definition = handle.borrow_mut();
-        let field = match &mut *definition {
-            CargoDefinition::Loader(config) => match name {
-                "unitType" => Field::Content(&mut config.unit_type, ContentType::Unit),
-                "unitBuildTime" => Field::F32(&mut config.unit_build_time),
-                "polyStroke" => Field::F32(&mut config.poly_stroke),
-                "polyRadius" => Field::F32(&mut config.poly_radius),
-                "polySides" => Field::I32(&mut config.poly_sides),
-                "polyRotateSpeed" => Field::F32(&mut config.poly_rotate_speed),
-                "polyColor" => Field::Color(&mut config.poly_color),
-                _ => return Ok(false),
-            },
-            CargoDefinition::UnloadPoint(config) => match name {
-                "staleTimeDuration" => Field::F32(&mut config.stale_time_duration),
-                "topRegion" => Field::Text(&mut config.top_region),
-                _ => return Ok(false),
-            },
-        };
-        assign_declared(field, value, registry, warnings)?;
-        return Ok(true);
+    if world.cargo.definitions.contains_key(&id) {
+        return Ok(false);
     }
     if let Some(handle) = world.defense.blocks.get(&id) {
         // The shared DefenseBlock field reader handles the repair parameters.
@@ -170,75 +153,94 @@ pub(super) fn read_field(
     let PayloadDefinition::Units(config) = &mut *definition else {
         return Err("Expected unit production block".into());
     };
-    let field = match config {
-        UnitDefinition::Block(config) => payload_field(&mut config.payload, name)?,
-        UnitDefinition::Factory(config) => match name {
-            "plans" => {
-                read_sequence(&mut config.plans, value, |plan| {
-                    factory_plan(plan, registry)
-                })?;
-                return Ok(true);
-            }
-            "capacities" => Some(Field::I32Vec(&mut config.capacities)),
-            "createSound" => Some(Field::SoundName(&mut config.create_sound)),
-            "createSoundVolume" => Some(Field::F32(&mut config.create_sound_volume)),
-            _ => payload_field(&mut config.unit.payload, name)?,
-        },
-        UnitDefinition::Reconstructor(config) => match name {
-            "upgrades" => {
-                read_sequence(&mut config.upgrades, value, |entry| {
-                    let Jval::Array(pair) = entry else {
-                        return Err("Reconstructor upgrade requires a pair of units".into());
-                    };
-                    let [from, to] = pair.as_slice() else {
-                        return Err("Reconstructor upgrade requires a pair of units".into());
-                    };
-                    Ok([
-                        content(from, ContentType::Unit, registry)?,
-                        content(to, ContentType::Unit, registry)?,
-                    ])
-                })?;
-                return Ok(true);
-            }
-            "constructTime" => Some(Field::F32(&mut config.construct_time)),
-            "capacities" => Some(Field::I32Vec(&mut config.capacities)),
-            "createSound" => Some(Field::SoundName(&mut config.create_sound)),
-            "createSoundVolume" => Some(Field::F32(&mut config.create_sound_volume)),
-            "showAllCommands" => Some(Field::Bool(&mut config.show_all_commands)),
-            _ => payload_field(&mut config.unit.payload, name)?,
-        },
-        UnitDefinition::Assembler(config) => match name {
-            "plans" => {
-                read_sequence(&mut config.plans, value, |plan| {
-                    assembler_plan(plan, registry)
-                })?;
-                return Ok(true);
-            }
-            "areaSize" => Some(Field::I32(&mut config.area_size)),
-            "droneType" => Some(Field::Content(&mut config.drone_type, ContentType::Unit)),
-            "dronesCreated" => Some(Field::I32(&mut config.drones_created)),
-            "droneConstructTime" => Some(Field::F32(&mut config.drone_construct_time)),
-            "capacities" => Some(Field::I32Vec(&mut config.capacities)),
-            "createSound" => Some(Field::SoundName(&mut config.create_sound)),
-            "createSoundVolume" => Some(Field::F32(&mut config.create_sound_volume)),
-            "consPayload" | "consItem" if matches!(value, Jval::Null) => return Ok(true),
-            "consPayload" | "consItem" => {
+    match (config, name) {
+        (UnitDefinition::Factory(config), "plans") => {
+            read_sequence(&mut config.plans, value, |v| factory_plan(v, registry))?;
+        }
+        (UnitDefinition::Reconstructor(config), "upgrades") => {
+            read_sequence(&mut config.upgrades, value, |v| upgrade(v, registry))?;
+        }
+        (UnitDefinition::Assembler(config), "plans") => {
+            read_sequence(&mut config.plans, value, |v| assembler_plan(v, registry))?;
+        }
+        (UnitDefinition::Assembler(_), "consPayload" | "consItem") => {
+            if !matches!(value, Jval::Null) {
                 return Err(format!("UnitAssembler.{name} is created by init"));
             }
-            "sideRegion1" | "sideRegion2" => return Err(region_error(name)),
-            _ => payload_field(&mut config.payload, name)?,
-        },
-        UnitDefinition::AssemblerModule(config) => match name {
-            "tier" => Some(Field::I32(&mut config.tier)),
-            "sideRegion1" | "sideRegion2" => return Err(region_error(name)),
-            _ => payload_field(&mut config.payload, name)?,
-        },
-    };
-    let Some(field) = field else {
-        return Ok(false);
-    };
-    assign_declared(field, value, registry, warnings)?;
+        }
+        _ => return Ok(false),
+    }
     Ok(true)
+}
+
+impl BlockPatch for CargoDefinition {
+    fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
+        Ok(match self {
+            CargoDefinition::Loader(config) => match name {
+                "unitType" => Field::Content(&mut config.unit_type, ContentType::Unit),
+                "unitBuildTime" => Field::F32(&mut config.unit_build_time),
+                "polyStroke" => Field::F32(&mut config.poly_stroke),
+                "polyRadius" => Field::F32(&mut config.poly_radius),
+                "polySides" => Field::I32(&mut config.poly_sides),
+                "polyRotateSpeed" => Field::F32(&mut config.poly_rotate_speed),
+                "polyColor" => Field::Color(&mut config.poly_color),
+                _ => return base.field(name),
+            },
+            CargoDefinition::UnloadPoint(config) => match name {
+                "staleTimeDuration" => Field::F32(&mut config.stale_time_duration),
+                "topRegion" => Field::Text(&mut config.top_region),
+                _ => return base.field(name),
+            },
+        })
+    }
+}
+
+impl BlockPatch for UnitDefinition {
+    fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
+        let field = match self {
+            UnitDefinition::Block(config) => payload_field(&mut config.payload, name)?,
+            UnitDefinition::Factory(config) => match name {
+                "plans" => Some(Field::Plans(PlanField::Factories(&mut config.plans))),
+                "capacities" => Some(Field::I32Vec(&mut config.capacities)),
+                "createSound" => Some(Field::SoundName(&mut config.create_sound)),
+                "createSoundVolume" => Some(Field::F32(&mut config.create_sound_volume)),
+                _ => payload_field(&mut config.unit.payload, name)?,
+            },
+            UnitDefinition::Reconstructor(config) => match name {
+                "upgrades" => Some(Field::Plans(PlanField::Upgrades(&mut config.upgrades))),
+                "constructTime" => Some(Field::F32(&mut config.construct_time)),
+                "capacities" => Some(Field::I32Vec(&mut config.capacities)),
+                "createSound" => Some(Field::SoundName(&mut config.create_sound)),
+                "createSoundVolume" => Some(Field::F32(&mut config.create_sound_volume)),
+                "showAllCommands" => Some(Field::Bool(&mut config.show_all_commands)),
+                _ => payload_field(&mut config.unit.payload, name)?,
+            },
+            UnitDefinition::Assembler(config) => match name {
+                "plans" => Some(Field::Plans(PlanField::Assemblers(&mut config.plans))),
+                "areaSize" => Some(Field::I32(&mut config.area_size)),
+                "droneType" => Some(Field::Content(&mut config.drone_type, ContentType::Unit)),
+                "dronesCreated" => Some(Field::I32(&mut config.drones_created)),
+                "droneConstructTime" => Some(Field::F32(&mut config.drone_construct_time)),
+                "capacities" => Some(Field::I32Vec(&mut config.capacities)),
+                "createSound" => Some(Field::SoundName(&mut config.create_sound)),
+                "createSoundVolume" => Some(Field::F32(&mut config.create_sound_volume)),
+                "consPayload" | "consItem" => {
+                    return Err(format!("Field '{name}' cannot be edited (protected)"));
+                }
+                "sideRegion1" | "sideRegion2" => return Err(region_error(name)),
+                _ => payload_field(&mut config.payload, name)?,
+            },
+            UnitDefinition::AssemblerModule(config) => match name {
+                "tier" => Some(Field::I32(&mut config.tier)),
+                "sideRegion1" | "sideRegion2" => return Err(region_error(name)),
+                _ => payload_field(&mut config.payload, name)?,
+            },
+        };
+        match field {
+            Some(field) => Ok(field),
+            None => base.field(name),
+        }
+    }
 }
 
 fn region_error(name: &str) -> String {
@@ -340,7 +342,26 @@ fn plan_fields(
     Ok((unit.ok_or("Missing unit in unit plan")?, time))
 }
 
-fn factory_plan(value: &Jval, registry: &ContentRegistry) -> Result<UnitPlan, String> {
+pub(in crate::modding) fn upgrade(
+    value: &Jval,
+    registry: &ContentRegistry,
+) -> Result<[ContentId; 2], String> {
+    let Jval::Array(pair) = value else {
+        return Err("Reconstructor upgrade requires a pair of units".into());
+    };
+    let [from, to] = pair.as_slice() else {
+        return Err("Reconstructor upgrade requires a pair of units".into());
+    };
+    Ok([
+        content(from, ContentType::Unit, registry)?,
+        content(to, ContentType::Unit, registry)?,
+    ])
+}
+
+pub(in crate::modding) fn factory_plan(
+    value: &Jval,
+    registry: &ContentRegistry,
+) -> Result<UnitPlan, String> {
     let mut requirements = None;
     let (unit, time) = plan_fields(value, registry, |name, value| {
         if name == "requirements" {
@@ -355,7 +376,10 @@ fn factory_plan(value: &Jval, registry: &ContentRegistry) -> Result<UnitPlan, St
     ))
 }
 
-fn assembler_plan(value: &Jval, registry: &ContentRegistry) -> Result<AssemblerUnitPlan, String> {
+pub(in crate::modding) fn assembler_plan(
+    value: &Jval,
+    registry: &ContentRegistry,
+) -> Result<AssemblerUnitPlan, String> {
     let mut payloads = Vec::new();
     let mut items = None;
     let mut liquids = None;
@@ -387,7 +411,10 @@ fn assembler_plan(value: &Jval, registry: &ContentRegistry) -> Result<AssemblerU
     Ok(plan)
 }
 
-fn payload_stack(value: &Jval, registry: &ContentRegistry) -> Result<PayloadStack, String> {
+pub(in crate::modding) fn payload_stack(
+    value: &Jval,
+    registry: &ContentRegistry,
+) -> Result<PayloadStack, String> {
     let mut item = None;
     let mut amount = 1;
     match value {

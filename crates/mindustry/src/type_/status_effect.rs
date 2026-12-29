@@ -8,6 +8,7 @@ use crate::{
     },
     ctype::{ContentType, UnlockableContent},
     entities::units::StatusEntry,
+    game::event_type::Trigger,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -22,7 +23,7 @@ pub trait StatusTarget {
     fn team(&self) -> TeamId;
     fn in_fog_to_player(&self) -> bool;
     fn emit_effect(&mut self, effect: &str, x: f32, y: f32, color: Color, parentize: bool);
-    fn trigger(&mut self, trigger: &str);
+    fn trigger(&mut self, trigger: Trigger);
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -45,7 +46,7 @@ pub enum StatusTransition {
     Damage {
         amount: StatusDamage,
         piercing: bool,
-        wave_trigger: Option<&'static str>,
+        wave_trigger: Option<Trigger>,
     },
     Burning {
         amount: StatusDamage,
@@ -85,6 +86,7 @@ pub struct StatusEffect {
     pub opposites: HashSet<ContentId>,
     pub outline: bool,
     pub transitions: HashMap<ContentId, StatusTransition>,
+    pub(crate) init_block: Option<fn(&mut [StatusEffect], ContentId)>,
 }
 impl StatusEffect {
     pub fn new(id: ContentId, name: impl Into<String>) -> Self {
@@ -120,6 +122,12 @@ impl StatusEffect {
             opposites: HashSet::new(),
             outline: true,
             transitions: HashMap::new(),
+            init_block: None,
+        }
+    }
+    pub(crate) fn init(all: &mut [StatusEffect], id: ContentId) {
+        if let Some(run) = all[id as usize].init_block {
+            run(all, id);
         }
     }
     pub fn is_hidden(&self) -> bool {
@@ -416,7 +424,7 @@ mod tests {
         fn emit_effect(&mut self, _: &str, x: f32, y: f32, _: Color, _: bool) {
             self.effects.push((x, y));
         }
-        fn trigger(&mut self, _: &str) {}
+        fn trigger(&mut self, _: Trigger) {}
     }
 
     #[test]

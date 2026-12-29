@@ -302,6 +302,29 @@ pub fn routing_duct(
     Ok(())
 }
 
+impl World {
+    /// ConveyorBuild.read calls updateTile directly, including for a sleeping
+    /// conveyor receiving a block snapshot. Its existing next/nextc remain live.
+    pub(crate) fn update_conveyor_after_read(
+        &mut self,
+        id: crate::EntityId,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> io::Result<()> {
+        let building = &self.buildings[&id];
+        if let Some(LogisticsState::Conveyor(_)) =
+            self.logistics.states.get_ref(&building.reference)
+        {
+            let receiver = building.object_ref();
+            let definition = self.logistics.definitions[&building.block.object_id()].clone();
+            let delta = access.world.last_delta;
+            conveyor(self, combat, access, frame, &receiver, &definition, delta)?;
+        }
+        Ok(())
+    }
+}
+
 pub fn conveyor(
     world: &mut World,
     combat: &mut CombatWorld,
@@ -318,23 +341,15 @@ pub fn conveyor(
         })
     };
 
-    use super::super::conveyor::ITEM_SPACE;
-    let sleeping =
+    use super::super::conveyor::{ConveyorActivity, ITEM_SPACE};
+    let activity =
         state_refs::with_build_state(world, access, source, None, None, |body, state| {
             let LogisticsState::Conveyor(state) = state.unwrap() else {
                 unreachable!()
             };
-            state.min_item = 1.0;
-            state.mid = 0;
-            if state.len == 0 && Mathf::equal(body.time_scale, 1.0) {
-                state.clog_heat = 0.0;
-                body.sleep(delta);
-                true
-            } else {
-                false
-            }
+            state.begin_update(body, delta)
         });
-    if sleeping {
+    if activity == ConveyorActivity::Sleep {
         return Ok(());
     }
     let LogisticsState::Conveyor(state) =
@@ -362,20 +377,7 @@ pub fn conveyor(
             else {
                 unreachable!()
             };
-            let next_pos = if i == state.len - 1 {
-                100.0
-            } else {
-                state.ys[i + 1]
-            } - ITEM_SPACE;
-            let movement = Mathf::clamp_range(next_pos - state.ys[i], 0.0, moved);
-            state.ys[i] += movement;
-            if state.ys[i] > next_max {
-                state.ys[i] = next_max;
-            }
-            if state.ys[i] > 0.5 && i > 0 {
-                state.mid = i - 1;
-            }
-            state.xs[i] = Mathf::approach(state.xs[i], 0.0, moved * 2.0);
+            state.advance_item(i, moved, next_max);
             (state.ys[i] >= 1.0, state.ids[i], state.next.clone())
         };
         let mut passed = false;
@@ -456,12 +458,7 @@ pub fn conveyor(
         let LogisticsState::Conveyor(state) = state.unwrap() else {
             unreachable!()
         };
-        if state.min_item < ITEM_SPACE + if state.blend_bits == 1 { 0.3 } else { 0.0 } {
-            state.clog_heat = Mathf::approach_delta(state.clog_heat, 1.0, 1.0 / 60.0, delta);
-        } else {
-            state.clog_heat = 0.0;
-        }
-        body.no_sleep();
+        state.finish_update(body, delta);
     });
     Ok(())
 }

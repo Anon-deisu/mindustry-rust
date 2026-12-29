@@ -3,7 +3,6 @@
 //! TooltipManager. There is no separate clock, event loop, or world snapshot.
 use super::Application;
 use mindustry::{
-    arc::scene::event::CursorChange,
     ctype::RuntimeUnlockContext,
     input::Key,
     ui::{UiInput, fragments::placement_fragment::PlacementContext},
@@ -29,18 +28,78 @@ impl Application {
         }
         let in_game = self.logic.state.is_game() && !self.ui.planet_dialog.shown;
         let editor = self.ui.editor_selection_active() && !self.ui.menu.platform.mobile;
+        let locale_icons = self.ui.editor.locales.choosing_icon()
+            && !self.ui.menu.platform.mobile
+            && !self.ui.loading.captures_input()
+            && !self.ui.error_message.shown()
+            && !self.ui.menus.shown();
+        let generator = (self.ui.editor.generate.shown || self.ui.editor.info_generate.shown)
+            && !self.ui.menu.platform.mobile
+            && !self.ui.logic_dialog.shown
+            && !self.ui.loading.captures_input()
+            && !self.ui.error_message.shown()
+            && !self.ui.menus.shown();
+        let editor_hud = in_game && self.logic.state.is_editor() && self.ui.hud.shown();
         let hud_hover = in_game
             && !self.ui.has_dialog()
             && !self.ui.inventory.has_mouse(self.input.pointer);
         let config_hover = hud_hover && self.ui.config.has_config_mouse(self.input.pointer);
         let hover_enabled = hud_hover && !config_hover;
+        let network_dialog = (self.ui.host.shown || self.ui.join.shown)
+            && !self.ui.player_palette.shown
+            && !self.ui.loading.captures_input()
+            && !self.ui.error_message.shown()
+            && !self.ui.menus.shown();
         // StatValues.withTooltip registers consumption listeners only on desktop.
-        let targets = if editor {
+        let campaign = self.ui.planet_dialog.shown
+            && !self.ui.research_dialog.shown
+            && !self.ui.planet_dialog.loadouts.shown
+            && !self.ui.content_info.shown
+            && !self.ui.error_message.shown()
+            && !self.ui.menus.shown()
+            && !self.ui.loading.captures_input();
+        let menu = self.ui.menu.visible && !self.ui.has_dialog() && !self.ui.menu.console_shown;
+        let paused = self.ui.pause_active();
+        let saves = (self.ui.load_dialog.shown || self.ui.save_dialog.shown)
+            && !self.ui.loading.captures_input()
+            && !self.ui.error_message.shown()
+            && !self.ui.menus.shown();
+        let targets = if menu {
+            vec![self.ui.menu.discord_tooltip_target()]
+        } else if saves && self.ui.save_dialog.shown {
+            self.ui.save_dialog.tooltip_targets(&self.ui.bundle)
+        } else if saves {
+            self.ui.load_dialog.tooltip_targets(&self.ui.bundle)
+        } else if paused {
+            self.ui.paused_dialog.tooltip_targets(&self.ui.bundle)
+        } else if campaign && self.ui.planet_dialog.campaign_rules.shown {
+            self.ui.planet_dialog.campaign_rules.tooltip_targets()
+        } else if campaign {
+            self.ui.planet_dialog.icon_tooltip_target().into_iter().collect()
+        } else if network_dialog && self.ui.host.shown {
+            self.ui.host.tooltip_targets(&self.ui.bundle)
+        } else if network_dialog {
+            self.ui.join.tooltip_targets(&self.ui.bundle)
+        } else if locale_icons {
+            self.ui.editor.locales.icon_tooltip_targets()
+        } else if generator {
+            let dialog = if self.ui.editor.info_generate.shown {
+                &mut self.ui.editor.info_generate
+            } else {
+                &mut self.ui.editor.generate
+            };
+            dialog.tooltip_targets(&self.logic.world, &self.ui.bundle)
+        } else if editor {
             self.ui.editor.block_tooltip_targets()
         } else if config_hover {
             self.ui.config.item_tooltip_targets()
         } else if in_game && !self.ui.menu.platform.mobile {
-            self.ui.placement.consumption_tooltip_targets()
+            let mut targets = self.ui.placement.consumption_tooltip_targets();
+            targets.extend_from_slice(self.ui.hud.core_tooltip_targets());
+            if editor_hud {
+                targets.extend(self.ui.hud.editor_blocks.tooltip_targets());
+            }
+            targets
         } else if in_game {
             self.ui.placement.command_tooltip_targets(&self.logic, &self.ui.bundle)
         } else {
@@ -48,7 +107,7 @@ impl Application {
         };
         self.ui.tooltips.sync_targets(
             targets,
-            editor || hud_hover,
+            menu || saves || paused || campaign || network_dialog || generator || locale_icons || editor || hud_hover,
             self.native.as_ref().unwrap().renderer.font_metrics(),
         );
         let clickable = if editor {
@@ -79,24 +138,17 @@ impl Application {
                 advanced_launch_pad_unlocked: advanced,
                 sun_id: mindustry::content::Planets::SUN,
             };
-            self.ui.placement.consumption_hand_cursor_at(
-                self.input.pointer,
-                self.desktop_input.handler.block.as_ref(),
-                &context,
-            )
+            self.ui.hud.core_attack_hit(self.input.pointer)
+                || editor_hud && self.ui.hud.editor_blocks.clickable_at(self.input.pointer)
+                || self.ui.placement.consumption_hand_cursor_at(
+                    self.input.pointer,
+                    self.desktop_input.handler.block.as_ref(),
+                    &context,
+                )
         } else {
             false
         };
-        if let Some(change) = self.ui.hand_cursor.sync_hover(clickable) {
-            self.native
-                .as_ref()
-                .unwrap()
-                .window
-                .set_cursor(match change {
-                    CursorChange::Hand => winit::window::CursorIcon::Pointer,
-                    CursorChange::Restore => winit::window::CursorIcon::Default,
-                });
-        }
+        self.ui.hand_cursor.sync_hover(clickable);
     }
 
     pub(super) fn input_native_tooltips(&mut self, event: &UiInput) {
@@ -145,13 +197,8 @@ impl Application {
     pub(super) fn leave_native_tooltips(&mut self) {
         self.ui.tooltips.pointer_left();
         self.ui.tooltips.cancel_touch_focus();
-        if self.ui.hand_cursor.sync_hover(false).is_some() {
-            self.native
-                .as_ref()
-                .unwrap()
-                .window
-                .set_cursor(winit::window::CursorIcon::Default);
-        }
+        self.ui.hand_cursor.sync_hover(false);
+        self.native.as_ref().unwrap().set_cursor(mindustry::ui::fonts::Cursor::Arrow);
     }
 
     pub(super) fn touch_native_tooltips(&mut self, touch: &winit::event::Touch) {

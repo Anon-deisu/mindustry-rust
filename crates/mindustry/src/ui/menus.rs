@@ -1,20 +1,23 @@
 // Source: core/src/mindustry/ui/Menus.java
+// Source: core/src/mindustry/ui/builder/UiHotReload.java
 // Source: core/src/mindustry/core/UI.java (showTextInput)
 use super::{
     Bundle, Styles, UiInput,
+    dialogs::load_dialog::{SaveDialogCommand, SaveDialogKind},
     dialogs::network_widgets::DialogFrame,
     element::{Bounds, TextMetrics, WHITE, rgba},
     fonts::icon_code,
     fragments::menu_fragment::MenuPlatform,
     menu_builder::{
-        MenuAssetSource, MenuBuilder, MenuResult, NodeBuilder, StreamImages, UiTree,
+        MenuAssetSource, MenuBuilder, MenuResult, NodeBuilder, StreamImages, UiTree, label, table,
     },
 };
 use crate::{
     arc::{
         events::EventListener,
         scene::ui::text_field::{
-            TextField, TextFieldCommand, TextFieldFilter, TextFieldInput, TextFieldKey, TextFieldStyle,
+            TextField, TextFieldCommand, TextFieldFilter, TextFieldInput, TextFieldKey,
+            TextFieldStyle,
         },
     },
     core::simulation_events::SimulationEvents,
@@ -22,10 +25,18 @@ use crate::{
     game::event_type::TextureStreamEvent,
     graphics::draw::{DrawList, FontKind, align},
 };
-use std::{cell::RefCell, collections::BTreeMap, io, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    fs, io,
+    path::PathBuf,
+    rc::Rc,
+    time::{Instant, SystemTime},
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuCommand {
+    SaveDialog(SaveDialogKind, SaveDialogCommand),
     MenuChoose {
         menu_id: i32,
         option: i32,
@@ -38,7 +49,14 @@ pub enum MenuCommand {
         name: String,
         confirmed: bool,
     },
+    PingLocation {
+        map_position: Option<[f32; 2]>,
+        text: String,
+    },
     RunConsole(String),
+    Pause(super::dialogs::paused_dialog::PauseConfirmation),
+    Planet(super::dialogs::planet_dialog::PlanetCommand),
+    PreviewResult(MenuResult),
     MenuBuilderChoose {
         menu_id: i32,
         result: MenuResult,
@@ -53,7 +71,10 @@ type MenuBuilderListener = Rc<dyn Fn(&mut Player, &mut MenuResult)>;
 #[derive(Clone, Copy)]
 enum TextInputTarget {
     Remote(i32),
+    SaveName(SaveDialogKind, Option<i32>),
     SaveSchematic,
+    RenameSector(crate::type_::SectorId),
+    PingLocation(Option<[f32; 2]>),
     Console,
 }
 
@@ -66,7 +87,10 @@ impl InputField {
     fn new(default: String, max_length: i32, numeric: bool) -> Self {
         let mut field = TextField::default();
         field.set_focused(true);
-        Self { field, initial: Some((default, max_length, numeric)) }
+        Self {
+            field,
+            initial: Some((default, max_length, numeric)),
+        }
     }
     fn prepare(&mut self, metrics: &impl TextMetrics) {
         if let Some((default, max_length, numeric)) = self.initial.take() {
@@ -74,11 +98,78 @@ impl InputField {
             self.field.set_text(&default, metrics);
             self.field.max_length = max_length as usize;
             self.field.filter = numeric.then_some(TextFieldFilter::DigitsOnly);
-            self.field.set_cursor_position(default.encode_utf16().count());
+            self.field
+                .set_cursor_position(default.encode_utf16().count());
         }
     }
 }
 
+struct UiHotReload {
+    file: PathBuf,
+    last_update: Option<SystemTime>,
+    changed: Option<Instant>,
+}
+impl UiHotReload {
+    fn new(file: PathBuf) -> Self {
+        let last_update = fs::metadata(&file).and_then(|m| m.modified()).ok();
+        Self {
+            file,
+            last_update,
+            changed: None,
+        }
+    }
+    fn modified(&mut self) -> bool {
+        let update = fs::metadata(&self.file).and_then(|m| m.modified()).ok();
+        if update != self.last_update {
+            self.last_update = update;
+            self.changed = Some(Instant::now());
+        }
+        if self
+            .changed
+            .is_some_and(|time| time.elapsed().as_millis() > 100)
+        {
+            self.changed = None;
+            true
+        } else {
+            false
+        }
+    }
+    fn reload(&self, frame: &DialogFrame) -> UiTree {
+        let build = |ui: &NodeBuilder| UiTree::new(ui, [frame.width, frame.height], frame.scale);
+        let load = || -> io::Result<UiTree> {
+            let text = fs::read_to_string(&self.file)?;
+            match NodeBuilder::parse(&text) {
+                Ok(ui) => build(&ui),
+                Err(error) => {
+                    // Java String.split drops trailing empty lines; the last line uses the full error.
+                    let lines: Vec<_> = text.trim_end_matches('\n').split('\n').collect();
+                    if error.line > 0 && error.line < lines.len() {
+                        let line = lines[error.line - 1].trim_matches(|ch| ch <= ' ');
+                        build(
+                            &table()
+                                .add(label(format!("[red]Error:[] {error}\n\nLine: [red]{line}"))),
+                        )
+                    } else {
+                        Err(io::Error::new(io::ErrorKind::InvalidData, error))
+                    }
+                }
+            }
+        };
+        load().unwrap_or_else(|error| {
+            build(
+                &table().add(
+                    label(format!("[red]Error reading file![] \n{error}")).label_align("center"),
+                ),
+            )
+            .expect("a label has no slider arguments")
+        })
+    }
+}
+
+enum BuilderSource {
+    Remote(MenuBuilder),
+    Preview(UiHotReload),
+}
 enum RemoteDialogKind {
     Menu {
         menu_id: i32,
@@ -88,7 +179,7 @@ enum RemoteDialogKind {
         follow_up: bool,
     },
     Builder {
-        builder: MenuBuilder,
+        source: BuilderSource,
         tree: UiTree,
     },
     TextInput {
@@ -99,6 +190,7 @@ enum RemoteDialogKind {
         allow_empty: bool,
     },
     Confirm {
+        title: String,
         message: String,
         command: MenuCommand,
     },
@@ -205,8 +297,10 @@ impl Menus {
         self.frame.pressed = None;
     }
     pub fn editing_text(&self) -> bool {
-        matches!(self.dialogs.last().map(|dialog| &dialog.kind),
-            Some(RemoteDialogKind::TextInput { .. }))
+        matches!(
+            self.dialogs.last().map(|dialog| &dialog.kind),
+            Some(RemoteDialogKind::TextInput { .. })
+        )
     }
     pub fn focused_text_field_id(&self) -> Option<u64> {
         match &self.dialogs.last()?.kind {
@@ -285,29 +379,45 @@ impl Menus {
             self.dialogs.retain(|dialog| dialog.identity != identity);
         }
     }
-    pub fn menu_builder(&mut self, builder: MenuBuilder) -> Vec<MenuCommand> {
+    pub fn open_preview(&mut self, file: PathBuf) {
+        let preview = UiHotReload::new(file);
+        let tree = preview.reload(&self.frame);
+        self.push(RemoteDialogKind::Builder {
+            source: BuilderSource::Preview(preview),
+            tree,
+        });
+    }
+    pub fn menu_builder(&mut self, builder: MenuBuilder) -> io::Result<Vec<MenuCommand>> {
+        let tree = UiTree::new(
+            &builder.ui,
+            [self.frame.width, self.frame.height],
+            self.frame.scale,
+        )?;
         let mut commands = Vec::new();
         if let Some(identity) = self.menu_dialogs.remove(&builder.id) {
             if builder.hide_existing {
                 commands.extend(self.close_builder(identity, false));
             }
         }
-        let tree = UiTree::new(
-            &builder.ui,
-            [self.frame.width, self.frame.height],
-            self.frame.scale,
-        );
         self.current_images
             .borrow_mut()
             .insert(builder.id, tree.streamed_images.clone());
         let id = builder.id;
-        let identity = self.push(RemoteDialogKind::Builder { builder, tree });
+        let identity = self.push(RemoteDialogKind::Builder {
+            source: BuilderSource::Remote(builder),
+            tree,
+        });
         self.menu_dialogs.insert(id, identity);
-        commands
+        Ok(commands)
     }
-    pub fn menu_builder_update(&mut self, id: i32, table_id: &str, builder: &NodeBuilder) -> bool {
+    pub fn menu_builder_update(
+        &mut self,
+        id: i32,
+        table_id: &str,
+        builder: &NodeBuilder,
+    ) -> io::Result<bool> {
         let Some(identity) = self.menu_dialogs.get(&id).copied() else {
-            return false;
+            return Ok(false);
         };
         let dialog = self
             .dialogs
@@ -326,8 +436,11 @@ impl Menus {
             .position(|dialog| dialog.identity == identity)
             .unwrap();
         let dialog = self.dialogs.remove(index);
-        let RemoteDialogKind::Builder { builder, .. } = dialog.kind else {
+        let RemoteDialogKind::Builder { source, .. } = dialog.kind else {
             unreachable!()
+        };
+        let BuilderSource::Remote(builder) = source else {
+            return Vec::new();
         };
         self.menu_dialogs.remove(&builder.id);
         self.current_images.borrow_mut().remove(&builder.id);
@@ -367,6 +480,20 @@ impl Menus {
             allow_empty,
         });
     }
+    pub fn save_name(&mut self, kind: SaveDialogKind, slot: Option<i32>, name: String) {
+        let (title, message, length) = if slot.is_some() {
+            ("@save.rename", "@save.rename.text", 32)
+        } else {
+            ("@save", "@save.newslot", 30)
+        };
+        self.push(RemoteDialogKind::TextInput {
+            target: TextInputTarget::SaveName(kind, slot),
+            title: title.into(),
+            message: message.into(),
+            input: InputField::new(name, length, false),
+            allow_empty: false,
+        });
+    }
     // InputHandler.showSchematicSave uses UI.showTextInput, not Call.textInputResult.
     pub fn schematic_name(&mut self) {
         self.push(RemoteDialogKind::TextInput {
@@ -377,38 +504,80 @@ impl Menus {
             allow_empty: false,
         });
     }
-    pub fn confirm_schematic_replace(&mut self, name: String) {
+    pub fn confirm(
+        &mut self,
+        title: impl Into<String>,
+        message: impl Into<String>,
+        command: MenuCommand,
+    ) {
         self.push(RemoteDialogKind::Confirm {
-            message: "@schematic.replace".into(),
-            command: MenuCommand::SaveSchematic {
+            title: title.into(),
+            message: message.into(),
+            command,
+        });
+    }
+    pub fn confirm_schematic_replace(&mut self, name: String) {
+        self.confirm(
+            "@confirm",
+            "@schematic.replace",
+            MenuCommand::SaveSchematic {
                 name,
                 confirmed: true,
             },
+        );
+    }
+    pub fn rename_sector(&mut self, sector: crate::type_::SectorId, name: String) {
+        self.push(RemoteDialogKind::TextInput {
+            target: TextInputTarget::RenameSector(sector),
+            title: "@sectors.rename".into(),
+            message: "@name".into(),
+            input: InputField::new(name, 32, false),
+            allow_empty: false,
+        });
+    }
+    pub fn confirm_sector_abandon(&mut self, sector: crate::type_::SectorId) {
+        self.confirm(
+            "@confirm",
+            "@sector.abandon.confirm",
+            MenuCommand::Planet(
+                super::dialogs::planet_dialog::PlanetCommand::AbandonSector(sector),
+            ),
+        );
+    }
+    // MinimapFragment copies its converted point; DesktopInput reads the
+    // current world cursor only when the text dialog is confirmed.
+    pub fn ping_text_input(&mut self, map_position: Option<[f32; 2]>) {
+        self.push(RemoteDialogKind::TextInput {
+            target: TextInputTarget::PingLocation(map_position),
+            title: String::new(),
+            message: "@ping.text".into(),
+            input: InputField::new(String::new(), 40, false),
+            allow_empty: false,
         });
     }
     pub fn console_text_input(&mut self) {
+        // ConsoleFragment uses a fresh Arc Input.TextInput with its default
+        // title, empty input allowed, and no length limit.
         self.push(RemoteDialogKind::TextInput {
             target: TextInputTarget::Console,
-            title: "@keybind.console.name".into(),
+            title: String::new(),
             message: String::new(),
-            input: InputField::new(String::new(), 1000, false),
-            allow_empty: false,
+            input: InputField::new(String::new(), 0, false),
+            allow_empty: true,
         });
     }
     pub fn open_uri(&mut self, uri: Option<String>, bundle: &Bundle) {
         if let Some(uri) = uri.filter(|uri| is_web_link(uri)) {
-            self.push(RemoteDialogKind::Confirm {
-                message: bundle.format("linkopen", &[&uri]),
-                command: MenuCommand::OpenUri(uri),
-            });
+            self.confirm("@confirm", bundle.format("linkopen", &[&uri]), MenuCommand::OpenUri(uri));
         }
     }
     pub fn copy_to_clipboard(&mut self, text: Option<String>, bundle: &Bundle) {
         if let Some(text) = text {
-            self.push(RemoteDialogKind::Confirm {
-                message: bundle.format("clipboardcopy", &[&text]),
-                command: MenuCommand::CopyToClipboard(text),
-            });
+            self.confirm(
+                "@confirm",
+                bundle.format("clipboardcopy", &[&text]),
+                MenuCommand::CopyToClipboard(text),
+            );
         }
     }
     pub fn update(
@@ -420,16 +589,22 @@ impl Menus {
         self.client = client;
         self.in_game = in_game;
         let mut commands = Vec::new();
-        if !network_active {
-            let ids: Vec<_> = self
-                .dialogs
-                .iter()
-                .filter(|dialog| matches!(dialog.kind, RemoteDialogKind::Builder { .. }))
-                .map(|dialog| dialog.identity)
-                .collect();
-            for identity in ids {
-                commands.extend(self.close_builder(identity, false));
+        let mut closing = Vec::new();
+        for dialog in &mut self.dialogs {
+            if let RemoteDialogKind::Builder { source, tree } = &mut dialog.kind {
+                match source {
+                    BuilderSource::Remote(_) if !network_active => closing.push(dialog.identity),
+                    BuilderSource::Preview(preview) => {
+                        if preview.modified() {
+                            *tree = preview.reload(&self.frame);
+                        }
+                    }
+                    _ => {}
+                }
             }
+        }
+        for identity in closing {
+            commands.extend(self.close_builder(identity, false));
         }
         commands
     }
@@ -466,11 +641,12 @@ impl Menus {
                 }]
             }
             RemoteDialogKind::TextInput {
-                target: TextInputTarget::SaveSchematic,
-                ..
-            }
-            | RemoteDialogKind::TextInput {
-                target: TextInputTarget::Console,
+                target:
+                    TextInputTarget::SaveSchematic
+                    | TextInputTarget::SaveName(_, _)
+                    | TextInputTarget::RenameSector(_)
+                    | TextInputTarget::PingLocation(_)
+                    | TextInputTarget::Console,
                 ..
             }
             | RemoteDialogKind::Confirm { .. } => Vec::new(),
@@ -493,7 +669,12 @@ impl Menus {
                 vec![command]
             }
             RemoteDialogKind::Builder { .. } => self.cancel(),
-            RemoteDialogKind::TextInput { target, input, allow_empty, .. } => {
+            RemoteDialogKind::TextInput {
+                target,
+                input,
+                allow_empty,
+                ..
+            } => {
                 if id == 0 {
                     return Ok(self.cancel());
                 }
@@ -506,11 +687,27 @@ impl Menus {
                         text_input_id,
                         text: Some(text),
                     },
+                    TextInputTarget::SaveName(kind, slot) => MenuCommand::SaveDialog(
+                        kind,
+                        match slot {
+                            Some(id) => SaveDialogCommand::Rename(id, text),
+                            None => SaveDialogCommand::Add(text),
+                        },
+                    ),
                     TextInputTarget::SaveSchematic => MenuCommand::SaveSchematic {
                         name: text,
                         confirmed: false,
                     },
+                    TextInputTarget::PingLocation(map_position) => {
+                        MenuCommand::PingLocation { map_position, text }
+                    }
                     TextInputTarget::Console => MenuCommand::RunConsole(text),
+                    TextInputTarget::RenameSector(sector) => MenuCommand::Planet(
+                        super::dialogs::planet_dialog::PlanetCommand::RenameSector {
+                            sector,
+                            name: text,
+                        },
+                    ),
                 };
                 self.dialogs.pop();
                 vec![command]
@@ -557,8 +754,11 @@ impl Menus {
             _ => {}
         }
         let dialog = self.dialogs.last_mut().unwrap();
-        if let RemoteDialogKind::Builder { builder, tree } = &mut dialog.kind {
+        if let RemoteDialogKind::Builder { source, tree } = &mut dialog.kind {
             if let Some(mut result) = tree.input(event, metrics, text_commands)? {
+                let BuilderSource::Remote(builder) = source else {
+                    return Ok(vec![MenuCommand::PreviewResult(result)]);
+                };
                 result.token = builder.token;
                 let id = builder.id;
                 let hide = builder.hide_on_click;
@@ -582,10 +782,16 @@ impl Menus {
             RemoteDialogKind::TextInput { input, .. } => {
                 input.prepare(metrics);
                 let field = &mut input.field;
-                if matches!(event,
-                    UiInput::KeyEnter | UiInput::KeyShiftEnter |
-                    UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. })
-                ) && field.composition.is_none() {
+                if matches!(
+                    event,
+                    UiInput::KeyEnter
+                        | UiInput::KeyShiftEnter
+                        | UiInput::TextField(TextFieldInput::KeyDown {
+                            key: TextFieldKey::Enter,
+                            ..
+                        })
+                ) && field.composition.is_none()
+                {
                     return self.activate(1);
                 }
                 let [x, y] = self.frame.pointer;
@@ -627,7 +833,8 @@ impl Menus {
         let s = self.frame.scale;
         let frame = &self.frame;
         let scene = Bounds::new(
-            platform.margin_left, platform.margin_bottom,
+            platform.margin_left,
+            platform.margin_bottom,
             frame.width - platform.margin_left - platform.margin_right,
             frame.height - platform.margin_top - platform.margin_bottom,
         );
@@ -635,10 +842,39 @@ impl Menus {
             let [left, right, top, bottom] = atlas.drawable_padding("window-empty").map(|p| p * s);
             let x = scene.x + ((scene.width - width - left - right) / 2.0).round();
             let y = scene.y + ((scene.height - height - top - bottom) / 2.0).round();
-            styles.get("defaultDialog").drawable("background").unwrap().draw(
-                list, Bounds::new(x, y, width + left + right, height + top + bottom), s, 1.0,
-            );
+            styles
+                .get("defaultDialog")
+                .drawable("background")
+                .unwrap()
+                .draw(
+                    list,
+                    Bounds::new(x, y, width + left + right, height + top + bottom),
+                    s,
+                    1.0,
+                );
             Bounds::new(x + left, y + bottom, width, height)
+        };
+        let icon_button = |list: &mut DrawList, id, button: Bounds, label: &str, icon: &str| {
+            frame.button(list, bundle, styles, id, button, "", true);
+            let font = FontKind::Default;
+            let label = bundle.resolve(label);
+            let icon = icon_code(icon).unwrap();
+            let icon_width = atlas.glyph_min_size(icon, FontKind::Icon);
+            let x = button.x + button.width / 2.0;
+            let y = button.y + button.height / 2.0;
+            super::icon_draw::centered(
+                list,
+                icon,
+                [x - metrics.width(label, font, s) / 2.0 - 2.0 * s, y],
+            );
+            list.text(
+                label,
+                [x + icon_width / 2.0 + 2.0 * s, y],
+                s,
+                0.0,
+                align::CENTER,
+                font,
+            );
         };
         for dialog in &mut self.dialogs {
             styles
@@ -653,69 +889,63 @@ impl Menus {
                 );
             dialog.buttons.clear();
             match &mut dialog.kind {
-                RemoteDialogKind::Builder { builder, tree } => {
-                    let preferred =
-                        tree.preferred_size(bundle, styles, atlas, metrics, frame.width - 48.0 * s);
-                    let title_height = if builder.title.is_some() {
-                        58.0 * s
+                RemoteDialogKind::Builder { source, tree } => {
+                    let (title, fill_screen) = match source {
+                        BuilderSource::Remote(builder) => {
+                            (builder.title.as_deref(), builder.fill_screen)
+                        }
+                        BuilderSource::Preview(_) => (Some("Mindustry DSL Preview"), true),
+                    };
+                    let font = FontKind::Default;
+                    let title = title.map(|text| bundle.resolve(text));
+                    let line = metrics.line_height(font, s);
+                    let title_height = if title.is_some() {
+                        line + 11.0 * s
                     } else {
                         0.0
                     };
+                    // Dialog.pad(3) around cont and buttons, plus buttons.defaults().pad(3).
                     let footer = 76.0 * s;
-                    let panel = if builder.fill_screen {
-                        Bounds::new(
-                            12.0 * s,
-                            8.0 * s,
-                            frame.width - 24.0 * s,
-                            frame.height - 16.0 * s,
-                        )
+                    let [left, right, top, bottom] =
+                        atlas.drawable_padding("window-empty").map(|p| p * s);
+                    let max_w = scene.width - left - right;
+                    let max_h = scene.height - top - bottom;
+                    let content = if fill_screen {
+                        panel(list, max_w, max_h)
                     } else {
-                        let w = (preferred[0] + 32.0 * s)
-                            .max(230.0 * s)
-                            .min(frame.width - 24.0 * s);
-                        let h = (preferred[1] + title_height + footer + 24.0 * s)
-                            .min(frame.height - 16.0 * s);
-                        Bounds::new((frame.width - w) / 2.0, (frame.height - h) / 2.0, w, h)
+                        let preferred =
+                            tree.preferred_size(bundle, styles, atlas, metrics, max_w - 6.0 * s);
+                        let title_width = title.map_or(0.0, |text| metrics.width(text, font, s));
+                        let width = (preferred[0] + 6.0 * s).max(222.0 * s).max(title_width);
+                        let height = preferred[1] + title_height + footer + 6.0 * s;
+                        panel(list, width.min(max_w), height.min(max_h))
                     };
-                    if let Some(background) = styles.get("defaultDialog").drawable("background") {
-                        background.draw(list, panel, s, 1.0);
-                    }
-                    if let Some(title) = &builder.title {
+                    let cx = content.x + content.width / 2.0;
+                    let top = content.y + content.height;
+                    list.push_clip(content.rect());
+                    if let Some(title) = title {
                         list.color = rgba(0xffd37fff);
-                        list.text(
-                            bundle.resolve(title),
-                            [
-                                panel.x + panel.width / 2.0,
-                                panel.y + panel.height - 24.0 * s,
-                            ],
-                            s,
-                            0.0,
-                            align::CENTER,
-                            FontKind::Default,
-                        );
+                        list.text(title, [cx, top - line / 2.0], s, 0.0, align::CENTER, font);
                         list.rect(
-                            panel.x + 8.0 * s,
-                            panel.y + panel.height - 50.0 * s,
-                            panel.width - 16.0 * s,
+                            content.x + 4.0 * s,
+                            top - line - 7.0 * s,
+                            content.width - 8.0 * s,
                             3.0 * s,
                         );
                     }
                     let area = Bounds::new(
-                        panel.x + 16.0 * s,
-                        panel.y + footer,
-                        panel.width - 32.0 * s,
-                        panel.height - title_height - footer - 12.0 * s,
+                        content.x + 3.0 * s,
+                        content.y + footer + 3.0 * s,
+                        content.width - 6.0 * s,
+                        content.height - title_height - footer - 6.0 * s,
                     );
                     tree.layout(area, bundle, styles, atlas, metrics);
                     tree.draw(list, bundle, styles, metrics);
-                    let close = Bounds::new(
-                        panel.x + (panel.width - 210.0 * s) / 2.0,
-                        panel.y + 8.0 * s,
-                        210.0 * s,
-                        60.0 * s,
-                    );
+                    let close =
+                        Bounds::new(cx - 105.0 * s, content.y + 6.0 * s, 210.0 * s, 64.0 * s);
                     dialog.buttons.push((0, close, true));
-                    frame.button(list, bundle, styles, 0, close, "@back", true);
+                    icon_button(list, 0, close, "@back", "left");
+                    list.pop_clip();
                 }
                 RemoteDialogKind::Menu {
                     title,
@@ -793,7 +1023,13 @@ impl Menus {
                     }
                     list.pop_clip();
                 }
-                RemoteDialogKind::TextInput { title, message, input, allow_empty, .. } => {
+                RemoteDialogKind::TextInput {
+                    title,
+                    message,
+                    input,
+                    allow_empty,
+                    ..
+                } => {
                     let font = FontKind::Default;
                     let title = bundle.resolve(title);
                     let message = bundle.resolve(message);
@@ -802,18 +1038,38 @@ impl Menus {
                     let message_width = metrics.width(message, font, s);
                     let width = (400.0 * s).max(message_width) + 12.0 * s;
                     let content = panel(
-                        list, width.max(metrics.width(title, font, s)),
+                        list,
+                        width.max(metrics.width(title, font, s)),
                         title_height + message_height + 144.0 * s,
                     );
                     let cx = content.x + content.width / 2.0;
                     let top = content.y + content.height;
                     list.color = rgba(0xffd37fff);
-                    list.text(title, [content.x, top - title_height / 2.0], s, 0.0, align::LEFT, font);
-                    list.rect(cx - 200.0 * s, top - title_height - 9.0 * s, 400.0 * s, 4.0 * s);
+                    list.text(
+                        title,
+                        [content.x, top - title_height / 2.0],
+                        s,
+                        0.0,
+                        align::LEFT,
+                        font,
+                    );
+                    list.rect(
+                        cx - 200.0 * s,
+                        top - title_height - 9.0 * s,
+                        400.0 * s,
+                        4.0 * s,
+                    );
                     list.color = WHITE;
                     list.text(
-                        message, [cx - message_width / 2.0, content.y + 130.0 * s + message_height / 2.0],
-                        s, 0.0, align::LEFT, font,
+                        message,
+                        [
+                            cx - message_width / 2.0,
+                            content.y + 130.0 * s + message_height / 2.0,
+                        ],
+                        s,
+                        0.0,
+                        align::LEFT,
+                        font,
                     );
                     input.prepare(metrics);
                     let field = &mut input.field;
@@ -837,46 +1093,53 @@ impl Menus {
                         frame.button(list, bundle, styles, id, b, label, enabled);
                     }
                 }
-                RemoteDialogKind::Confirm { message, .. } => {
+                RemoteDialogKind::Confirm { title, message, .. } => {
                     let font = FontKind::Default;
                     let message = bundle.resolve(message);
-                    let title = bundle.resolve("@confirm");
+                    let title = bundle.resolve(title);
                     let title_height = metrics.line_height(font, s);
                     let width = if platform.mobile { 400.0 } else { 500.0 } * s;
                     let height = metrics.wrapped_height(message, font, s, width);
                     let content = panel(
-                        list, (width + 14.0 * s).max(metrics.width(title, font, s)),
+                        list,
+                        (width + 14.0 * s).max(metrics.width(title, font, s)),
                         title_height + height + 89.0 * s,
                     );
                     let cx = content.x + content.width / 2.0;
                     let top = content.y + content.height;
                     list.color = rgba(0xffd37fff);
-                    list.text(title, [cx, top - title_height / 2.0], s, 0.0, align::CENTER, font);
+                    list.text(
+                        title,
+                        [cx, top - title_height / 2.0],
+                        s,
+                        0.0,
+                        align::CENTER,
+                        font,
+                    );
                     list.rect(
-                        content.x + 4.0 * s, top - title_height - 7.0 * s,
-                        content.width - 8.0 * s, 3.0 * s,
+                        content.x + 4.0 * s,
+                        top - title_height - 7.0 * s,
+                        content.width - 8.0 * s,
+                        3.0 * s,
                     );
                     list.color = WHITE;
                     list.text_wrapped(
-                        message, [cx, content.y + 71.0 * s + height / 2.0],
-                        width, s, align::CENTER, font,
+                        message,
+                        [cx, content.y + 71.0 * s + height / 2.0],
+                        width,
+                        s,
+                        align::CENTER,
+                        font,
                     );
                     for (id, icon, label) in [(0, "cancel", "@cancel"), (1, "ok", "@ok")] {
                         let button = Bounds::new(
-                            cx - 202.0 * s + id as f32 * 204.0 * s, content.y + 5.0 * s,
-                            200.0 * s, 54.0 * s,
+                            cx - 202.0 * s + id as f32 * 204.0 * s,
+                            content.y + 5.0 * s,
+                            200.0 * s,
+                            54.0 * s,
                         );
                         dialog.buttons.push((id, button, true));
-                        frame.button(list, bundle, styles, id, button, "", true);
-                        let label = bundle.resolve(label);
-                        let icon = icon_code(icon).unwrap();
-                        let icon_width = atlas.glyph_min_size(icon, FontKind::Icon);
-                        let x = button.x + button.width / 2.0;
-                        let y = button.y + button.height / 2.0;
-                        super::icon_draw::centered(
-                            list, icon, [x - metrics.width(label, font, s) / 2.0 - 2.0 * s, y],
-                        );
-                        list.text(label, [x + icon_width / 2.0 + 2.0 * s, y], s, 0.0, align::CENTER, font);
+                        icon_button(list, id, button, label, icon);
                     }
                 }
             }
@@ -936,53 +1199,95 @@ fn intersection_menu(a: Bounds, b: Bounds) -> Bounds {
 #[cfg(test)]
 mod mobile_tests {
     use super::*;
+    use crate::ui::element::TextFieldLayout;
+
+    struct Font;
+    impl TextMetrics for Font {
+        fn width(&self, text: &str, _: FontKind, scale: f32) -> f32 {
+            text.encode_utf16().count() as f32 * scale
+        }
+        fn line_height(&self, _: FontKind, scale: f32) -> f32 {
+            scale
+        }
+        fn wrapped_height(&self, _: &str, _: FontKind, scale: f32, _: f32) -> f32 {
+            scale
+        }
+        fn has_glyph(&self, character: u16, _: FontKind) -> bool {
+            character >= 32
+        }
+        fn text_field_layout(&self, text: &[u16], _: FontKind, scale: f32) -> TextFieldLayout {
+            TextFieldLayout {
+                positions: (0..=text.len()).map(|i| i as f32 * scale).collect(),
+                font_offset: 0.0,
+                cursor_x: 0.0,
+                cap_height: scale,
+                descent: 0.0,
+                line_height: scale,
+            }
+        }
+    }
+    fn input(menus: &mut Menus, event: UiInput) -> Vec<MenuCommand> {
+        menus.input(event, &Font, &mut Vec::new()).unwrap()
+    }
 
     #[test]
     fn local_prompts_do_not_dispatch_a_network_text_result() {
         let mut menus = Menus::default();
-        let bundle = Bundle::default();
         menus.schematic_name();
         assert!(menus.editing_text());
-        assert!(menus.input(UiInput::KeyEnter, &bundle).is_empty());
-        menus.input(UiInput::Text("first".into()), &bundle);
-        menus.input(UiInput::SelectAll, &bundle);
-        menus.input(UiInput::Text("铜线".into()), &bundle);
+        assert!(input(&mut menus, UiInput::KeyEnter).is_empty());
+        input(&mut menus, UiInput::Text("first".into()));
+        input(&mut menus, UiInput::SelectAll);
+        input(&mut menus, UiInput::Text("铜线".into()));
         assert_eq!(
-            menus.input(UiInput::KeyEnter, &bundle),
-            [MenuCommand::SaveSchematic { name: "铜线".into(), confirmed: false }]
+            input(&mut menus, UiInput::KeyEnter),
+            [MenuCommand::SaveSchematic {
+                name: "铜线".into(),
+                confirmed: false
+            }]
         );
         assert!(!menus.editing_text());
         menus.confirm_schematic_replace("铜线".into());
         assert_eq!(
-            menus.input(UiInput::KeyEnter, &bundle),
-            [MenuCommand::SaveSchematic { name: "铜线".into(), confirmed: true }]
+            input(&mut menus, UiInput::KeyEnter),
+            [MenuCommand::SaveSchematic {
+                name: "铜线".into(),
+                confirmed: true
+            }]
         );
         menus.console_text_input();
-        menus.input(UiInput::Text("42*2".into()), &bundle);
-        assert_eq!(menus.input(UiInput::KeyEnter, &bundle), [MenuCommand::RunConsole("42*2".into())]);
+        input(&mut menus, UiInput::Text("42*2".into()));
+        assert_eq!(
+            input(&mut menus, UiInput::KeyEnter),
+            [MenuCommand::RunConsole("42*2".into())]
+        );
         menus.console_text_input();
-        assert!(menus.input(UiInput::KeyEscape, &bundle).is_empty());
+        assert!(input(&mut menus, UiInput::KeyEscape).is_empty());
         assert!(!menus.shown());
         menus.text_input(27, None, None, 3, None, false, false);
-        menus.input(UiInput::Text("abcd".into()), &bundle);
+        input(&mut menus, UiInput::Text("abcd".into()));
         assert_eq!(
-            menus.input(UiInput::KeyEnter, &bundle),
-            [MenuCommand::TextInputResult { text_input_id: 27, text: Some("abc".into()) }]
+            input(&mut menus, UiInput::KeyEnter),
+            [MenuCommand::TextInputResult {
+                text_input_id: 27,
+                text: Some("abc".into())
+            }]
         );
     }
 
     #[test]
     fn a_cancelled_press_cannot_overwrite_on_release() {
         let mut menus = Menus::default();
-        let bundle = Bundle::default();
         menus.confirm_schematic_replace("existing".into());
-        menus.dialogs[0].buttons.push((1, Bounds::new(5.0, 5.0, 10.0, 10.0), true));
-        menus.input(UiInput::PointerMoved { x: 10.0, y: 10.0 }, &bundle);
-        menus.input(UiInput::PointerDown, &bundle);
+        menus.dialogs[0]
+            .buttons
+            .push((1, Bounds::new(5.0, 5.0, 10.0, 10.0), true));
+        input(&mut menus, UiInput::PointerMoved { x: 10.0, y: 10.0 });
+        input(&mut menus, UiInput::PointerDown);
         assert_eq!(menus.frame.pressed, Some(1));
         menus.cancel_pointer();
-        assert!(menus.input(UiInput::PointerUp, &bundle).is_empty());
+        assert!(input(&mut menus, UiInput::PointerUp).is_empty());
         assert!(menus.shown());
-        assert!(menus.input(UiInput::KeyEscape, &bundle).is_empty());
+        assert!(input(&mut menus, UiInput::KeyEscape).is_empty());
     }
 }

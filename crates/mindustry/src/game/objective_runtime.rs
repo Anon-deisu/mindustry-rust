@@ -51,6 +51,7 @@ struct RuntimeContext<'a, 'frame, 'services> {
 }
 impl MapObjectiveUpdateContext for RuntimeContext<'_, '_, '_> {
     fn unlocked(&self, value: &ContentValue) -> bool {
+        let team_entry;
         let content = match value {
             ContentValue::Block(reference) => &self.world.resolve_block(reference).content,
             ContentValue::Other(key) => match key.content_type {
@@ -61,6 +62,10 @@ impl MapObjectiveUpdateContext for RuntimeContext<'_, '_, '_> {
                 ContentType::Weather => &self.weather.definitions[key.id as usize].unlockable,
                 ContentType::Planet => &self.frame.services.planets[key.id as usize].unlockable,
                 ContentType::Sector => &self.frame.services.presets[key.id as usize].unlockable,
+                ContentType::Team => {
+                    team_entry = self.frame.services.registry.team_entry_ref(key.id);
+                    &team_entry.unlockable
+                }
                 _ => unreachable!("Research/Produce reference UnlockableContent"),
             },
         };

@@ -7,10 +7,7 @@ use crate::{
     core::runtime_context::UnitFrameContext,
     ctype::ContentRef,
     entities::{CombatWorld, UnitCombatAccess},
-    world::{
-        Tile,
-        blocks::environment::{EnvironmentBlock, EnvironmentRuntime},
-    },
+    world::{Tile, blocks::environment::EnvironmentRuntime},
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -133,7 +130,7 @@ impl EditorTool {
                 let air = world.block_ref(Blocks::AIR);
                 for (x, y) in brush_tiles(editor, world, x, y) {
                     if mode == 0 {
-                        EditorTile::set_overlay(editor, world, x, y, air.clone(), false, access, frame);
+                        EditorTile::set_overlay(editor, world, x, y, air.clone(), false, access, frame)?;
                     } else {
                         EditorTile::set_block(
                             editor,
@@ -157,7 +154,7 @@ impl EditorTool {
                 if world.resolve_block(&block).is_floor() {
                     for (x, y) in brush_tiles(editor, world, x, y) {
                         if world.rng.chance(0.012) {
-                            EditorTile::set_floor(editor, world, x, y, block.clone(), false, access, frame);
+                            EditorTile::set_floor(editor, world, x, y, block.clone(), false, access, frame)?;
                         }
                     }
                 } else {
@@ -258,21 +255,9 @@ fn place_ended(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
 ) -> std::io::Result<()> {
-    // The two glyph overlays store editorPicked's selection on their concrete
-    // environment definition. Colored blocks store it on the base Block.
-    let config = match world
-        .environment
-        .definitions
-        .get(&block.object_id())
-        .map(|definition| definition.borrow())
-        .as_deref()
-    {
-        Some(EnvironmentBlock::CharacterOverlay(config)) => config.last_config,
-        Some(EnvironmentBlock::RuneOverlay(config)) => config.last_config,
-        _ => match world.resolve_block(block).last_config.as_deref() {
-            Some(crate::io::type_io::Object::Integer(value)) => Some(*value),
-            _ => None,
-        },
+    let config = match world.resolve_block(block).last_config.as_deref() {
+        Some(crate::io::type_io::Object::Integer(value)) => Some(*value),
+        _ => None,
     };
     EnvironmentRuntime::place_ended(world, x, y, block, rotation, config, combat, access, frame)?;
     Ok(())
@@ -393,7 +378,7 @@ fn fill(
                         frame,
                     )?;
                 } else {
-                    EditorTile::set_overlay(editor, world, x, y, air.clone(), false, access, frame);
+                    EditorTile::set_overlay(editor, world, x, y, air.clone(), false, access, frame)?;
                 }
             }
             3 => {
@@ -430,7 +415,7 @@ fn fill(
             }
             4 => {
                 if world.tiles.getn(x, y).overlay != block {
-                    EditorTile::set_overlay(editor, world, x, y, block.clone(), false, access, frame);
+                    EditorTile::set_overlay(editor, world, x, y, block.clone(), false, access, frame)?;
                 }
             }
             _ => {
@@ -451,9 +436,9 @@ fn fill(
                 }
                 let drawn = editor.draw_block.clone();
                 if is_overlay {
-                    EditorTile::set_overlay(editor, world, x, y, drawn, false, access, frame);
+                    EditorTile::set_overlay(editor, world, x, y, drawn, false, access, frame)?;
                 } else if is_floor {
-                    EditorTile::set_floor(editor, world, x, y, drawn, false, access, frame);
+                    EditorTile::set_floor(editor, world, x, y, drawn, false, access, frame)?;
                     if !world
                         .resolve_block(&world.tiles.getn(x, y).overlay)
                         .is_overlay()
@@ -462,7 +447,7 @@ fn fill(
                             .unwrap()
                             .supports_overlay
                     {
-                        EditorTile::set_overlay(editor, world, x, y, air.clone(), false, access, frame);
+                        EditorTile::set_overlay(editor, world, x, y, air.clone(), false, access, frame)?;
                     }
                 } else {
                     let team = editor.draw_team;

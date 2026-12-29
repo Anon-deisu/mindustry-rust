@@ -1,9 +1,9 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/ContinuousTurret.java
 use super::{Turret, turret::BulletEntry};
 use crate::{
-    ContentId, EntityId,
+    ContentId,
     arc::math::{Angles, Mathf, Vec2},
-    entities::{CombatWorld, bullet::BulletDefinition},
+    entities::{CombatWorld, bullet::BulletDefinition, entity_pool::EntityHandle},
     game::Rules,
     world::{Building, consumers::Consumer, meta::env},
 };
@@ -87,22 +87,21 @@ impl ContinuousState {
         config: &ContinuousTurret,
         building: &Building,
         combat: &mut CombatWorld,
-        bullet: Option<EntityId>,
+        bullet: Option<EntityHandle>,
         rotation: f32,
         offset_x: f32,
         offset_y: f32,
         angle_offset: f32,
     ) {
-        if let Some(id) = bullet {
-            let handle = combat.bullet_ref(id).identity.clone();
+        if let Some(handle) = bullet {
+            let bullet = combat.captured_bullet_mut(&handle);
             self.bullets.push(BulletEntry {
-                bullet: handle.clone(),
+                bullet: handle,
                 x: offset_x,
                 y: offset_y,
                 rotation: angle_offset,
                 life: 0.0,
             });
-            let bullet = combat.captured_bullet_mut(&handle);
             bullet.aim_x = building.x + Angles::trnsx(rotation, config.shoot_y + self.last_length);
             bullet.aim_y = building.y + Angles::trnsy(rotation, config.shoot_y + self.last_length);
         }
@@ -112,7 +111,7 @@ impl ContinuousState {
             let bullet = combat.captured_bullet_ref(&entry.bullet);
             bullet.added
                 && bullet.type_id >= 0
-                && bullet.owner_building.as_ref() == Some(&building.reference)
+                && bullet.owner_building() == Some(&building.reference)
         });
     }
     /// Called after retain_bullets and the subclass's virtual hasAmmo check.

@@ -328,7 +328,7 @@ impl Saves {
             .filter_map(|(index, result)| match result {
                 Ok(_) => None,
                 Err(error) => {
-                    eprintln!("[SaveIO] {error}");
+                    crate::arc::util::log::error!("[SaveIO] {error}");
                     Some(index)
                 }
             })

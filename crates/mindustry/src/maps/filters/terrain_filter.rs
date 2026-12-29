@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/maps/filters/TerrainFilter.java
-use super::{FilterContent, GenerateFilter, GenerateInput, generate_filter::noise};
-use crate::{ctype::ContentRef, world::Tiles};
+use super::{FilterContent, GenerateFilter, GenerateInput, TileProvider, generate_filter::noise};
+use crate::ctype::ContentRef;
 
 #[derive(Clone, Debug)]
 pub struct TerrainFilter {
@@ -34,7 +34,12 @@ impl TerrainFilter {
 }
 
 impl GenerateFilter for TerrainFilter {
-    fn apply_tile(&self, input: &mut GenerateInput, _tiles: &Tiles, content: &impl FilterContent) {
+    fn apply_tile(
+        &self,
+        input: &mut GenerateInput,
+        _tiles: &impl TileProvider,
+        content: &impl FilterContent,
+    ) {
         let (dx, dy) = (
             input.x as f32 / input.width as f32 - 0.5,
             input.y as f32 / input.height as f32 - 0.5,

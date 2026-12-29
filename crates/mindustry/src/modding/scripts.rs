@@ -97,6 +97,11 @@ impl Scripts {
         self.eval(&source.to_std_string_escaped(), "global.js")
             .map(|_| ())
     }
+    /// ServerControl's gc command collects the live server script realm.
+    pub fn collect_garbage(&mut self) {
+        self.context.clear_kept_objects();
+        boa_engine::gc::force_collect();
+    }
     pub fn context(&mut self) -> &mut Context {
         &mut self.context
     }
@@ -233,6 +238,78 @@ impl Scripts {
         );
         self.dispatch_host_event(&mut host, script_host::simple_event(class))
     }
+    pub fn dispatch_packet(
+        &mut self,
+        runtime: &mut dyn HostRuntime,
+        player: Option<&crate::entities::entity_pool::EntityHandle>,
+        packet_type: &str,
+        contents: crate::net::custom_packet_calls::PacketContents<'_>,
+    ) -> Result<(), ScriptError> {
+        let result = script_host::with_runtime(runtime, || {
+            script_host::packets::dispatch_packet(&mut self.context, player, packet_type, contents)
+        })
+        .map_err(|error| script_error("packet", error));
+        self.context.clear_kept_objects();
+        if result.is_err() {
+            self.errored = true;
+        }
+        result
+    }
+    pub fn dispatch_logic_data(
+        &mut self,
+        runtime: &mut script_host::GameHost<'_>,
+        player: &crate::entities::entity_pool::EntityHandle,
+        channel: &str,
+        value: &crate::io::type_io::Object,
+    ) -> Result<(), ScriptError> {
+        let player = script_host::GameHost::player_value(player);
+        let value = runtime.packet_value(value);
+        let result = script_host::with_runtime(runtime, || {
+            let player = script_host::into_js(player, &mut self.context)?;
+            let value = script_host::into_js(value, &mut self.context)?;
+            call_global(
+                &mut self.context,
+                "__dispatchLogicData",
+                &[player, JsString::from(channel).into(), value],
+            ).map(|_| ())
+        })
+        .map_err(|error| script_error("logic data", error));
+        self.context.clear_kept_objects();
+        if result.is_err() {
+            self.errored = true;
+        }
+        result
+    }
+    pub fn draw_background(
+        &mut self,
+        runtime: &mut dyn HostRuntime,
+        name: &str,
+    ) -> Result<(), ScriptError> {
+        let Some(id) = self.event_hub.background_callback(name) else {
+            return Ok(());
+        };
+        let result = script_host::with_runtime(runtime, || {
+            call_global(&mut self.context, "__dispatchHostEvent", &[JsValue::from(id as f64)])
+                .map(|_| ())
+        })
+        .map_err(|error| script_error("customBackground", error));
+        self.context.clear_kept_objects();
+        if result.is_err() {
+            self.errored = true;
+        }
+        result
+    }
+
+    pub fn render_trigger(
+        &mut self,
+        runtime: &mut dyn HostRuntime,
+        trigger: crate::game::event_type::Trigger,
+    ) -> Result<(), ScriptError> {
+        self.dispatch_host_event(runtime, script_host::logic_event(
+            &crate::core::logic::LogicEvent::Trigger(trigger),
+        ))
+    }
+
     pub fn dispatch_host_event(
         &mut self,
         runtime: &mut dyn HostRuntime,

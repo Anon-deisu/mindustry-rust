@@ -270,6 +270,7 @@ fn drawable_metrics(
     scale: f32,
 ) -> ([f32; 4], [f32; 2]) {
     match drawable {
+        Drawable::Actor(_, image) => drawable_metrics(image, assets, scale),
         Drawable::Atlas(name) | Drawable::Tinted(name, _) => {
             let region = assets.region(name);
             (
@@ -1391,6 +1392,7 @@ impl TextField {
     }
 
     pub fn draw(&mut self, list: &mut DrawList, metrics: &impl TextMetrics, parent_alpha: f32) {
+        list.cursor_hit(self.bounds.rect(), crate::ui::fonts::Cursor::Ibeam);
         self.update_display(metrics);
         if !self.focused {
             self.repeat = None;

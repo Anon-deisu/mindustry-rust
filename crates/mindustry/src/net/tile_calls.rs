@@ -96,19 +96,19 @@ pub(crate) fn apply_layers(
     overlay: ContentRef,
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
-) {
+) -> io::Result<()> {
     if let Some(editor) = editor {
         let (x, y) = (tile.x(), tile.y());
         let in_game = frame.state.is_game();
         if let Some(floor) = floor {
-            EditorTile::set_floor(editor, world, x, y, floor, in_game, access, frame);
+            EditorTile::set_floor(editor, world, x, y, floor, in_game, access, frame)?;
         }
-        EditorTile::set_overlay(editor, world, x, y, overlay, in_game, access, frame);
+        EditorTile::set_overlay(editor, world, x, y, overlay, in_game, access, frame)
     } else {
         if let Some(floor) = floor {
-            world.set_floor_on_tile_with_context(tile, floor, access, frame);
+            world.set_floor_on_tile_with_context(tile, floor, access, frame)?;
         }
-        world.set_overlay_on_tile_with_context(tile, overlay, access, frame);
+        world.set_overlay_on_tile_with_context(tile, overlay, access, frame)
     }
 }
 
@@ -310,29 +310,25 @@ pub fn read_set_tile(
                                 frame.state.is_game(),
                                 access,
                                 frame,
-                            );
+                            )
                         } else {
                             world.set_floor_on_tile_with_context(
                                 &tile,
                                 block.clone(),
                                 access,
                                 frame,
-                            );
+                            )
                         }
-                        Ok(())
                     }
-                    Layer::Overlay => {
-                        apply_layers(
-                            is_editor.then_some(&mut *editor),
-                            world,
-                            &tile,
-                            None,
-                            block.clone(),
-                            access,
-                            frame,
-                        );
-                        Ok(())
-                    }
+                    Layer::Overlay => apply_layers(
+                        is_editor.then_some(&mut *editor),
+                        world,
+                        &tile,
+                        None,
+                        block.clone(),
+                        access,
+                        frame,
+                    ),
                 }
             });
         }
@@ -369,8 +365,7 @@ pub fn read_set_tile(
     let tile = tile.unwrap();
     let editor = world.resolve_tile(&tile).is_editor_tile().then_some(editor);
     let overlay = world.block_ref(overlay);
-    apply_layers(editor, world, &tile, floor, overlay, access, frame);
-    Ok(())
+    apply_layers(editor, world, &tile, floor, overlay, access, frame)
 }
 
 #[cfg(test)]

@@ -20,22 +20,16 @@ use std::collections::{BTreeMap, HashMap};
 pub struct FireContext {
     pub delta: f32,
     pub environment_water: f32,
-    pub env: i32,
     pub network_client: bool,
     pub headless: bool,
-    pub fire_enabled: bool,
-    pub wave_team: crate::TeamId,
 }
 impl FireContext {
     pub fn from_state(state: &GameState, delta: f32, network_client: bool, headless: bool) -> Self {
         Self {
             delta,
             environment_water: state.env_attrs.get(Attribute::WATER),
-            env: state.rules.env,
             network_client,
             headless,
-            fire_enabled: state.rules.fire,
-            wave_team: state.rules.wave_team,
         }
     }
 }
@@ -134,44 +128,47 @@ impl Fires {
             .find(|fire| fire.identity.ptr_eq(handle))
             .unwrap()
     }
-    pub fn create(world: &mut World, tile: Option<TilePosition>, context: FireContext) {
-        Self::create_for_environment(
-            world,
-            tile,
-            context.network_client,
-            context.fire_enabled,
-            context.env,
-        );
-    }
-    pub fn create_for_environment(
+    pub fn create(
         world: &mut World,
-        tile: Option<TilePosition>,
-        network_client: bool,
-        fire_enabled: bool,
-        environment: i32,
-    ) {
-        if network_client || tile.is_none() || !fire_enabled || environment & env::OXYGEN == 0 {
-            return;
-        }
-        let position = tile.unwrap();
-        let Some(tile) = world.tile_at(position) else {
-            return;
+        tile: Option<crate::world::TileRef>,
+        units: &mut super::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        detached: Option<&mut super::Unit>,
+        detached_building: Option<&mut crate::world::Building>,
+    ) -> std::io::Result<()> {
+        let Some(reference) = tile else {
+            return Ok(());
         };
+        if frame.services.net.client()
+            || !frame.state.rules.fire
+            || frame.state.rules.env & env::OXYGEN == 0
+        {
+            return Ok(());
+        }
+        let tile = world.resolve_tile(&reference);
         let index = tile.array(world.width());
         let (x, y) = (tile.worldx(), tile.worldy());
-        if let Some(reference) = world.tiles.get_fire(index) {
-            let fire = world.fires.resolve_mut(&reference);
+        if let Some(existing) = world.tiles.get_fire(index) {
+            let fire = world.fires.resolve_mut(&existing);
             fire.lifetime = Self::BASE_LIFETIME;
             fire.time = 0.0;
         } else {
             let mut fire = Self::obtain(world);
-            fire.tile = Some(position);
+            fire.tile = Some(reference);
             fire.lifetime = Self::BASE_LIFETIME;
             fire.x = x;
             fire.y = y;
             Self::add(world, fire);
             world.fires.events.push(FireEvent::Created);
+            frame.fire_trigger_with_detached(
+                world,
+                units,
+                crate::game::event_type::Trigger::FireCreate,
+                detached,
+                detached_building,
+            )?;
         }
+        Ok(())
     }
     pub fn get(world: &World, position: TilePosition) -> Option<&Fire> {
         let tile = world.tile_at(position)?;
@@ -186,7 +183,9 @@ impl Fires {
     }
     pub fn has(world: &World, x: i32, y: i32) -> bool {
         Self::get_xy(world, x, y).is_some_and(|fire| {
-            fire.added && fire.fin() < 1.0 && fire.tile == world.tile(x, y).map(|tile| tile.pos())
+            fire.added
+                && fire.fin() < 1.0
+                && fire.tile.as_ref().is_some_and(|tile| tile.x() == x && tile.y() == y)
         })
     }
     pub fn extinguish(
@@ -194,13 +193,16 @@ impl Fires {
         position: Option<TilePosition>,
         intensity: f32,
         delta: f32,
+        units: &mut super::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    ) {
+        detached: Option<&mut super::Unit>,
+        detached_building: Option<&mut crate::world::Building>,
+    ) -> std::io::Result<()> {
         let Some(reference) = position
             .and_then(|position| Self::get(world, position))
             .map(|fire| fire.identity.clone())
         else {
-            return;
+            return Ok(());
         };
         let fire = world.fires.resolve_mut(&reference);
         fire.time += intensity * delta;
@@ -216,15 +218,23 @@ impl Fires {
         let fire = world.fires.resolve(&reference);
         if fire.time >= fire.lifetime {
             world.fires.events.push(FireEvent::Extinguished);
+            frame.fire_trigger_with_detached(
+                world,
+                units,
+                crate::game::event_type::Trigger::FireExtinguish,
+                detached,
+                detached_building,
+            )?;
         }
+        Ok(())
     }
     pub fn register(world: &mut World, id: EntityId) {
         let reference = world.fires.by_id[&id].identity.clone();
         Self::register_ref(world, &reference);
     }
     pub fn register_ref(world: &mut World, reference: &EntityHandle) {
-        if let Some(position) = world.fires.resolve(reference).tile {
-            let tile = world.tile_at(position).unwrap();
+        if let Some(tile_ref) = &world.fires.resolve(reference).tile {
+            let tile = world.resolve_tile(tile_ref);
             let index = tile.array(world.width());
             world.tiles.set_fire(index, Some(reference.clone()));
         }
@@ -256,9 +266,9 @@ impl Fires {
         fire.added = true;
     }
     /// The static Java remove only clears the tile mapping.
-    pub fn remove_tile(world: &mut World, position: Option<TilePosition>) {
-        if let Some(tile) = position.and_then(|position| world.tile_at(position)) {
-            let index = tile.array(world.width());
+    pub fn remove_tile(world: &mut World, reference: Option<&crate::world::TileRef>) {
+        if let Some(tile) = reference {
+            let index = world.resolve_tile(tile).array(world.width());
             world.tiles.set_fire(index, None);
         }
     }
@@ -310,7 +320,7 @@ impl Fires {
             fire.animation,
             crate::arc::graphics::Color::WHITE,
         );
-        Self::remove_tile(world, fire.tile);
+        Self::remove_tile(world, fire.tile.as_ref());
         if frame.services.net.client() {
             frame
                 .services

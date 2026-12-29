@@ -1,8 +1,13 @@
 // Source: core/src/mindustry/ui/dialogs/JoinDialog.java
-use super::network_widgets::{DialogFrame, append_text};
+// Source: core/src/mindustry/io/versions/LegacyIO.java
+use super::{
+    network_widgets::{DialogFields, DialogFrame, DialogTooltips},
+    settings_menu_dialog::SettingsScroll,
+};
 use crate::{
     arc::{
         graphics::Color,
+        scene::ui::tooltip::TooltipTarget,
         settings::{SettingValue, Settings},
         util::{TaskQueue, TimerTask, strings::strip_colors},
     },
@@ -11,11 +16,13 @@ use crate::{
         Pal,
         draw::{DrawList, FontKind, align},
     },
+    io::data::Reads,
     net::{Host, server_group::ServerGroup},
     ui::{
-        Bundle, Styles, UiInput,
-        element::{Bounds, WHITE},
+        Bundle, Styles, UiAction, UiInput,
+        element::{Bounds, TextMetrics, WHITE},
         fonts::icon_code,
+        menu_builder::MenuAssetSource,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -27,6 +34,20 @@ pub struct SavedServer {
     pub port: i32,
 }
 impl SavedServer {
+    fn read_legacy(bytes: &[u8], servers: &mut Vec<Self>) -> std::io::Result<()> {
+        let mut input = Reads::new(bytes);
+        let length = input.read_i32()?;
+        if length > 0 {
+            input.read_utf()?; // Legacy element type name.
+            for _ in 0..length {
+                servers.push(Self {
+                    ip: input.read_utf()?,
+                    port: input.read_i32()?,
+                });
+            }
+        }
+        Ok(())
+    }
     pub fn parse(text: &str) -> Self {
         let ipv6 = text.matches(':').count() > 1;
         let parts = if ipv6 {
@@ -65,6 +86,13 @@ impl SavedServer {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JoinHost {
+    Local(usize),
+    Saved(usize),
+    Community(usize, usize),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JoinCommand {
     Name(String),
     ChooseColor,
@@ -88,7 +116,10 @@ pub enum JoinCommand {
     },
     /// Fired before connecting to a discovered host, matching JoinDialog's
     /// ClientPreConnectEvent hook. The native owner dispatches this command.
-    PreConnect(Host),
+    PreConnect {
+        source: JoinHost,
+        host: Host,
+    },
     Connect {
         ip: String,
         port: i32,
@@ -160,7 +191,8 @@ pub struct JoinDialog {
     pub connecting: bool,
     pub discovery_running: bool,
     pub community_enabled: bool,
-    pub community_status: String,
+    pub default_servers: Vec<ServerGroup>,
+    pub force_be_servers: bool,
     pub last_address: Option<SavedServer>,
     pub error: Option<String>,
     pub generation: u64,
@@ -174,13 +206,13 @@ pub struct JoinDialog {
     collapsed: [bool; 3],
     sort_ping: bool,
     show_hidden: bool,
-    disclaimer_accepted: bool,
     search: String,
     search_query: String,
     time: f32,
     refresh_on_resize: bool,
-    scroll: f32,
-    focused: usize,
+    scroll: SettingsScroll,
+    fields: DialogFields<3>,
+    tooltips: DialogTooltips,
     popup: Option<Popup>,
     address_draft: String,
     reconnect_generation: u64,
@@ -198,7 +230,8 @@ impl Default for JoinDialog {
             connecting: false,
             discovery_running: false,
             community_enabled: true,
-            community_status: String::new(),
+            default_servers: Vec::new(),
+            force_be_servers: false,
             last_address: None,
             error: None,
             generation: 0,
@@ -212,13 +245,13 @@ impl Default for JoinDialog {
             collapsed: [false; 3],
             sort_ping: true,
             show_hidden: false,
-            disclaimer_accepted: false,
             search: String::new(),
             search_query: String::new(),
             time: 0.0,
             refresh_on_resize: false,
-            scroll: 0.0,
-            focused: 1,
+            scroll: SettingsScroll::default(),
+            fields: DialogFields::new([40, 0, 100]),
+            tooltips: DialogTooltips::default(),
             popup: None,
             address_draft: String::new(),
             reconnect_generation: 0,
@@ -227,6 +260,52 @@ impl Default for JoinDialog {
     }
 }
 impl JoinDialog {
+    pub(crate) fn address_dialog_shown(&self) -> bool {
+        matches!(self.popup, Some(Popup::Address { .. }))
+    }
+
+    pub fn parse_server_string(text: &str) -> Result<Vec<ServerGroup>, Box<dyn std::error::Error>> {
+        use serde_json::Value;
+
+        fn as_string(value: &Value) -> Result<String, &'static str> {
+            match value {
+                Value::String(text) => Ok(text.clone()),
+                Value::Number(number) => Ok(number.to_string()),
+                _ => Err("Not a string"),
+            }
+        }
+
+        let catalog = crate::io::json_reader::parse_hjson(text)?;
+        let mut groups = Vec::new();
+        for entry in catalog.as_array().ok_or("Community server catalog must be an array")? {
+            let entry = entry.as_object().ok_or("Server group must be an object")?;
+            let name = match entry.get("name") {
+                Some(Value::Null) | None => String::new(),
+                Some(value) => as_string(value)?,
+            };
+            let prioritized = match entry.get("prioritized") {
+                None => false,
+                Some(Value::Bool(flag)) => *flag,
+                Some(Value::String(flag)) => flag.eq_ignore_ascii_case("true"),
+                _ => return Err("Server group priority must be a boolean".into()),
+            };
+            let addresses = match entry.get("addresses").or_else(|| entry.get("address")) {
+                Some(Value::Array(values)) => values.iter().map(as_string).collect::<Result<_, _>>()?,
+                Some(_) if entry.contains_key("addresses") => {
+                    return Err("Server group addresses must be an array".into());
+                }
+                Some(Value::Null) | None => vec!["<invalid>".into()],
+                Some(address) => vec![as_string(address)?],
+            };
+            groups.push(ServerGroup::new(name, addresses, prioritized));
+        }
+        let mut random = crate::arc::math::Rand::default();
+        for index in (1..groups.len()).rev() {
+            groups.swap(index, random.next_int_bound(index as i32 + 1) as usize);
+        }
+        Ok(groups)
+    }
+
     fn section_key(&self, section: usize) -> &'static str {
         match section {
             0 if self.steam => "@servers.local.steam",
@@ -236,26 +315,38 @@ impl JoinDialog {
             _ => unreachable!(),
         }
     }
-    pub fn load(&mut self, settings: &Settings, version: &Version) {
+    pub fn load(&mut self, settings: &mut Settings, version: &Version) -> std::io::Result<()> {
         self.name = settings.get_string_or("name", "").into();
         self.color = Color::rgba8888(settings.get_int_or("color-0", -1) as u32);
         self.version = version.clone();
         self.steam = version.is_steam;
         self.address_draft = settings.get_string_or("ip", "").into();
         self.sort_ping = settings.get_bool_or("sort-servers-ping", true);
-        self.disclaimer_accepted = settings.get_bool_or("server-disclaimer", false);
         self.community_enabled = settings.get_bool_or("communityservers", true);
         for index in 0..self.collapsed.len() {
             let key = self.section_key(index);
             self.collapsed[index] = settings.get_bool_or(&format!("collapsed-{key}"), false);
         }
-        let saved: Vec<SavedServer> = settings.get_json("servers", Vec::new);
+        let saved = if let Some(bytes) = settings.get_bytes("server-list") {
+            let mut saved = Vec::new();
+            if let Err(error) = SavedServer::read_legacy(bytes, &mut saved) {
+                crate::arc::util::log::error!("Failed to read legacy server list: {error}");
+            }
+            // The native dialog reloads settings each time it opens.
+            settings.put_json("servers", &saved)?;
+            settings.remove("server-list");
+            saved
+        } else {
+            settings.get_json("servers", Vec::new)
+        };
         self.remote = saved.into_iter().map(RemoteServer::new).collect();
+        Ok(())
     }
     pub fn show(&mut self) {
         self.shown = true;
-        self.scroll = 0.0;
-        self.focused = 1;
+        self.scroll = SettingsScroll::default();
+        self.fields = DialogFields::new([40, 0, 100]);
+        self.search.clone_from(&self.search_query);
         self.error = None;
     }
     pub fn show_info_once(&mut self, settings: &mut Settings) {
@@ -267,6 +358,7 @@ impl JoinDialog {
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         let columns = self.columns();
         self.frame.resize(width, height, scale);
+        self.scroll.release();
         if self.shown && (width.min(height) * 0.9 < 500.0 * scale || columns != self.columns()) {
             self.refresh_on_resize = true;
         }
@@ -304,6 +396,7 @@ impl JoinDialog {
     fn refresh_community(&mut self) -> JoinCommand {
         self.groups.clear();
         self.group_order.clear();
+        self.tooltips = DialogTooltips::default();
         JoinCommand::RefreshCommunity {
             generation: self.generation,
         }
@@ -350,8 +443,11 @@ impl JoinDialog {
             server.host = Some(host);
         }
     }
-    pub fn set_community_groups(&mut self, groups: Vec<ServerGroup>, settings: &Settings) {
-        self.community_status.clear();
+    pub fn set_community_groups(
+        &mut self,
+        groups: Vec<ServerGroup>,
+        settings: &Settings,
+    ) -> Vec<(usize, SavedServer)> {
         self.groups = groups
             .into_iter()
             .map(|group| {
@@ -368,13 +464,21 @@ impl JoinDialog {
         // JoinDialog reserves prioritized/favorite headers in half-rotated
         // catalog order; ordinary groups take their first matching reply's slot.
         self.group_order.clear();
+        let mut servers = Vec::new();
         let count = self.groups.len();
         for index in (count / 2..count).chain(0..count / 2) {
             let group = &self.groups[index];
-            if (self.show_hidden || !group.hidden) && (group.group.prioritized || group.favorite) {
+            if group.hidden && !self.show_hidden {
+                continue;
+            }
+            if group.group.prioritized || group.favorite {
                 self.group_order.push(index);
             }
+            for address in &group.group.addresses {
+                servers.push((index, SavedServer::parse(address)));
+            }
         }
+        servers
     }
     pub fn add_community_host(&mut self, generation: u64, index: usize, host: Host) {
         if generation != self.generation {
@@ -429,7 +533,8 @@ impl JoinDialog {
     pub fn update(&mut self, delta_ticks: f32) -> Vec<JoinCommand> {
         self.time += delta_ticks;
         if self.shown && self.refresh_on_resize && !self.connecting {
-            self.scroll = 0.0;
+            self.scroll = SettingsScroll::default();
+            self.search.clone_from(&self.search_query);
             return self.refresh();
         }
         Vec::new()
@@ -494,13 +599,18 @@ impl JoinDialog {
         ((self.frame.width * 0.9 / self.target_width()) as usize).clamp(1, 4)
     }
     fn pane(&self) -> Bounds {
-        let width = self.target_width() * self.columns() as f32;
+        let width = (self.target_width() + 5.0 * self.frame.scale) * self.columns() as f32;
         Bounds::new(
             (self.frame.width - width) / 2.0,
             84.0 * self.frame.scale,
             width,
             self.frame.height - 230.0 * self.frame.scale,
         )
+    }
+    fn scroll_pane(&self) -> Bounds {
+        let p = self.pane();
+        let margin = 16.5 * self.frame.scale;
+        Bounds::new(p.x - margin, p.y, p.width + 2.0 * margin, p.height)
     }
     fn name_field(&self) -> Bounds {
         let width = self.target_width();
@@ -566,7 +676,7 @@ impl JoinDialog {
         let mut y = p.y + p.height;
         let mut rows = Vec::new();
         let columns = self.columns();
-        let width = self.target_width();
+        let width = self.target_width() + 5.0 * s;
         for section in 0..if self.community_enabled { 3 } else { 2 } {
             y -= 56.0 * s;
             rows.push(Row {
@@ -622,13 +732,6 @@ impl JoinDialog {
                     });
                 }
             } else {
-                if !self.community_status.is_empty() {
-                    y -= 70.0 * s;
-                    rows.push(Row {
-                        bounds: Bounds::new(p.x, y, p.width, 64.0 * s),
-                        kind: RowKind::Message(self.community_status.clone()),
-                    });
-                }
                 for &group_index in &self.group_order {
                     let group = &self.groups[group_index];
                     if (group.hidden && !self.show_hidden)
@@ -659,9 +762,12 @@ impl JoinDialog {
             }
         }
         let height = p.y + p.height - y;
-        let scroll = self.scroll.min((height - p.height).max(0.0));
+        let scroll = self.scroll.offset(p, height);
         for row in &mut rows {
             row.bounds.y += scroll;
+            if height > p.height {
+                row.bounds.x -= SettingsScroll::WIDTH * s / 2.0;
+            }
         }
         (rows, height)
     }
@@ -857,21 +963,32 @@ impl JoinDialog {
             port: address.port,
         }]
     }
-    fn connect_with_host(
+    /// ClientPreConnectEvent runs synchronously before the disclaimer and safeConnect.
+    /// The host on the card also retains listener changes if the user goes back.
+    pub fn finish_pre_connect(
         &mut self,
-        address: SavedServer,
-        version: Option<i32>,
-        host: Option<Host>,
+        source: JoinHost,
+        host: Host,
+        settings: &Settings,
         bundle: &Bundle,
     ) -> Vec<JoinCommand> {
-        // JoinDialog fires ClientPreConnectEvent as soon as a known Host card
-        // is tapped, before safeConnect performs name/version validation.
-        let mut commands = host
-            .into_iter()
-            .map(JoinCommand::PreConnect)
-            .collect::<Vec<_>>();
-        commands.extend(self.connect(address, version, bundle));
-        commands
+        let address = SavedServer {
+            ip: host.address.clone(),
+            port: host.port,
+        };
+        let version = host.version;
+        match source {
+            JoinHost::Local(index) => self.local[index] = host,
+            JoinHost::Saved(index) => self.remote[index].host = Some(host),
+            JoinHost::Community(group, index) => {
+                self.groups[group].hosts[index] = host;
+                if !settings.get_bool_or("server-disclaimer", false) {
+                    self.popup = Some(Popup::Disclaimer { address, version });
+                    return Vec::new();
+                }
+            }
+        }
+        self.connect(address, Some(version), bundle)
     }
     pub fn connect_to(&mut self, ip: String, port: i32, bundle: &Bundle) -> Vec<JoinCommand> {
         self.connect(SavedServer { ip, port }, None, bundle)
@@ -890,7 +1007,6 @@ impl JoinDialog {
                 self.remote.remove(index);
             }
             Popup::Disclaimer { address, version } => {
-                self.disclaimer_accepted = true;
                 let mut commands = vec![JoinCommand::Setting {
                     key: "server-disclaimer".into(),
                     value: true,
@@ -905,7 +1021,7 @@ impl JoinDialog {
     fn activate(&mut self, id: usize, bundle: &Bundle) -> Vec<JoinCommand> {
         match id {
             0 => self.shown = false,
-            1 | 15 => self.focused = id,
+            1 | 15 => {}
             2 => return vec![JoinCommand::ChooseColor],
             3 => {
                 self.popup = Some(Popup::Address {
@@ -957,21 +1073,13 @@ impl JoinDialog {
                 match (id - 1000) % 8 {
                     0 => {
                         let server = &self.remote[index];
-                        let address = server
-                            .host
-                            .as_ref()
-                            .map(|host| SavedServer {
-                                ip: host.address.clone(),
-                                port: host.port,
-                            })
-                            .unwrap_or_else(|| server.address.clone());
-                        let host = server.host.clone();
-                        return self.connect_with_host(
-                            address,
-                            host.as_ref().map(|host| host.version),
-                            host,
-                            bundle,
-                        );
+                        if let Some(host) = &server.host {
+                            return vec![JoinCommand::PreConnect {
+                                source: JoinHost::Saved(index),
+                                host: host.clone(),
+                            }];
+                        }
+                        return self.connect(server.address.clone(), None, bundle);
                     }
                     1 | 2 => {
                         let other = if (id - 1000) % 8 == 1 {
@@ -994,16 +1102,11 @@ impl JoinDialog {
                 }
             }
             100_000..=199_999 => {
-                let host = self.local[id - 100_000].clone();
-                return self.connect_with_host(
-                    SavedServer {
-                        ip: host.address.clone(),
-                        port: host.port,
-                    },
-                    Some(host.version),
-                    Some(host),
-                    bundle,
-                );
+                let index = id - 100_000;
+                return vec![JoinCommand::PreConnect {
+                    source: JoinHost::Local(index),
+                    host: self.local[index].clone(),
+                }];
             }
             200_000..=999_999 => {
                 let group = &mut self.groups[(id - 200_000) / 2];
@@ -1026,30 +1129,151 @@ impl JoinDialog {
             1_000_000.. => {
                 let card = (id - 1_000_000) / 2;
                 let host = &self.groups[card / 10_000].hosts[card % 10_000];
-                let address = SavedServer {
-                    ip: host.address.clone(),
-                    port: host.port,
-                };
                 if id % 2 == 1 {
-                    self.remote.push(RemoteServer::new(address));
+                    self.remote.push(RemoteServer::new(SavedServer {
+                        ip: host.address.clone(),
+                        port: host.port,
+                    }));
                     return self.save_remote(false);
                 }
-                let version = host.version;
-                if self.disclaimer_accepted {
-                    return self.connect_with_host(address, Some(version), Some(host.clone()), bundle);
-                }
-                self.popup = Some(Popup::Disclaimer { address, version });
-                return vec![JoinCommand::PreConnect(host.clone())];
+                return vec![JoinCommand::PreConnect {
+                    source: JoinHost::Community(card / 10_000, card % 10_000),
+                    host: host.clone(),
+                }];
             }
             _ => unreachable!(),
         }
         Vec::new()
     }
+    fn active_fields(&self) -> &'static [usize] {
+        if !self.shown || self.connecting {
+            return &[];
+        }
+        match self.popup {
+            Some(Popup::Address { .. }) => &[2],
+            Some(_) => &[],
+            None if self.community_enabled => &[0, 1],
+            None => &[0],
+        }
+    }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        self.fields.focus_id(self.active_fields())
+    }
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        self.fields.cancel_native_repeat(field_id);
+    }
+    pub fn tooltip_targets(&mut self, bundle: &Bundle) -> Vec<TooltipTarget> {
+        if !self.community_enabled || self.popup.is_some() || self.connecting {
+            return Vec::new();
+        }
+        let mut targets = Vec::new();
+        for (id, bounds, _) in self.buttons() {
+            let key = match id {
+                13 if self.sort_ping => "@servers.sortping",
+                13 => "@servers.sortplayers",
+                14 => "@servers.showhidden",
+                200_000..=999_999 if id % 2 == 1 => {
+                    if self.groups[(id - 200_000) / 2].hidden {
+                        "@server.hidden"
+                    } else {
+                        "@server.shown"
+                    }
+                }
+                _ => continue,
+            };
+            targets.push(self.tooltips.target(id, bounds, bundle.resolve(key)));
+        }
+        targets
+    }
+    fn prepare_fields(&mut self, metrics: &impl TextMetrics) {
+        let s = self.frame.scale;
+        if let Some(Popup::Address { value, .. }) = &self.popup {
+            let bounds = self.address_field();
+            self.fields.prepare(2, value, bounds, s, self.mobile, metrics);
+        } else if self.popup.is_none() && !self.connecting {
+            let name = self.name_field();
+            self.fields.prepare(0, &self.name, name, s, self.mobile, metrics);
+            if self.community_enabled {
+                let search = self.rows().0.into_iter()
+                    .find(|row| matches!(row.kind, RowKind::Search)).unwrap();
+                let bounds = self.search_controls(search.bounds).0;
+                self.fields.prepare(1, &self.search, bounds, s, self.mobile, metrics);
+            }
+        }
+    }
+    pub fn input_with_metrics(
+        &mut self,
+        event: UiInput,
+        bundle: &Bundle,
+        metrics: &impl TextMetrics,
+    ) -> std::io::Result<Vec<UiAction>> {
+        self.prepare_fields(metrics);
+        let target = if matches!(event, UiInput::PointerDown | UiInput::PointerUp) {
+            match self.frame.hits(self.buttons()) {
+                Some(1) => Some(0),
+                Some(15) => Some(1),
+                Some(22) => Some(2),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let active = self.active_fields();
+        let response = self.fields.input(active, target, self.frame.pointer, &event, metrics)?;
+        let mut actions = response.actions;
+        if let Some((index, text)) = response.changed {
+            match index {
+                0 => {
+                    self.name = text;
+                    actions.push(UiAction::JoinCommand(JoinCommand::Name(self.name.clone())));
+                }
+                1 => {
+                    self.search = text;
+                    self.update_search();
+                }
+                2 => {
+                    let Some(Popup::Address { value, .. }) = &mut self.popup else {
+                        unreachable!();
+                    };
+                    *value = text;
+                    self.address_draft.clone_from(value);
+                    actions.push(UiAction::JoinCommand(JoinCommand::AddressDraft(value.clone())));
+                }
+                _ => unreachable!(),
+            }
+        }
+        if response.enter == Some(1) {
+            actions.push(UiAction::JoinCommand(self.refresh_community()));
+        }
+        actions.extend(self.input(event, bundle).into_iter().map(UiAction::JoinCommand));
+        Ok(actions)
+    }
     pub fn input(&mut self, event: UiInput, bundle: &Bundle) -> Vec<JoinCommand> {
+        let active = self.popup.is_none() && !self.connecting;
         match event {
-            UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
-            UiInput::PointerDown => self.frame.pressed = self.frame.hits(self.buttons()),
+            UiInput::PointerMoved { x, y } => {
+                let previous = self.frame.pointer;
+                self.frame.pointer = [x, y];
+                if active {
+                    let pane = self.scroll_pane();
+                    let height = self.rows().1;
+                    if self.scroll.drag(previous, [x, y], pane, height, self.frame.scale) {
+                        self.frame.pressed = None;
+                    }
+                }
+            }
+            UiInput::PointerDown => {
+                self.frame.pressed = self.frame.hits(self.buttons());
+                if active && self.frame.pressed != Some(15) {
+                    let pane = self.scroll_pane();
+                    let height = self.rows().1;
+                    if self.scroll.press(self.frame.pointer, pane, height, self.frame.scale) {
+                        self.frame.pressed = None;
+                    }
+                }
+            }
             UiInput::PointerUp => {
+                self.scroll.release();
                 let pressed = self.frame.pressed.take();
                 if let Some(id) = self
                     .frame
@@ -1075,47 +1299,11 @@ impl JoinDialog {
                 {
                     return self.accept_popup(bundle);
                 }
-                if self.focused == 15 && self.popup.is_none() {
-                    return vec![self.refresh_community()];
-                }
             }
-            UiInput::KeyTab
-                if !self.connecting && self.popup.is_none() && self.community_enabled =>
-            {
-                self.focused = if self.focused == 1 { 15 } else { 1 };
-            }
-            UiInput::Text(text) if !self.connecting => {
-                if let Some(Popup::Address { value, .. }) = &mut self.popup {
-                    append_text(value, &text, 100);
-                    self.address_draft = value.clone();
-                    return vec![JoinCommand::AddressDraft(value.clone())];
-                } else if self.popup.is_none() {
-                    if self.focused == 1 {
-                        append_text(&mut self.name, &text, 40);
-                        return vec![JoinCommand::Name(self.name.clone())];
-                    }
-                    append_text(&mut self.search, &text, usize::MAX);
-                    self.update_search();
-                }
-            }
-            UiInput::KeyBackspace if !self.connecting => {
-                if let Some(Popup::Address { value, .. }) = &mut self.popup {
-                    value.pop();
-                    self.address_draft = value.clone();
-                    return vec![JoinCommand::AddressDraft(value.clone())];
-                } else if self.popup.is_none() {
-                    if self.focused == 1 {
-                        self.name.pop();
-                        return vec![JoinCommand::Name(self.name.clone())];
-                    }
-                    self.search.pop();
-                    self.update_search();
-                }
-            }
-            UiInput::Scroll { amount } if self.popup.is_none() && !self.connecting => {
-                let max_scroll = (self.rows().1 - self.pane().height).max(0.0);
-                self.scroll = (self.scroll.min(max_scroll) + amount * 48.0 * self.frame.scale)
-                    .clamp(0.0, max_scroll);
+            UiInput::Scroll { amount } if active => {
+                let pane = self.scroll_pane();
+                let height = self.rows().1;
+                self.scroll.wheel(amount, pane, height);
             }
             _ => {}
         }
@@ -1297,7 +1485,15 @@ impl JoinDialog {
         }
         list.pop_clip();
     }
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+    ) {
+        self.prepare_fields(metrics);
         let title = match &self.popup {
             Some(Popup::Address { index: Some(_), .. }) => "@server.edit",
             Some(Popup::Address { index: None, .. }) => "@server.add",
@@ -1320,8 +1516,7 @@ impl JoinDialog {
                         align::RIGHT,
                         FontKind::Default,
                     );
-                    self.frame
-                        .field(list, field, value, true, !value.is_empty());
+                    self.fields.draw(2, list, styles, metrics, assets);
                     self.frame.button(
                         list,
                         bundle,
@@ -1422,13 +1617,15 @@ impl JoinDialog {
             align::RIGHT,
             FontKind::Default,
         );
-        self.frame
-            .field(list, name, &self.name, self.focused == 1, true);
+        self.fields.draw(0, list, styles, metrics, assets);
         self.frame
             .player_color(list, styles, 2, self.color_button(), self.color);
         let p = self.pane();
-        list.push_clip(p.rect());
-        for row in self.rows().0 {
+        let (rows, content_height) = self.rows();
+        let mut clip = self.scroll_pane();
+        clip.width = SettingsScroll::content_width(clip, content_height, s);
+        list.push_clip(clip.rect());
+        for row in rows {
             let b = row.bounds;
             if b.y + b.height <= p.y || b.y >= p.y + p.height {
                 continue;
@@ -1536,8 +1733,7 @@ impl JoinDialog {
                         align::RIGHT,
                         FontKind::Default,
                     );
-                    self.frame
-                        .field(list, field, &self.search, self.focused == 15, true);
+                    self.fields.draw(1, list, styles, metrics, assets);
                     self.frame
                         .icon_button(list, styles, 16, button, "zoom", "emptyi", true, false);
                 }
@@ -1672,6 +1868,7 @@ impl JoinDialog {
             }
         }
         list.pop_clip();
+        self.scroll.draw(list, styles, self.scroll_pane(), content_height, s);
         for (index, id, text) in [(0, 0, "@back"), (1, 3, "@server.add")] {
             self.frame.button(
                 list,

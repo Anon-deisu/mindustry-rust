@@ -4,9 +4,13 @@ use crate::{
     ContentId,
     content::ContentRegistry,
     core::World,
-    ctype::{ContentRef, ContentType},
+    ctype::ContentRef,
     io::json_reader::Jval,
-    modding::{block_content_fields::assign_declared, patch_fields::Field},
+    modding::{
+        block_content_fields::assign_declared,
+        patch_blocks::BlockPatch,
+        patch_fields::{Field, PatchObject},
+    },
     world::{
         Block, BlockClass, Definition,
         blocks::payloads::{
@@ -100,54 +104,82 @@ pub(super) fn read_field(
     warnings: &mut Vec<String>,
 ) -> Result<bool, String> {
     let mut definition = world.payloads.definitions[&reference.object_id()].borrow_mut();
-    let field = match &mut *definition {
-        PayloadDefinition::Block(config) => payload_field(config, name)?,
-        PayloadDefinition::Conveyor(config) => conveyor_field(config, name)?,
-        PayloadDefinition::Router(config) => match name {
-            "invert" => Some(Field::Bool(&mut config.invert)),
-            "overRegion" => return Err(region_error(name)),
-            _ => conveyor_field(&mut config.conveyor, name)?,
-        },
-        PayloadDefinition::Void(config) => match name {
-            "incinerateEffect" => Some(Field::EffectName(&mut config.incinerate_effect)),
-            "incinerateSound" => Some(Field::SoundName(&mut config.incinerate_sound)),
-            _ => payload_field(&mut config.payload, name)?,
-        },
-        PayloadDefinition::Constructor(config) => match name {
-            "filter" => {
-                read_filter(&mut config.filter, value, registry, warnings)?;
+    match (&mut *definition, name) {
+        (PayloadDefinition::Constructor(config), "filter") => {
+            if let Jval::Object(fields) = value
+                && let Some((_, add @ Jval::Array(_))) = fields
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case("add"))
+            {
+                Field::Blocks(&mut config.filter).append(add, registry)?;
                 return Ok(true);
             }
-            "minBlockSize" => Some(Field::I32(&mut config.min_block_size)),
-            "maxBlockSize" => Some(Field::I32(&mut config.max_block_size)),
-            _ => producer_field(&mut config.producer, name)?,
-        },
-        PayloadDefinition::Loader(config) => loader_field(config, name)?,
-        PayloadDefinition::Unloader(config) => match name {
-            "offloadSpeed" => Some(Field::I32(&mut config.offload_speed)),
-            "maxPowerUnload" => Some(Field::F32(&mut config.max_power_unload)),
-            _ => loader_field(&mut config.loader, name)?,
-        },
-        PayloadDefinition::Extra(Extra::Deconstructor(config)) => match name {
-            "maxPayloadSize" => Some(Field::F32(&mut config.max_payload_size)),
-            "deconstructSpeed" => Some(Field::F32(&mut config.deconstruct_speed)),
-            "dumpRate" => Some(Field::I32(&mut config.dump_rate)),
-            "itemBuffer" => Some(Field::I32(&mut config.item_buffer)),
-            _ => payload_field(&mut config.payload, name)?,
-        },
-        PayloadDefinition::Extra(Extra::MassDriver(config)) => driver_field(config, name)?,
-        PayloadDefinition::Extra(Extra::Source(config)) => {
-            payload_field(&mut config.payload, name)?
+            Ok(false)
         }
-        PayloadDefinition::SingleBlockProducer(_) | PayloadDefinition::Units(_) => {
-            unreachable!("production and units have separate declaration readers")
+        (PayloadDefinition::Loader(config), "basePowerUse")
+        | (PayloadDefinition::Unloader(PayloadUnloader { loader: config, .. }), "basePowerUse") => {
+            // ContentParser can read protected fields during construction.
+            assign_declared(
+                Field::F32(&mut config.base_power_use),
+                value,
+                registry,
+                warnings,
+            )?;
+            Ok(true)
         }
-    };
-    let Some(field) = field else {
-        return Ok(false);
-    };
-    assign_declared(field, value, registry, warnings)?;
-    Ok(true)
+        _ => Ok(false),
+    }
+}
+
+impl BlockPatch for PayloadDefinition {
+    fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
+        let field = match self {
+            PayloadDefinition::Block(config) => payload_field(config, name)?,
+            PayloadDefinition::Conveyor(config) => conveyor_field(config, name)?,
+            PayloadDefinition::Router(config) => match name {
+                "invert" => Some(Field::Bool(&mut config.invert)),
+                "overRegion" => return Err(region_error(name)),
+                _ => conveyor_field(&mut config.conveyor, name)?,
+            },
+            PayloadDefinition::Void(config) => match name {
+                "incinerateEffect" => Some(Field::EffectName(&mut config.incinerate_effect)),
+                "incinerateSound" => Some(Field::SoundName(&mut config.incinerate_sound)),
+                _ => payload_field(&mut config.payload, name)?,
+            },
+            PayloadDefinition::Constructor(config) => match name {
+                "filter" => Some(Field::Blocks(&mut config.filter)),
+                "minBlockSize" => Some(Field::I32(&mut config.min_block_size)),
+                "maxBlockSize" => Some(Field::I32(&mut config.max_block_size)),
+                _ => producer_field(&mut config.producer, name)?,
+            },
+            PayloadDefinition::Loader(config) => loader_field(config, name)?,
+            PayloadDefinition::Unloader(config) => match name {
+                "offloadSpeed" => Some(Field::I32(&mut config.offload_speed)),
+                "maxPowerUnload" => Some(Field::F32(&mut config.max_power_unload)),
+                _ => loader_field(&mut config.loader, name)?,
+            },
+            PayloadDefinition::Extra(Extra::Deconstructor(config)) => match name {
+                "maxPayloadSize" => Some(Field::F32(&mut config.max_payload_size)),
+                "deconstructSpeed" => Some(Field::F32(&mut config.deconstruct_speed)),
+                "dumpRate" => Some(Field::I32(&mut config.dump_rate)),
+                "itemBuffer" => Some(Field::I32(&mut config.item_buffer)),
+                _ => payload_field(&mut config.payload, name)?,
+            },
+            PayloadDefinition::Extra(Extra::MassDriver(config)) => driver_field(config, name)?,
+            PayloadDefinition::Extra(Extra::Source(config)) => {
+                payload_field(&mut config.payload, name)?
+            }
+            PayloadDefinition::SingleBlockProducer(config) => match name {
+                "result" => Some(Field::Block(&mut config.result)),
+                _ => producer_field(&mut config.producer, name)?,
+            },
+            PayloadDefinition::Units(config) => return config.block_field(base, name),
+        };
+        match field {
+            Some(field) => Ok(field),
+            None => base.field(name),
+        }
+    }
 }
 
 pub(super) fn payload_field<'a>(
@@ -163,7 +195,7 @@ pub(super) fn payload_field<'a>(
     }))
 }
 
-pub(super) fn producer_field<'a>(
+fn producer_field<'a>(
     config: &'a mut BlockProducer,
     name: &str,
 ) -> Result<Option<Field<'a>>, String> {
@@ -200,7 +232,7 @@ fn loader_field<'a>(
         "maxBlockSize" => Field::I32(&mut config.max_block_size),
         "maxPowerConsumption" => Field::F32(&mut config.max_power_consumption),
         "loadPowerDynamic" => Field::Bool(&mut config.load_power_dynamic),
-        "basePowerUse" => Field::F32(&mut config.base_power_use),
+        "basePowerUse" => return Err(format!("Field '{name}' cannot be edited (protected)")),
         "overRegion" => return Err(region_error(name)),
         _ => return payload_field(&mut config.payload, name),
     }))
@@ -240,38 +272,13 @@ fn region_error(name: &str) -> String {
     )
 }
 
-fn read_filter(
-    filter: &mut Vec<ContentRef>,
-    value: &Jval,
-    registry: &ContentRegistry,
-    warnings: &mut Vec<String>,
-) -> Result<(), String> {
-    let add = match value {
-        Jval::Object(fields) => fields.iter().find(|(key, _)| key == "add").map(|(_, v)| v),
-        _ => None,
-    };
-    let mut ids = Vec::new();
-    assign_declared(
-        Field::ContentVec(&mut ids, ContentType::Block),
-        add.unwrap_or(value),
-        registry,
-        warnings,
-    )?;
-    // Seq<Block> preserves order, duplicates, and the original loader objects
-    // even when a later patch reuses an ordinal.
-    if add.is_none() {
-        filter.clear();
-    }
-    filter.extend(ids.into_iter().map(|id| registry.block_reference(id)));
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
         content::Blocks,
         core::ContentLoader,
+        ctype::ContentType,
         io::json_reader::parse_document,
         modding::{Mods, block_content_fields::read_fields, block_content_init::Family},
         world::{BlockStore, TILE_SIZE, consumers::Consumer},

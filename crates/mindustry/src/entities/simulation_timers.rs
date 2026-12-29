@@ -23,6 +23,7 @@ pub enum SimulationTask {
     Combat(CombatTask),
     Wave(crate::ai::WaveTask),
     WaveVisual(crate::ai::WaveVisualTask),
+    WaveMusic(crate::audio::sound_control::WaveMusicTask),
     Weapon(crate::type_::weapon::WeaponShotTask),
     Turret(crate::world::blocks::defense::turrets::runtime::TurretShotTask),
     Mining(super::comp::miner_comp::MiningTask),
@@ -55,7 +56,6 @@ pub enum CombatTask {
         x: f32,
         y: f32,
         rotation: f32,
-        angle_random: f32,
     },
     Fragments {
         bullet: EntityHandle,

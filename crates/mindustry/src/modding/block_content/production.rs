@@ -103,20 +103,9 @@ pub(super) fn read_field(
     warnings: &mut Vec<String>,
 ) -> Result<bool, String> {
     let id = reference.object_id();
-    if let Some(payload) = world.payloads.definitions.get(&id) {
-        let mut payload = payload.borrow_mut();
-        let PayloadDefinition::SingleBlockProducer(config) = &mut *payload else {
-            return Ok(false);
-        };
-        let field = if name == "result" {
-            Field::Block(&mut config.result)
-        } else if let Some(field) = super::payloads::producer_field(&mut config.producer, name)? {
-            field
-        } else {
-            return Ok(false);
-        };
-        assign_declared(field, value, registry, warnings)?;
-        return Ok(true);
+    if world.payloads.definitions.contains_key(&id) {
+        // SingleBlockProducer inherits the ordinary payload field chain.
+        return Ok(false);
     }
 
     let mut definition = world.production.blocks[&id].borrow_mut();

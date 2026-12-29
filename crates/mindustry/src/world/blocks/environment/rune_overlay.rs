@@ -3,14 +3,15 @@ use super::{OverlayFloor, character_overlay::CharacterOverlay, plan_render::tint
 use crate::{
     arc::graphics::Color,
     graphics::draw::{DrawList, RegionSource},
+    io::type_io::Object,
     world::{Tile, draw::sprite},
 };
 use crate::{ctype::ContentRef, world::Block};
+use std::rc::Rc;
 #[derive(Debug)]
 pub struct RuneOverlay {
     pub overlay: OverlayFloor,
     pub color: Color,
-    pub last_config: Option<i32>,
 }
 impl RuneOverlay {
     pub const CHARACTERS: u32 = 109;
@@ -24,7 +25,6 @@ impl RuneOverlay {
         Self {
             overlay,
             color: Color::WHITE,
-            last_config: None,
         }
     }
     pub fn bytes_to_string(data: &[i8]) -> String {
@@ -49,15 +49,18 @@ impl RuneOverlay {
             tile.overlay_data = value as i8;
         }
     }
-    pub fn editor_picked(&mut self, tile: &Tile) {
-        self.last_config = Some(tile.overlay_data as i32);
+    pub fn editor_picked(&self, block: &mut Block, _tile: &Tile) {
+        // editorPicked boxes the byte itself, unlike getConfig's explicit int cast.
+        // Neither buildEditorConfig nor placeEnded recognizes it as an Integer.
+        block.last_config = None;
     }
     pub fn valid_editor_input(value: &str) -> bool {
         (0..Self::CHARACTERS as i32)
             .contains(&crate::arc::util::strings::parse_int(value, i32::MIN))
     }
-    pub fn editor_input(&mut self, value: &str) {
-        self.last_config = Some(crate::arc::util::strings::parse_int(value, i32::MIN));
+    pub fn editor_input(block: &mut Block, value: &str) {
+        let index = crate::arc::util::strings::parse_int(value, i32::MIN);
+        block.last_config = Some(Rc::new(Object::Integer(index)));
     }
     pub fn draw_base(
         &self,

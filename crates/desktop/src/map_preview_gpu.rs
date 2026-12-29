@@ -52,7 +52,7 @@ impl super::Application {
                     image::ColorType::Rgba8,
                 );
                 if let Err(error) = result {
-                    eprintln!("[Maps] {}: {error}", preview_file.display());
+                    crate::native_log::error!("[Maps] {}: {error}", preview_file.display());
                 }
             })?;
         Ok(())
@@ -85,7 +85,7 @@ impl super::Application {
                 let texture = match renderer.load_map_preview_texture(&name, &preview_file) {
                     Ok(texture) => texture,
                     Err(error) => {
-                        eprintln!("[MapPreviewLoader] {}: {error}", preview_file.display());
+                        crate::native_log::error!("[MapPreviewLoader] {}: {error}", preview_file.display());
                         queued = true;
                         // Original loadSync retries the AssetDescriptor Fi,
                         // preview.png.msav, NOT the source map file.
@@ -93,7 +93,7 @@ impl super::Application {
                         match renderer.load_map_preview_texture(&name, &descriptor) {
                             Ok(texture) => texture,
                             Err(error) => {
-                                eprintln!("[MapPreviewLoader] {}: {error}", descriptor.display());
+                                crate::native_log::error!("[MapPreviewLoader] {}: {error}", descriptor.display());
                                 renderer.load_map_preview_texture(
                                     &name,
                                     &self.config.assets.join("sprites/error.png"),
@@ -106,7 +106,7 @@ impl super::Application {
                 let cache_result = File::open(map.cache_file(&directory))
                     .and_then(|mut input| mindustry::maps::maps::read_cache(map, &mut input));
                 if let Err(error) = cache_result {
-                    eprintln!("[Maps] {}: {error}", map.cache_file(&directory).display());
+                    crate::native_log::error!("[Maps] {}: {error}", map.cache_file(&directory).display());
                     queued = true;
                 }
             } else {
@@ -134,7 +134,7 @@ impl super::Application {
                 // createAllPreviews posts this texture assignment; complete all
                 // synchronous generations before applying the failed-map list.
                 failed.push(reference);
-                eprintln!(
+                crate::native_log::error!(
                     "[Maps] Failed to generate preview for {}: {error}",
                     map.file.display()
                 );
@@ -175,7 +175,7 @@ fn queue_preview_write(
                 Ok(())
             })();
             if let Err(error) = result {
-                eprintln!("[Maps] {}: {error}", preview_file.display());
+                crate::native_log::error!("[Maps] {}: {error}", preview_file.display());
             }
             // The original finally disposes the Pixmap, including on write errors.
             drop(image);

@@ -69,6 +69,30 @@ impl PackTile {
     }
 }
 
+/// GenerateInput.TileProvider may read live tiles or the editor's packed preview.
+pub trait TileProvider {
+    fn sample(&self, x: i32, y: i32) -> TileSample<'_>;
+}
+
+pub struct TileSample<'a> {
+    pub block: &'a ContentRef,
+    pub floor: &'a ContentRef,
+    pub overlay: &'a ContentRef,
+    pub packed_data: i64,
+}
+
+impl TileProvider for Tiles {
+    fn sample(&self, x: i32, y: i32) -> TileSample<'_> {
+        let tile = self.getn(x, y);
+        TileSample {
+            block: &tile.block,
+            floor: &tile.floor,
+            overlay: &tile.overlay,
+            packed_data: tile.get_packed_data(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct GenerateInput {
     pub x: i32,
@@ -95,8 +119,8 @@ impl GenerateInput {
         }
     }
 
-    pub fn tile<'a>(&self, tiles: &'a Tiles, x: f32, y: f32) -> &'a Tile {
-        tiles.getn(
+    pub fn tile<'a>(&self, tiles: &'a impl TileProvider, x: f32, y: f32) -> TileSample<'a> {
+        tiles.sample(
             (x as i32).clamp(0, self.width - 1),
             (y as i32).clamp(0, self.height - 1),
         )
@@ -115,7 +139,12 @@ pub trait GenerateFilter {
     fn is_buffered(&self) -> bool {
         false
     }
-    fn apply_tile(&self, input: &mut GenerateInput, tiles: &Tiles, content: &impl FilterContent);
+    fn apply_tile(
+        &self,
+        input: &mut GenerateInput,
+        tiles: &impl TileProvider,
+        content: &impl FilterContent,
+    );
 
     fn apply(
         &self,
@@ -165,7 +194,9 @@ fn write_layers(
 ) -> Result<(), String> {
     let tile = world.tiles.geti(index).object_ref();
     if world.resolve_block(&floor).is_floor() {
-        world.set_floor_on_tile_with_context(&tile, floor.clone(), access, frame);
+        world
+            .set_floor_on_tile_with_context(&tile, floor.clone(), access, frame)
+            .map_err(|error| error.to_string())?;
         let content = FilterContentView::new(world);
         let overlay = if !content.has_surface(&floor)
             && content.needs_surface(&overlay)
@@ -175,7 +206,9 @@ fn write_layers(
         } else {
             overlay
         };
-        world.set_overlay_on_tile_with_context(&tile, overlay, access, frame);
+        world
+            .set_overlay_on_tile_with_context(&tile, overlay, access, frame)
+            .map_err(|error| error.to_string())?;
     }
     if !world.resolve_block(&world.resolve_tile(&tile).block).synthetic()
         && !world.resolve_block(&block).synthetic()

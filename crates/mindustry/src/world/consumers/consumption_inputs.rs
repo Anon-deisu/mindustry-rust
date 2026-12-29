@@ -1,6 +1,11 @@
-// Source: ConsumeItemDynamic.java, ConsumeLiquidsDynamic.java
-//! Shared original arrays and stack objects of the building's current plan.
-use super::{ConsumeMultiplier, RequirementArray};
+// Source: core/src/mindustry/world/consumers/ConsumeItemDynamic.java
+// Source: core/src/mindustry/world/consumers/ConsumeLiquidsDynamic.java
+// Source: core/src/mindustry/world/consumers/ConsumePayloadDynamic.java
+// Source: core/src/mindustry/world/consumers/ConsumePayloads.java
+// Source: core/src/mindustry/world/consumers/ConsumePayloadFilter.java
+//! The owner's selected plan and inventory. Consumer membership, ordering,
+//! optionality and multipliers come from the actual consumer being invoked.
+use super::{ConsumeItems, Consumer, ConsumerRef, RequirementArray};
 use crate::{
     type_::{ItemStack, LiquidStack, PayloadSeq, PayloadStack},
     world::Building,
@@ -10,146 +15,59 @@ use crate::{
 pub struct ConsumptionInputs {
     pub items: Option<RequirementArray<ItemStack>>,
     pub liquids: Option<RequirementArray<LiquidStack>>,
-    /// Payload requirements selected by a building's current plan.
-    ///
-    /// Java's ConsumePayloads/ConsumePayloadDynamic read `Building.getPayloads()`
-    /// at the point of efficiency/trigger evaluation.  Payload inventories are
-    /// owned by concrete building state in Rust, so callers pass the same
-    /// handle here.  `PayloadSeq` is an Rc-backed handle; cloning it keeps the
-    /// inventory identity and lets the trigger phase mutate the owner through
-    /// the shared sequence.
     pub payloads: Option<RequirementArray<PayloadStack>>,
-    /// Fixed ConsumePayloads objects installed on the canonical Block.
-    pub fixed_payloads: Vec<(RequirementArray<PayloadStack>, ConsumeMultiplier)>,
+    /// Java Building.getPayloads(): a shared handle to the owner's inventory.
     pub payload_inventory: Option<PayloadSeq>,
-    /// Filter-backed payload consumers (PayloadAmmoTurret is the stock owner).
-    /// Content order is the consumer's original fitting cache order.
-    pub payload_filters: Vec<super::ConsumerRef>,
-    pub item_multiplier: Option<ConsumeMultiplier>,
-    pub liquid_multiplier: Option<ConsumeMultiplier>,
-    pub payload_multiplier: Option<ConsumeMultiplier>,
-    /// The original unit-production consumer multiplier, evaluated from live rules.
+    /// Unit producers assign rules.unitCost(team) to every consumer.
     pub multiplier: Option<f32>,
 }
+
 impl ConsumptionInputs {
-    fn effective_multiplier(&self, build: &Building, owner: Option<&ConsumeMultiplier>) -> f32 {
-        self.multiplier
-            .unwrap_or_else(|| owner.map_or(1.0, |multiplier| multiplier.get(build)))
+    pub(super) fn multiplier(&self, consumer: &ConsumerRef, build: &Building) -> f32 {
+        self.multiplier.unwrap_or_else(|| consumer.multiplier(build))
     }
-    pub fn has_consumers(&self) -> bool {
-        self.items.is_some()
-            || self.liquids.is_some()
-            || self.payloads.is_some()
-            || !self.fixed_payloads.is_empty()
-            || !self.payload_filters.is_empty()
+    pub(super) fn item_stacks(&self, consumer: &Consumer) -> Option<RequirementArray<ItemStack>> {
+        match consumer {
+            Consumer::Items(c) => Some(c.items.clone()),
+            Consumer::ItemDynamic(_) => self.items.clone(),
+            _ => unreachable!(),
+        }
     }
-    pub fn efficiency(
+    pub(super) fn liquid_efficiency(
         &self,
+        consumer: &ConsumerRef,
         build: &Building,
         delta: f32,
-        trigger_valid: bool,
-        _scale: f32,
     ) -> f32 {
-        let mut result: f32 = 1.0;
-        if let Some(items) = &self.items {
-            let multiplier = self.effective_multiplier(build, self.item_multiplier.as_ref());
-            if !trigger_valid
-                && !items.borrow().iter().all(|stack| {
-                    let stack = stack.borrow();
-                    let inventory = build.items.as_ref().unwrap();
-                    i32::from(stack.item) < inventory.length() as i32
-                        && inventory.has_amount(
-                            stack.item,
-                            (f64::from(stack.amount as f32 * multiplier) + 0.5).floor() as i32,
-                        )
-                })
-            {
-                result = 0.0;
-            }
+        let ed = build.edelta(delta);
+        if ed <= 0.00000001 {
+            return 0.0;
         }
-        if let Some(liquids) = &self.liquids {
-            let multiplier = self.effective_multiplier(build, self.liquid_multiplier.as_ref());
-            // ConsumeLiquidsDynamic uses edelta directly, unlike ConsumeLiquids.
-            let ed = build.edelta(delta);
-            if ed <= 0.00000001 {
-                return 0.0;
-            }
-            for stack in liquids.borrow().iter() {
-                let stack = stack.borrow();
-                result = crate::arc::math::Mathf::min(
-                    build.liquids.as_ref().unwrap().get(stack.liquid)
-                        / (stack.amount * ed * multiplier),
-                    result,
-                );
-            }
-        }
-        if let Some(payloads) = &self.payloads {
-            let inventory = self
-                .payload_inventory
-                .as_ref()
-                .expect("payload requirements require a payload inventory");
-            let multiplier = self.effective_multiplier(build, self.payload_multiplier.as_ref());
-            for stack in payloads.borrow().iter() {
-                let stack = stack.borrow();
-                if !inventory.contains_amount(
-                    &stack.item,
-                    crate::world::consumers::ConsumeItems::required_amount(
-                        stack.amount,
-                        multiplier,
-                    ),
-                ) {
-                    return 0.0;
-                }
-            }
-        }
-        for (payloads, owner_multiplier) in &self.fixed_payloads {
-            let inventory = self.payload_inventory.as_ref().unwrap();
-            let multiplier = self.effective_multiplier(build, Some(owner_multiplier));
-            for stack in payloads.borrow().iter() {
-                let stack = stack.borrow();
-                if !inventory.contains_amount(
-                    &stack.item,
-                    crate::world::consumers::ConsumeItems::required_amount(
-                        stack.amount,
-                        multiplier,
-                    ),
-                ) {
-                    return 0.0;
-                }
-            }
-        }
-        for reference in &self.payload_filters {
-            let super::Consumer::PayloadFilter(filter) = &*reference.borrow() else {
-                unreachable!()
+        let Some(liquids) = &self.liquids else {
+            return 0.0;
+        };
+        // ConsumeLiquidsDynamic, unlike ConsumeLiquids, calls the multiplier
+        // for every stack and does not multiply edelta by efficiencyScale().
+        let mut min = 1.0;
+        for index in 0..liquids.len() {
+            let (available, amount) = {
+                let array = liquids.borrow();
+                let stack = array[index].borrow();
+                (build.liquids.as_ref().unwrap().get(stack.liquid), stack.amount * ed)
             };
-            // Anonymous turret efficiency runs within the original optional/required
-            // consumer pass; only its inherited trigger uses the fitting cache.
-            if filter.turret_ammo {
-                continue;
-            }
-            let inventory = self.payload_inventory.as_ref().unwrap();
-            if !filter
-                .fitting
-                .iter()
-                .any(|content| inventory.contains(content))
-            {
-                return 0.0;
-            }
+            let multiplier = self.multiplier(consumer, build);
+            min = crate::arc::math::Mathf::min(available / (amount * multiplier), min);
         }
-        result
+        min
     }
-    /// ConsumeLiquidsDynamic runs at its own position in updateConsumers.
-    /// The multiplier may have changed in an earlier damage/event callback.
     pub(super) fn update_liquids(
         &self,
-        consumer: &super::ConsumerRef,
+        consumer: &ConsumerRef,
         build: &mut Building,
         delta: f32,
     ) {
+        let multiplier = self.multiplier(consumer, build);
         if let Some(liquids) = &self.liquids {
-            let multiplier = self
-                .multiplier
-                .unwrap_or_else(|| consumer.multiplier(build));
             let edelta = build.edelta(delta);
             for stack in liquids.borrow().iter() {
                 let stack = stack.borrow();
@@ -161,127 +79,45 @@ impl ConsumptionInputs {
             }
         }
     }
-    pub fn trigger(&self, build: &mut Building) {
-        if let Some(payloads) = &self.payloads {
-            let inventory = self
-                .payload_inventory
-                .as_ref()
-                .expect("payload requirements require a payload inventory");
-            let multiplier = self.effective_multiplier(build, self.payload_multiplier.as_ref());
-            // UnitAssembler's original consumer order is payload, item,
-            // liquid.  PayloadSeq is Rc-backed, so mutating this clone mutates
-            // the concrete building's canonical inventory.
-            let mut inventory = inventory.clone();
-            for stack in payloads.borrow().iter() {
-                let stack = stack.borrow();
-                inventory.remove(
-                    stack.item.clone(),
-                    crate::world::consumers::ConsumeItems::required_amount(
-                        stack.amount,
-                        multiplier,
-                    ),
-                );
-            }
-        }
-        for (payloads, owner_multiplier) in &self.fixed_payloads {
-            let inventory = self.payload_inventory.as_ref().unwrap();
-            let mut inventory = inventory.clone();
-            let multiplier = self.effective_multiplier(build, Some(owner_multiplier));
-            for stack in payloads.borrow().iter() {
-                let stack = stack.borrow();
-                inventory.remove(
-                    stack.item.clone(),
-                    crate::world::consumers::ConsumeItems::required_amount(
-                        stack.amount,
-                        multiplier,
-                    ),
-                );
-            }
-        }
-        for reference in &self.payload_filters {
-            let super::Consumer::PayloadFilter(filter) = &*reference.borrow() else {
-                unreachable!()
-            };
-            let inventory = self.payload_inventory.as_ref().unwrap();
-            let mut inventory = inventory.clone();
-            if let Some(content) = filter
-                .fitting
-                .iter()
-                .find(|content| inventory.contains(content))
-            {
-                inventory.remove_one(content.clone());
-            }
-        }
-        if let Some(items) = &self.items {
-            let multiplier = self.effective_multiplier(build, self.item_multiplier.as_ref());
-            for stack in items.borrow().iter() {
-                let stack = stack.borrow();
-                build.items.as_mut().unwrap().remove(
-                    stack.item,
-                    (f64::from(stack.amount as f32 * multiplier) + 0.5).floor() as i32,
-                );
-            }
+    fn payload_stacks(&self, consumer: &ConsumerRef) -> Option<RequirementArray<PayloadStack>> {
+        match &*consumer.borrow() {
+            Consumer::Payloads(c) => Some(c.payloads.clone()),
+            Consumer::PayloadDynamic(_) => self.payloads.clone(),
+            _ => unreachable!(),
         }
     }
-
-    pub fn with_block_consumers(mut self, block: &crate::world::Block) -> Self {
-        let has_item_dynamic = block.consumers.iter().any(|consumer| {
-            matches!(
-                &*consumer.borrow(),
-                crate::world::consumers::Consumer::ItemDynamic(_)
-            )
-        });
-        let has_liquids_dynamic = block.consumers.iter().any(|consumer| {
-            matches!(
-                &*consumer.borrow(),
-                crate::world::consumers::Consumer::LiquidsDynamic(_)
-            )
-        });
-        let has_payload_dynamic = block.consumers.iter().any(|consumer| {
-            matches!(
-                &*consumer.borrow(),
-                crate::world::consumers::Consumer::PayloadDynamic(_)
-            )
-        });
-        if !has_item_dynamic {
-            self.items = None;
-        }
-        if !has_liquids_dynamic {
-            self.liquids = None;
-        }
-        if !has_payload_dynamic {
-            self.payloads = None;
-        }
-        for consumer in &block.consumers {
-            match &*consumer.borrow() {
-                crate::world::consumers::Consumer::ItemDynamic(consumer) => {
-                    self.item_multiplier = Some(consumer.base.multiplier.clone());
-                }
-                crate::world::consumers::Consumer::LiquidsDynamic(consumer) => {
-                    self.liquid_multiplier = Some(consumer.base.multiplier.clone());
-                }
-                crate::world::consumers::Consumer::PayloadDynamic(consumer) => {
-                    self.payload_multiplier = Some(consumer.base.multiplier.clone());
-                }
-                _ => {}
-            }
-        }
-        let Some(_) = self.payload_inventory else {
-            return self;
+    pub(super) fn payload_efficiency(&self, consumer: &ConsumerRef, build: &Building) -> f32 {
+        let multiplier = self.multiplier(consumer, build);
+        let (Some(payloads), Some(inventory)) =
+            (self.payload_stacks(consumer), &self.payload_inventory)
+        else {
+            return 0.0;
         };
-        for consumer in &block.consumers {
-            match &*consumer.borrow() {
-                crate::world::consumers::Consumer::Payloads(payloads) => {
-                    self.fixed_payloads
-                        .push((payloads.payloads.clone(), payloads.base.multiplier.clone()));
-                }
-                crate::world::consumers::Consumer::PayloadFilter(_) => {
-                    self.payload_filters.push(consumer.clone());
-                }
-                _ => {}
+        for stack in payloads.borrow().iter() {
+            let stack = stack.borrow();
+            if !inventory.contains_amount(
+                &stack.item,
+                ConsumeItems::required_amount(stack.amount, multiplier),
+            ) {
+                return 0.0;
             }
         }
-        self
+        1.0
+    }
+    pub(super) fn trigger_payloads(&self, consumer: &ConsumerRef, build: &Building) {
+        let multiplier = self.multiplier(consumer, build);
+        let (Some(payloads), Some(mut inventory)) =
+            (self.payload_stacks(consumer), self.payload_inventory.clone())
+        else {
+            return;
+        };
+        for stack in payloads.borrow().iter() {
+            let stack = stack.borrow();
+            inventory.remove(
+                stack.item.clone(),
+                ConsumeItems::required_amount(stack.amount, multiplier),
+            );
+        }
     }
 }
 
@@ -300,6 +136,19 @@ mod tests {
         },
     };
 
+    const CONTENT: ConsumerContext<'static> = ConsumerContext {
+        items: &[],
+        liquids: &[],
+    };
+
+    fn efficiency(build: &mut Building, block: &Block, inputs: &ConsumptionInputs) -> f32 {
+        let state = ConsumptionState::base(build);
+        let pass =
+            build.update_consumption_inputs(block, 1.0, state, CONTENT, inputs.clone(), None);
+        assert!(pass.is_none());
+        build.efficiency
+    }
+
     #[test]
     fn fixed_payload_consumer_reads_and_consumes_owner_inventory() {
         let required = PayloadContent::Unit(4);
@@ -316,13 +165,12 @@ mod tests {
         let inputs = ConsumptionInputs {
             payload_inventory: Some(inventory.clone()),
             ..ConsumptionInputs::default()
-        }
-        .with_block_consumers(&block);
+        };
 
-        assert_eq!(inputs.efficiency(&building, 1.0, false, 1.0), 1.0);
-        inputs.trigger(&mut building);
+        assert_eq!(efficiency(&mut building, &block, &inputs), 1.0);
+        building.consume_inputs(&block, CONTENT, inputs.clone());
         assert!(!inventory.contains(&required));
-        assert_eq!(inputs.efficiency(&building, 1.0, false, 1.0), 0.0);
+        assert_eq!(efficiency(&mut building, &block, &inputs), 0.0);
     }
 
     #[test]
@@ -417,9 +265,8 @@ mod tests {
             payload_inventory: Some(inventory.clone()),
             ..ConsumptionInputs::default()
         };
-        let inputs = inputs.with_block_consumers(&block);
-        assert_eq!(inputs.efficiency(&building, 1.0, false, 1.0), 1.0);
-        inputs.trigger(&mut building);
+        assert_eq!(efficiency(&mut building, &block, &inputs), 1.0);
+        building.consume_inputs(&block, CONTENT, inputs);
         assert!(!inventory.contains(&required));
     }
 
@@ -440,11 +287,10 @@ mod tests {
         let inputs = ConsumptionInputs {
             payload_inventory: Some(inventory.clone()),
             ..ConsumptionInputs::default()
-        }
-        .with_block_consumers(&block);
+        };
 
-        assert_eq!(inputs.efficiency(&building, 1.0, false, 1.0), 1.0);
-        inputs.trigger(&mut building);
+        assert_eq!(efficiency(&mut building, &block, &inputs), 1.0);
+        building.consume_inputs(&block, CONTENT, inputs);
         assert!(!inventory.contains(&first));
         assert!(inventory.contains(&second));
     }

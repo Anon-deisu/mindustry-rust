@@ -4,16 +4,27 @@
 use super::pathfinder::{EnemyCoreField, EnemyTarget};
 use super::{ControlPathfinder, Flowfield, PathCost, PathTileProperties, PathWorld, Pathfinder};
 use crate::{
-    ContentId, TeamId,
-    core::{Logic, World},
-    game::{GameState, Rules, Team, building_events::SourceTileRef},
+    ContentId, TeamId, TilePosition,
+    arc::events::EventListener,
+    core::{
+        Logic, World,
+        simulation_events::{SimulationEventBus, SimulationEvents},
+    },
+    game::{
+        GameState, Rules, Team,
+        building_events::SourceTileRef,
+        event_type::{TileChangeEvent, TilePreChangeEvent, Trigger},
+    },
     world::{
         Building, Tile,
         blocks::defense::runtime::DefenseRuntime,
         meta::{BlockFlag, BlockStatus},
     },
 };
-use std::collections::BTreeMap;
+use std::{
+    cell::{RefCell, RefMut},
+    collections::BTreeMap,
+};
 
 /// A view into the game's real world. The callback supplies the in-progress
 /// state of a detached building, e.g. the new state of a door being toggled.
@@ -105,10 +116,14 @@ impl WorldPathAdapter<'_> {
         field: &mut EnemyCoreField,
         team: TeamId,
         state: &GameState,
-        spawn_positions: &[i32],
+        spawns: &[TilePosition],
         no_input: impl Fn(&Building) -> bool,
     ) -> Vec<i32> {
-        field.positions(team, state, spawn_positions, |team, flag| {
+        let spawn_positions: Vec<_> = spawns
+            .iter()
+            .map(|&pos| self.world.tile_at(pos).unwrap().array(self.world.width()) as i32)
+            .collect();
+        field.positions(team, state, &spawn_positions, |team, flag| {
             self.world
                 .block_indexer
                 .enemy_flagged(team, flag, state)
@@ -129,7 +144,7 @@ impl WorldPathAdapter<'_> {
 
     pub fn next_tile<'a>(
         &'a self,
-        pathfinder: &Pathfinder,
+        context: &super::types::AiContext<'_>,
         team: TeamId,
         cost: PathCost,
         field_type: u8,
@@ -137,9 +152,26 @@ impl WorldPathAdapter<'_> {
         diagonals: bool,
         avoidance: Option<(&[i32], i32)>,
     ) -> &'a Tile {
-        let field = &pathfinder.fields[&(team, cost, field_type)];
+        assert_eq!(field_type, super::pathfinder::FIELD_CORE);
+        let field = context.paths.ensure_core_field(
+            self,
+            context.state,
+            context.spawns,
+            team,
+            cost,
+            super::types::simulation_time_ms(context.state.tick),
+            |building| {
+                super::types::building_status(
+                    self.world,
+                    context.units,
+                    context.combat,
+                    building,
+                    context.state,
+                ) == BlockStatus::NoInput
+            },
+        );
         let (x, y) = field.get_target_tile(
-            &pathfinder.tiles,
+            &context.paths.pathfinder.tiles,
             (self.world.tiles.width, self.world.tiles.height),
             (from.x as i32, from.y as i32),
             diagonals,
@@ -214,20 +246,19 @@ impl PathWorld for DetachedPathWorld<'_, '_> {
     }
 }
 
-/// Main-loop ownership of the packed grid. Tile/floor revisions synchronize the
-/// real world into existing fields while completed weights remain usable.
+/// Tile events replace individual packed cells while completed weights remain usable.
 #[derive(Debug)]
 pub struct WorldPathfinder {
     pub pathfinder: Pathfinder,
-    core_fields: BTreeMap<(TeamId, PathCost), EnemyCoreField>,
-    tile_changes: i32,
-    floor_changes: i32,
+    core_fields: RefCell<BTreeMap<(TeamId, PathCost), EnemyCoreField>>,
 }
 
 impl Logic {
     /// Pathfinder's WorldLoadEvent completes the first wave paths before the
     /// first unit update, including naval paths on maps with a liquid spawn.
     pub(crate) fn preload_wave_paths(&mut self) {
+        self.units.ai.control_pathfinder =
+            ControlPathfinder::new(self.world.width(), self.world.height());
         let team = self.state.rules.wave_team;
         if self.network_client
             || !Team::get(team.into()).needs_flow_field(&self.state.rules, self.state.is_campaign())
@@ -235,17 +266,10 @@ impl Logic {
             return;
         }
         let world = &self.world;
-        let mut naval = false;
-        let positions: Vec<_> = self
-            .spawner
-            .get_spawns()
-            .iter()
-            .map(|&pos| {
-                let tile = world.tile_at(pos).unwrap();
-                naval |= world.floor(&tile.floor).unwrap().is_liquid;
-                tile.array(world.width()) as i32
-            })
-            .collect();
+        let naval = self.spawner.get_spawns().iter().any(|&pos| {
+            let tile = world.tile_at(pos).unwrap();
+            world.floor(&tile.floor).unwrap().is_liquid
+        });
         let adapter = WorldPathAdapter {
             world,
             rules: &self.state.rules,
@@ -257,10 +281,10 @@ impl Logic {
             if cost == PathCost::Naval && !naval {
                 continue;
             }
-            self.pathfinder.ensure_core_field(
+            let mut field = self.pathfinder.ensure_core_field(
                 &adapter,
                 &self.state,
-                &positions,
+                self.spawner.get_spawns(),
                 team,
                 cost,
                 now,
@@ -274,18 +298,110 @@ impl Logic {
                     ) == BlockStatus::NoInput
                 },
             );
+            field.register(now);
         }
         self.pathfinder.pathfinder.update(None);
+    }
+
+    /// Pathfinder's afterGameUpdate listener sees the targets remaining after
+    /// all building and unit updates, including captures during this tick.
+    pub(crate) fn refresh_path_targets(&mut self) {
+        if !self.pathfinder.pathfinder.needs_refresh {
+            return;
+        }
+        let world = &self.world;
+        let adapter = WorldPathAdapter {
+            world,
+            rules: &self.state.rules,
+            status_damage: &|id| self.units.status_effects[id as usize].damage,
+            building_solid: &Building::check_solid,
+        };
+        self.pathfinder.refresh_core_targets(
+            &adapter,
+            &self.state,
+            self.spawner.get_spawns(),
+            super::types::simulation_time_ms(self.state.tick),
+            |building| {
+                super::types::building_status(world, &self.units, &self.combat, building, &self.state)
+                    == BlockStatus::NoInput
+            },
+        );
     }
 }
 
 impl WorldPathfinder {
+    pub(crate) fn register_events(events: &SimulationEventBus) {
+        events.on(&EventListener::<SimulationEvents, TilePreChangeEvent>::new(
+            |_, context, event| {
+                if context.state.is_editor() {
+                    return Ok(());
+                }
+                let world = &*context.world;
+                let tile = world.resolve_tile(event.tile.as_ref().unwrap());
+                let adapter = WorldPathAdapter {
+                    world,
+                    rules: &context.state.rules,
+                    status_damage: &|id| context.units.status_effects[id as usize].damage,
+                    building_solid: &|building| world.building_solid(building),
+                };
+                let (x, y) = (tile.x as i32, tile.y as i32);
+                if let Some(detached) = context.detached_buildings.first() {
+                    let packed = DetachedPathWorld { adapter: &adapter, detached };
+                    context.paths.pathfinder.tile_pre_change(&packed, x, y);
+                } else {
+                    context.paths.pathfinder.tile_pre_change(&adapter, x, y);
+                }
+                Ok(())
+            },
+        ));
+        events.on(&EventListener::<SimulationEvents, TileChangeEvent>::new(
+            |_, context, event| {
+                let world = &*context.world;
+                let tile = world.resolve_tile(event.tile.as_ref().unwrap());
+                let units = &mut *context.units.world;
+                let control = &mut units.ai.control_pathfinder;
+                if context.state.is_editor() || context.net.client() {
+                    for linked in Self::linked_tiles(world, tile) {
+                        control.update_single_tile(linked.x as i32, linked.y as i32);
+                    }
+                    return Ok(());
+                }
+                let adapter = WorldPathAdapter {
+                    world,
+                    rules: &context.state.rules,
+                    status_damage: &|id| units.status_effects[id as usize].damage,
+                    building_solid: &|building| world.building_solid(building),
+                };
+                if let Some(detached) = context.detached_buildings.first() {
+                    context.paths.update_tile_with_detached(&adapter, tile, detached, control, false);
+                } else {
+                    context.paths.update_tile(&adapter, tile, control, false);
+                }
+                Ok(())
+            },
+        ));
+        events.run(Trigger::Update, |_, context| {
+            let units = &mut *context.units.world;
+            let world = &*context.world;
+            units.ai.control_pathfinder.expire_requests(context.state.update_id, |reference| {
+                crate::entities::unit_ref::resolve_parts(
+                    &units.units,
+                    &units.block_units,
+                    &units.retired_units,
+                    &world.payloads.states,
+                    &world.retired_buildings,
+                    reference,
+                    None,
+                ).added
+            });
+            Ok(())
+        });
+    }
+
     pub fn new(adapter: &WorldPathAdapter<'_>) -> Self {
         Self {
             pathfinder: Pathfinder::new(adapter),
-            core_fields: BTreeMap::new(),
-            tile_changes: adapter.world.tile_changes,
-            floor_changes: adapter.world.floor_changes,
+            core_fields: RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -296,40 +412,42 @@ impl WorldPathfinder {
     }
 
     pub fn ensure_core_field(
-        &mut self,
+        &self,
         adapter: &WorldPathAdapter<'_>,
         state: &GameState,
-        spawn_positions: &[i32],
+        spawns: &[TilePosition],
         team: TeamId,
         cost: PathCost,
         now_ms: u64,
         no_input: impl Fn(&Building) -> bool,
-    ) -> &mut Flowfield {
-        let key = (team, cost, super::pathfinder::FIELD_CORE);
-        if !self.pathfinder.fields.contains_key(&key) {
-            let target = self
-                .core_fields
-                .entry((team, cost))
-                .or_insert_with(|| EnemyCoreField::new(team as i32 * 6 + cost as i32));
-            let positions = adapter.core_targets(target, team, state, spawn_positions, no_input);
-            self.pathfinder
-                .get_field(team, cost, key.2, positions, now_ms);
-        }
-        self.pathfinder.fields.get_mut(&key).unwrap()
+    ) -> RefMut<'_, Flowfield> {
+        self.pathfinder.get_field(
+            team,
+            cost,
+            super::pathfinder::FIELD_CORE,
+            || {
+                let mut fields = self.core_fields.borrow_mut();
+                let target = fields
+                    .entry((team, cost))
+                    .or_insert_with(|| EnemyCoreField::new(team as i32 * 6 + cost as i32));
+                adapter.core_targets(target, team, state, spawns, no_input)
+            },
+            now_ms,
+        )
     }
 
     pub fn refresh_core_targets(
         &mut self,
         adapter: &WorldPathAdapter<'_>,
         state: &GameState,
-        spawn_positions: &[i32],
+        spawns: &[TilePosition],
         now_ms: u64,
         no_input: impl Fn(&Building) -> bool,
     ) {
         self.pathfinder.refresh_targets(now_ms, |team, cost, kind| {
             assert_eq!(kind, super::pathfinder::FIELD_CORE);
-            let target = self.core_fields.get_mut(&(team, cost)).unwrap();
-            adapter.core_targets(target, team, state, spawn_positions, &no_input)
+            let target = self.core_fields.get_mut().get_mut(&(team, cost)).unwrap();
+            adapter.core_targets(target, team, state, spawns, &no_input)
         });
     }
 
@@ -394,12 +512,23 @@ impl WorldPathfinder {
         if network_client {
             return;
         }
-        let block = adapter.world.resolve_block(&tile.block);
-        let linked: Vec<_> = if block.is_multiblock() {
+        let linked = Self::linked_tiles(adapter.world, tile);
+        self.pathfinder.update_tile(
+            packed_world,
+            linked.iter().map(|tile| (tile.x as i32, tile.y as i32)),
+        );
+        for linked in linked {
+            control.update_single_tile(linked.x as i32, linked.y as i32);
+        }
+    }
+
+    fn linked_tiles<'a>(world: &'a World, tile: &'a Tile) -> Vec<&'a Tile> {
+        let block = world.resolve_block(&tile.block);
+        if block.is_multiblock() {
             (0..block.size)
                 .flat_map(|dx| {
                     (0..block.size).filter_map(move |dy| {
-                        adapter.world.tile(
+                        world.tile(
                             tile.x as i32 + dx + block.size_offset,
                             tile.y as i32 + dy + block.size_offset,
                         )
@@ -408,43 +537,6 @@ impl WorldPathfinder {
                 .collect()
         } else {
             vec![tile]
-        };
-        for linked in &linked {
-            let position = linked.array(self.pathfinder.width);
-            if position < self.pathfinder.tiles.len() {
-                let packed =
-                    self.pathfinder
-                        .pack_tile(packed_world, linked.x as i32, linked.y as i32);
-                self.pathfinder.tiles[position] = packed;
-            }
         }
-        for linked in linked {
-            control.update_single_tile(linked.x as i32, linked.y as i32);
-        }
-        self.pathfinder.needs_refresh = true;
-    }
-
-    /// Returns true when the authoritative tile data changed. Call before the
-    /// main-thread target refresh and worker update.
-    pub fn synchronize(&mut self, adapter: &WorldPathAdapter<'_>) -> bool {
-        if self.tile_changes == adapter.world.tile_changes
-            && self.floor_changes == adapter.world.floor_changes
-        {
-            return false;
-        }
-        self.tile_changes = adapter.world.tile_changes;
-        self.floor_changes = adapter.world.floor_changes;
-        let width = adapter.world.tiles.width;
-        let height = adapter.world.tiles.height;
-        if self.pathfinder.width != width || self.pathfinder.height != height {
-            self.pathfinder = Pathfinder::new(adapter);
-            self.core_fields.clear();
-        } else {
-            self.pathfinder.update_tile(
-                adapter,
-                (0..height).flat_map(|y| (0..width).map(move |x| (x, y))),
-            );
-        }
-        true
     }
 }

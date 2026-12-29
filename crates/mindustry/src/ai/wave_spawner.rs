@@ -6,7 +6,7 @@ use crate::{
     core::World,
     ctype::ContentRef,
     entities::{UnitWorld, simulation_timers::SimulationTask},
-    game::GameState,
+    game::{GameState, SpawnGroup},
     world::{Building, TILE_SIZE, Tile, command_building::CommandPositionRef},
 };
 
@@ -35,7 +35,7 @@ pub trait WaveSpawnHost {
         world: &mut World,
         state: &mut GameState,
         spawner: &mut WaveSpawner,
-        group: usize,
+        group: &SpawnGroup,
         team: TeamId,
         x: f32,
         y: f32,
@@ -345,7 +345,9 @@ impl WaveSpawner {
                 index += 1;
                 continue;
             }
-            let group = &state.rules.spawns[index];
+            // Keep the enhanced-for loop's group across UnitSpawnEvent callbacks,
+            // which may remove or replace entries in rules.spawns.
+            let group = state.rules.spawns[index].clone();
             if state.is_campaign() {
                 let amount = spawned as f32 * host.campaign_enemy_spawn_multiplier(state);
                 spawned = (if group.effect == Some(host.boss_status()) {
@@ -363,7 +365,7 @@ impl WaveSpawner {
                         // margin is zero, but the two RNG draws are observable.
                         let x = point.x + world.rng.random(-0.0, 0.0);
                         let y = point.y + world.rng.random(-0.0, 0.0);
-                        self.spawn_unit(world, state, index, x, y, host)?;
+                        self.spawn_unit(world, state, &group, x, y, host)?;
                     }
                 }
             } else {
@@ -381,7 +383,7 @@ impl WaveSpawner {
                         self.spawn_unit(
                             world,
                             state,
-                            index,
+                            &group,
                             point.x + vector.x,
                             point.y + vector.y,
                             host,
@@ -401,7 +403,7 @@ impl WaveSpawner {
         &mut self,
         world: &mut World,
         state: &mut GameState,
-        group: usize,
+        group: &SpawnGroup,
         x: f32,
         y: f32,
         host: &mut H,
@@ -412,9 +414,7 @@ impl WaveSpawner {
             world.width() as f32 / 2.0 * TILE_SIZE,
             world.height() as f32 / 2.0 * TILE_SIZE,
         );
-        let team = state.rules.spawns[group]
-            .team
-            .unwrap_or(state.rules.wave_team);
+        let team = group.team.unwrap_or(state.rules.wave_team);
         let wave = state.wave - 1;
         host.spawn_wave_unit(world, state, self, group, team, x, y, rotation, wave)
     }

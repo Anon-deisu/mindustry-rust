@@ -32,15 +32,17 @@ impl ConsumeItems {
         }
     }
     pub fn trigger(&self, build: &mut Building) {
-        self.trigger_each(build, |build| self.base.multiplier.get(build));
+        Self::trigger_stacks(&self.items, build, |build| self.base.multiplier.get(build));
     }
     pub fn trigger_with_multiplier(&self, build: &mut Building, multiplier: f32) {
-        self.trigger_each(build, |_| multiplier);
+        Self::trigger_stacks(&self.items, build, |_| multiplier);
     }
-    fn trigger_each(&self, build: &mut Building, multiplier: impl Fn(&Building) -> f32) {
-        let array = self.items.clone();
-        let length = array.len();
-        for index in 0..length {
+    pub(super) fn trigger_stacks(
+        array: &RequirementArray<ItemStack>,
+        build: &mut Building,
+        multiplier: impl Fn(&Building) -> f32,
+    ) {
+        for index in 0..array.len() {
             let reference = array.borrow()[index].clone();
             let (item, amount) = {
                 let stack = reference.borrow();
@@ -51,7 +53,10 @@ impl ConsumeItems {
         }
     }
     pub fn efficiency(&self, build: &Building, trigger_valid: bool) -> f32 {
-        self.efficiency_with_multiplier(build, trigger_valid, self.base.multiplier.get(build))
+        if trigger_valid {
+            return 1.0;
+        }
+        Self::stack_efficiency(&self.items, build, self.base.multiplier.get(build))
     }
     pub fn efficiency_with_multiplier(
         &self,
@@ -59,14 +64,22 @@ impl ConsumeItems {
         trigger_valid: bool,
         multiplier: f32,
     ) -> f32 {
-        if trigger_valid
-            || self.items.borrow().iter().all(|stack| {
-                let stack = stack.borrow();
-                let items = build.items.as_ref().unwrap();
-                (stack.item as usize) < items.length()
-                    && items.has_amount(stack.item, Self::required_amount(stack.amount, multiplier))
-            })
-        {
+        if trigger_valid {
+            return 1.0;
+        }
+        Self::stack_efficiency(&self.items, build, multiplier)
+    }
+    pub(super) fn stack_efficiency(
+        array: &RequirementArray<ItemStack>,
+        build: &Building,
+        multiplier: f32,
+    ) -> f32 {
+        if array.borrow().iter().all(|stack| {
+            let stack = stack.borrow();
+            let items = build.items.as_ref().unwrap();
+            (stack.item as usize) < items.length()
+                && items.has_amount(stack.item, Self::required_amount(stack.amount, multiplier))
+        }) {
             1.0
         } else {
             0.0

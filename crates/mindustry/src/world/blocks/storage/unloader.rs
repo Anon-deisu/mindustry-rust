@@ -53,6 +53,45 @@ pub struct ContainerStat {
     pub not_storage: bool,
     pub last_used: i32,
 }
+
+/// ContainerStat.reset clears only the building. In particular, lastUsed
+/// survives a proximity change and breaks ties between equal-load neighbors.
+#[derive(Debug)]
+pub(crate) struct FreeContainerStat {
+    load_factor: f32,
+    can_load: bool,
+    can_unload: bool,
+    last_used: i32,
+}
+
+impl FreeContainerStat {
+    pub(crate) fn recycle(
+        pool: &mut Vec<Self>,
+        previous: Vec<ContainerStat>,
+        candidates: &mut [ContainerStat],
+    ) {
+        // Arc Pools.freeAll visits the old sorted list in order; obtain pops
+        // from the same class pool, shared by all unloaders in the simulation.
+        for entry in previous {
+            if pool.len() < 5000 {
+                pool.push(Self {
+                    load_factor: entry.load_factor,
+                    can_load: entry.can_load,
+                    can_unload: entry.can_unload,
+                    last_used: entry.last_used,
+                });
+            }
+        }
+        for candidate in candidates {
+            let Some(entry) = pool.pop() else { break };
+            candidate.load_factor = entry.load_factor;
+            candidate.can_load = entry.can_load;
+            candidate.can_unload = entry.can_unload;
+            candidate.last_used = entry.last_used;
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct UnloaderBuild {
     pub unload_timer: f32,
@@ -67,15 +106,15 @@ impl UnloaderBuild {
     pub fn on_proximity_update(
         &mut self,
         config: &Unloader,
-        world: &World,
+        world: &mut World,
         access: &UnitCombatAccess<'_>,
         frame: &UnitFrameContext<'_, '_>,
         receiver: &BuildingRef,
         detached_unit: Option<&Unit>,
         detached_building: Option<&Building>,
     ) {
-        self.possible_blocks.clear();
-        self.possible_blocks.extend(Self::proximity_candidates(
+        let previous = std::mem::take(&mut self.possible_blocks);
+        self.possible_blocks = Self::proximity_candidates(
             config,
             world,
             access,
@@ -83,7 +122,12 @@ impl UnloaderBuild {
             receiver,
             detached_unit,
             detached_building,
-        ));
+        );
+        FreeContainerStat::recycle(
+            &mut world.logistics.free_container_stats,
+            previous,
+            &mut self.possible_blocks,
+        );
     }
     pub fn proximity_candidates(
         config: &Unloader,

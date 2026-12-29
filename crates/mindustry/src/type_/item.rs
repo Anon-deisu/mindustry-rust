@@ -65,8 +65,8 @@ impl Item {
         regions
     }
     pub fn animation_frame(&self, global_time: f32) -> usize {
-        ((global_time / self.frame_time) as i32 % (self.frames * (self.transition_frames + 1)))
-            as usize
+        // Item.loadIcon captures the actual frame array, not the mutable frame count.
+        ((global_time / self.frame_time) as i32 % self.animated_regions.len() as i32) as usize
     }
     pub fn load_icon(&mut self, atlas: &impl RegionSource) {
         self.unlockable.load_icon(atlas);
@@ -77,7 +77,7 @@ impl Item {
             .collect();
     }
     pub fn update_icon(&mut self, global_time: f32) {
-        if self.frames > 0 {
+        if !self.animated_regions.is_empty() {
             let region = self.animated_regions[self.animation_frame(global_time)].clone();
             self.full_icon = Some(region.clone());
             self.ui_icon = Some(region);

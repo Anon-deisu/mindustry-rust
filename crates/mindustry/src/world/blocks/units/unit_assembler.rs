@@ -216,12 +216,7 @@ impl UnitAssembler {
             items: Some(plan.item_req.clone()),
             liquids: Some(plan.liquid_req.clone()),
             payloads: Some(plan.requirements.clone()),
-            fixed_payloads: Vec::new(),
             payload_inventory: Some(state.blocks.clone()),
-            payload_filters: Vec::new(),
-            item_multiplier: None,
-            liquid_multiplier: None,
-            payload_multiplier: None,
             multiplier: Some(rules.unit_cost(team)),
         }
     }

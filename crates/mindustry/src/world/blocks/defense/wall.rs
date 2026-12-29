@@ -1,10 +1,10 @@
 // Source: core/src/mindustry/world/blocks/defense/Wall.java
 use super::runtime::DefenseBlock;
 use crate::{
-    ContentId, EntityId, TeamId,
+    ContentId, TeamId,
     arc::graphics::Color,
     graphics::draw::{BlendMode, DrawList, RegionSource},
-    world::{Block, Building, Definition, meta::BlockGroup},
+    world::{Block, Building, BuildingRef, Definition, meta::BlockGroup},
 };
 
 #[derive(Debug)]
@@ -65,7 +65,7 @@ pub trait WallBullet {
     fn reflectable(&self) -> bool;
     fn set_position(&mut self, x: f32, y: f32);
     fn set_velocity(&mut self, x: f32, y: f32);
-    fn set_owner(&mut self, owner: EntityId);
+    fn set_owner(&mut self, owner: BuildingRef);
     fn set_team(&mut self, team: TeamId);
     fn advance_time(&mut self, amount: f32);
 }
@@ -132,7 +132,7 @@ impl Wall {
             } else {
                 bullet.set_velocity(vx, -vy);
             }
-            bullet.set_owner(building.id);
+            bullet.set_owner(building.object_ref());
             bullet.set_team(building.team);
             bullet.advance_time(1.0);
             return Ok(false);
@@ -284,7 +284,7 @@ impl WallBuild {
             } else {
                 bullet.set_velocity(vx, -vy);
             }
-            bullet.set_owner(self.base.id);
+            bullet.set_owner(self.base.object_ref());
             bullet.set_team(self.base.team);
             bullet.advance_time(1.0);
             return Ok(false);

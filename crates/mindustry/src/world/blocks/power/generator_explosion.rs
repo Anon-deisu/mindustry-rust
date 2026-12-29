@@ -4,15 +4,14 @@ use std::io;
 
 use super::PowerGenerator;
 use crate::{
-    TilePosition,
     arc::{
         graphics::Color,
         math::{Mathf, Vec2},
     },
     core::{World, runtime_context::UnitFrameContext},
     entities::{
-        BulletSpawn, CombatWorld, FireContext, Fires, PuddleContext, Puddles, Unit,
-        UnitCombatAccess, combat_world::CombatEvent, decals::Decals,
+        BulletSpawn, CombatWorld, Fires, PuddleContext, Puddles, Unit, UnitCombatAccess, UnitWorld,
+        combat_world::CombatEvent, decals::Decals,
         simulation_timers::SimulationTask,
     },
     game::team::DERELICT,
@@ -27,17 +26,20 @@ use crate::{
     },
 };
 
-/// The current fire boundary stores a position; Java captures the original Tile.
-/// Migrating this delayed reference requires the shared Fires/TileRef owner.
-/// Rules and network state are read when the shared Time.run queue executes it.
+/// Time.run captures the Tile, but evaluates rules and network state at ignition.
 #[derive(Clone, Debug)]
 pub struct PowerGeneratorIgnition {
-    pub tile: Option<TilePosition>,
+    pub tile: Option<crate::world::TileRef>,
 }
 
 impl PowerGeneratorIgnition {
-    pub fn run(self, world: &mut World, context: FireContext) {
-        Fires::create(world, self.tile, context);
+    pub fn run(
+        self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> io::Result<()> {
+        Fires::create(world, self.tile, &mut UnitCombatAccess::new(units), frame, None, None)
     }
 }
 
@@ -249,7 +251,7 @@ fn on_explosion(
                     continue;
                 }
                 let (tx, ty) = (tile_x.wrapping_add(dx), tile_y.wrapping_add(dy));
-                let tile = world.tile(tx, ty).map(|tile| tile.pos());
+                let tile = world.tile(tx, ty).map(|tile| tile.object_ref());
                 let build = source(
                     world,
                     access,
@@ -283,16 +285,18 @@ fn on_explosion(
                 {
                     world.timers.run(
                         distance / read_generator(definition, |config| config.explosion_speed),
-                        SimulationTask::PowerGeneratorIgnition(PowerGeneratorIgnition { tile }),
+                        SimulationTask::PowerGeneratorIgnition(PowerGeneratorIgnition {
+                            tile: tile.clone(),
+                        }),
                     );
                 }
 
                 if read_generator(definition, |config| config.explosion_breaks_props) {
                     if let Some(tile) = tile {
-                        let block = world.tile_at(tile).unwrap().block.clone();
+                        let block = world.resolve_tile(&tile).block.clone();
                         if world.resolve_block(&block).unit_move_breakable {
                             ConstructRuntime::finish_deconstruct_at(
-                                world, tile, block, None, combat, access, frame,
+                                world, tile.pos(), block, None, combat, access, frame,
                             )?;
                         }
                     }

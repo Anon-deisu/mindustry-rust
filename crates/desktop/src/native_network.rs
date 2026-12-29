@@ -7,6 +7,7 @@
 // Source: core/src/mindustry/core/Control.java (WorldLoadEvent)
 // Source: core/src/mindustry/graphics/FogRenderer.java (WorldLoadEvent)
 // Source: core/src/mindustry/ui/fragments/PlacementFragment.java (WorldLoadEvent)
+// Source: core/src/mindustry/ui/fragments/ChatFragment.java (sendMessage)
 // Source: core/src/mindustry/core/Platform.java
 // Source: core/src/mindustry/ui/Menus.java
 // Source: core/src/mindustry/ui/dialogs/JoinDialog.java
@@ -16,6 +17,7 @@
 //! Socket framing, admission, RPC schemas and world serialization live in core.
 
 mod effect_calls;
+pub(super) mod presence;
 mod sound_calls;
 
 use crate::{
@@ -27,21 +29,21 @@ use crate::{
 };
 use mindustry::{
     EntityId, TeamId,
-    arc::graphics::Color,
+    arc::{graphics::Color, util::strings::format_byte_count},
     content::{ContentRegistry, Planets, SectorPresets, TechTree},
     core::{
         Logic,
         net_client::{NetClient, get_uuid},
-        net_server::{AdminRequestResult, NetServer},
+        net_server::{AdminRequestResult, NetServer, fire_menu_event, fire_network_event},
         runtime_context::{RuntimePlayerUnitResolver, RuntimeServices, UnitFrameContext},
         simulation_events::{ActiveGameService, SimulationEventBus},
     },
     ctype::{ContentKey, ContentType, ContentValue},
-    entities::{BulletSpawn, CombatWorld, entity_pool::EntityHandle, sync_group::SyncEntity},
+    entities::{BulletSpawn, CombatWorld, entity_pool::EntityHandle},
     game::{
         Saves, Universe,
         event_type::{
-            DataPatchLoadEvent, MenuBuilderOptionChooseEvent, MenuOptionChooseEvent,
+            ClientChatEvent, DataPatchLoadEvent, MenuBuilderOptionChooseEvent, MenuOptionChooseEvent,
             PlayerChatEvent, TextInputEvent, UnlockEvent,
         },
     },
@@ -58,6 +60,7 @@ use mindustry::{
         Host, Net, NetEvent,
         administration::TraceInfo,
         arc_net_provider::{ConnectionId, DisconnectReason},
+        host::DEFAULT_PORT,
         net::{
             PACKET_ID_ASSET_REQUIREMENT_STREAM, PACKET_ID_ASSET_STREAM, PACKET_ID_TEXTURE_STREAM,
             PACKET_ID_WORLD_STREAM,
@@ -73,7 +76,7 @@ use mindustry::{
     },
 };
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     io,
     path::PathBuf,
     rc::Rc,
@@ -85,7 +88,7 @@ pub struct NativeNetworkState {
     closing: bool,
     fps_start: Instant,
     frames_since_fps: i32,
-    fps: i32,
+    pub(super) fps: i32,
 }
 impl Default for NativeNetworkState {
     fn default() -> Self {
@@ -149,16 +152,13 @@ impl NetworkReadHooks for DesktopReadHooks<'_> {
         local_player: EntityId,
         action: &mut dyn FnMut(&mut Logic, &mut RuntimeServices<'_>) -> io::Result<()>,
     ) -> io::Result<()> {
-        let (regions, minimap, announcement_text) = match resources {
-            Some((regions, minimap, text)) => (Some(regions), Some(minimap), Some(text)),
-            None => (None, None, None),
-        };
+        let (regions, minimap, announcement_text) = resources.unwrap();
         let mut services = RuntimeServices {
             announcements: Some(self.announcements.clone()),
-            announcement_text,
+            announcement_text: Some(announcement_text),
             events: self.simulation_events.clone(),
             script_runtime: self.script_runtime.as_deref_mut(),
-            script_bundle: announcement_text.map(|text| text.bundle),
+            script_bundle: Some(announcement_text.bundle),
             net: self.net,
             net_server: self.server,
             net_client: Some(self.client),
@@ -172,10 +172,10 @@ impl NetworkReadHooks for DesktopReadHooks<'_> {
                 console_shown: self.console_shown,
                 username: self.username,
             },
-            regions,
+            regions: Some(regions),
             blocks: Some(self.blocks),
             fog_renderer: Some(self.fog_renderer),
-            minimap,
+            minimap: Some(minimap),
             player_units,
             local_player_id: Some(local_player),
             command_selection: Some(self.input.command_units.clone()),
@@ -410,7 +410,7 @@ impl DesktopClientContext<'_> {
         client: &mut NetClient,
         logic: &mut Logic,
         net: &mut Net,
-        player: Option<EntityId>,
+        player: Option<EntityHandle>,
         menu_id: i32,
         option: i32,
     ) -> io::Result<()> {
@@ -418,16 +418,16 @@ impl DesktopClientContext<'_> {
             return Ok(());
         };
         let mut event = MenuOptionChooseEvent {
-            player,
+            player: player.id(),
             menu_id,
             option,
         };
-        self.with_frame(client, logic, net, |world, units, combat, frame| {
-            frame.fire_combat_event(world, units, combat, &mut event, None, None, None)
+        self.with_services(client, logic, net, |logic, services| {
+            fire_menu_event(logic, services, &player, &mut event)
         })?;
         self.ui
             .menus
-            .menu_choose(logic.players.player_mut(player), menu_id, option);
+            .menu_choose(logic.players.resolve_handle_mut(&player), menu_id, option);
         Ok(())
     }
 
@@ -436,7 +436,7 @@ impl DesktopClientContext<'_> {
         client: &mut NetClient,
         logic: &mut Logic,
         net: &mut Net,
-        player: Option<EntityId>,
+        player: Option<EntityHandle>,
         text_input_id: i32,
         text: Option<&str>,
     ) -> io::Result<()> {
@@ -444,16 +444,18 @@ impl DesktopClientContext<'_> {
             return Ok(());
         };
         let mut event = TextInputEvent {
-            player,
+            player: player.id(),
             text_input_id,
             text: text.map(str::to_owned),
         };
-        self.with_frame(client, logic, net, |world, units, combat, frame| {
-            frame.fire_combat_event(world, units, combat, &mut event, None, None, None)
+        self.with_services(client, logic, net, |logic, services| {
+            fire_menu_event(logic, services, &player, &mut event)
         })?;
-        self.ui
-            .menus
-            .text_input_result(logic.players.player_mut(player), text_input_id, text);
+        self.ui.menus.text_input_result(
+            logic.players.resolve_handle_mut(&player),
+            text_input_id,
+            text,
+        );
         Ok(())
     }
 
@@ -462,7 +464,7 @@ impl DesktopClientContext<'_> {
         client: &mut NetClient,
         logic: &mut Logic,
         net: &mut Net,
-        player: Option<EntityId>,
+        player: Option<EntityHandle>,
         menu_id: i32,
         result: &mut MenuResult,
     ) -> io::Result<()> {
@@ -470,19 +472,24 @@ impl DesktopClientContext<'_> {
             return Ok(());
         };
         let mut event = MenuBuilderOptionChooseEvent {
-            player,
+            player: player.id(),
             menu_id,
-            result: std::mem::take(result),
+            result: Rc::new(RefCell::new(std::mem::take(result))),
         };
-        let fired = self.with_frame(client, logic, net, |world, units, combat, frame| {
-            frame.fire_combat_event(world, units, combat, &mut event, None, None, None)
+        let fired = self.with_services(client, logic, net, |logic, services| {
+            fire_menu_event(logic, services, &player, &mut event)
         });
-        *result = event.result;
-        fired?;
-        self.ui
-            .menus
-            .menu_builder_choose(logic.players.player_mut(player), menu_id, result);
-        Ok(())
+        if fired.is_ok() {
+            self.ui.menus.menu_builder_choose(
+                logic.players.resolve_handle_mut(&player),
+                menu_id,
+                &mut event.result.borrow_mut(),
+            );
+        }
+        // Script listeners may retain the event. Only snapshot the result
+        // for the outgoing call after all local listeners have finished.
+        *result = Rc::unwrap_or_clone(event.result).into_inner();
+        fired
     }
 
     fn load_world(
@@ -493,24 +500,23 @@ impl DesktopClientContext<'_> {
         input: &mut dyn io::Read,
     ) -> io::Result<()> {
         let linear = self.ui.settings.settings.get_bool("linear");
-        let size = self.native.as_deref().unwrap().window.inner_size();
-        let mut runtime = self.native.as_deref_mut().map(|native| NativeAssetRuntime {
+        let native = self.native.as_deref_mut().unwrap();
+        let size = native.window.inner_size();
+        let mut runtime = NativeAssetRuntime {
             owner: logic.state.data.clone(),
             renderer: &mut native.renderer,
             audio: self.audio.as_deref_mut(),
             bundle: &mut self.ui.bundle,
             state: self.assets,
             linear,
-        });
+        };
         network_io::read_world(
             logic,
             input,
             &mut NetworkReadContext {
                 registry: self.registry,
                 asset_cache: self.cache,
-                asset_runtime: runtime
-                    .as_mut()
-                    .map(|runtime| runtime as &mut dyn DataAssetRuntime),
+                asset_runtime: Some(&mut runtime),
                 custom_chunks: self.chunks,
                 custom_map_directory: &self.maps,
                 local_player: self.local_player,
@@ -881,7 +887,7 @@ impl super::Application {
 
     fn handle_native_network_error(&mut self, error: io::Error) {
         use io::ErrorKind;
-        eprintln!("[Net] {error}");
+        crate::native_log::error!("[Net] {error}");
         let key = match error.kind() {
             ErrorKind::UnexpectedEof | ErrorKind::WriteZero => Some("@error.io"),
             ErrorKind::InvalidData => Some("@error.mismatch"),
@@ -906,7 +912,7 @@ impl super::Application {
         if self.net.client() || self.net_client.is_connecting() {
             self.ui.join.connection_cancelled();
             if let Err(disconnect) = self.net_client.disconnect_quietly(&mut self.net) {
-                eprintln!("[Net] {disconnect}");
+                crate::native_log::error!("[Net] {disconnect}");
             }
         }
     }
@@ -926,7 +932,7 @@ impl super::Application {
         self.ui.loading.show("@connecting");
         let cancel = self.network_state.cancel_loading.clone();
         self.ui.loading.set_button(move || cancel.set(true));
-        self.ui.editor.hide_completed();
+        self.hide_editor_dialog();
         self.run_native_after(2.0, move |app| {
             if let Err(error) = app.start_native_connect(host, port) {
                 app.handle_native_network_error(error);
@@ -943,17 +949,51 @@ impl super::Application {
         });
     }
 
-    fn start_native_host(&mut self, port: u16) {
-        let result = (|| -> io::Result<()> {
-            let host = self.network_host_data();
-            self.net.host(
-                std::net::SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, port)),
-                host,
-            )?;
-            self.logic.players.player_mut(self.local_player_id).admin = true;
-            self.fire_native_control(true)?;
+    // Control posts the check, not the result: rules and editor visibility
+    // may change while the map is finishing its load.
+    pub(super) fn register_pvp_autohost(&mut self) {
+        let check = self.native_app_tasks.repeating(|app| {
+            let state = &app.logic.state;
+            if state.rules.pvp
+                && !app.net.active()
+                && !state.rules.pause_disabled
+                && !state.is_editor()
+                && !app.ui.editor.shown
+            {
+                if let Err(error) = app.open_native_host(DEFAULT_PORT as u16) {
+                    app.ui.show_exception("@server.error", &error);
+                    app.with_simulation(|logic, services| {
+                        logic.set_state(mindustry::game::State::Menu, services)
+                    })?;
+                }
+            }
             Ok(())
-        })();
+        });
+        self.campaign_events.world_load.push(Box::new(move |logic| {
+            logic.world.app_tasks.post(check.clone());
+            Ok(())
+        }));
+    }
+
+    fn open_native_host(&mut self, port: u16) -> io::Result<()> {
+        let host = self.network_host_data();
+        self.net.host(
+            std::net::SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, port)),
+            host,
+        )?;
+        self.run_native_after(60.0, Self::refresh_presence);
+        self.logic.players.player_mut(self.local_player_id).admin = true;
+        Ok(())
+    }
+
+    fn start_native_host(&mut self, port: u16) {
+        // Only HostDialog fires HostEvent. PvP auto-hosting leaves the world
+        // in its existing state and doesn't force-place the landing buildings.
+        let result = self.open_native_host(port).and_then(|()| {
+            self.dispatch_load_event("HostEvent")
+                .map_err(|error| io::Error::other(error.to_string()))?;
+            self.fire_native_control(true)
+        });
         if let Err(error) = result {
             let key = if error.kind() == io::ErrorKind::AddrInUse {
                 "@server.error.addressinuse"
@@ -1006,27 +1046,7 @@ impl super::Application {
     }
 
     pub(crate) fn fire_network_event<E: 'static>(&mut self, event: &mut E) -> io::Result<()> {
-        self.with_simulation(|logic, services| {
-            let mut frame = UnitFrameContext {
-                state: &mut logic.state,
-                paths: &mut logic.pathfinder,
-                fog: &mut logic.fog,
-                players: &mut logic.players,
-                effects: &mut logic.effects,
-                spawner: &mut logic.spawner,
-                unit_physics: &mut logic.physics,
-                services,
-            };
-            frame.fire_combat_event(
-                &mut logic.world,
-                &mut logic.units,
-                &mut logic.combat,
-                event,
-                None,
-                None,
-                None,
-            )
-        })
+        self.with_simulation(|logic, services| fire_network_event(logic, services, event))
     }
 
     fn synced_preview_plans(&self) -> Vec<mindustry::entities::units::BuildPlan> {
@@ -1080,7 +1100,7 @@ impl super::Application {
                     addresses,
                 } => {
                     self.net_server.blacklist_packet_spam(&addresses);
-                    eprintln!(
+                    crate::native_log::warn!(
                         "[NetServer] Connection {connection} exceeded the packet rate: {}",
                         addresses.join(", ")
                     );
@@ -1100,7 +1120,7 @@ impl super::Application {
                     })?;
                 }
                 NetEvent::Connected { address, .. } => {
-                    let uuid = get_uuid(&mut self.ui.settings.settings);
+                    let uuid = self.steam.uuid().unwrap_or_else(|| get_uuid(&mut self.ui.settings.settings));
                     let mods = self.mods.mod_strings();
                     self.net_client.connected(
                         &mut self.net,
@@ -1185,6 +1205,7 @@ impl super::Application {
                         )
                     })? {
                         self.send_network_world(connection, WorldRequest::Initial)?;
+                        self.update_platform_presence();
                         self.with_simulation(|logic, services| {
                             NetServer::player_connect(logic, services, player)
                         })?;
@@ -1198,7 +1219,7 @@ impl super::Application {
                         let validation = Net::is_validation_error(&error);
                         self.net.handle_server_error(connection, &error)?;
                         if !validation {
-                            eprintln!("[NetServer] Error reading packet from {connection}: {error}");
+                            crate::native_log::error!("[NetServer] Error reading packet from {connection}: {error}");
                         }
                     }
                 }
@@ -1223,12 +1244,12 @@ impl super::Application {
                         } else {
                             "receiving.assets"
                         };
-                        self.ui
-                            .loading
-                            .set_text(self.ui.bundle.format(key, &[&format_bytes(begin.total)]));
-                    }
-                    if let Some(stream) = incremental {
-                        self.net_client.begin_asset_stream(stream)?;
+                        let size = format_byte_count(i64::from(begin.total));
+                        self.ui.loading.set_text(self.ui.bundle.format(key, &[&size]));
+                        if let Some(stream) = incremental {
+                            crate::native_log::info!("Receiving asset data: {size}");
+                            self.net_client.begin_asset_stream(stream)?;
+                        }
                     }
                 }
                 NetEvent::StreamProgress { progress, .. } => {
@@ -1246,7 +1267,7 @@ impl super::Application {
                 } => {
                     if server {
                         self.with_simulation(|logic, services| {
-                            NetServer::disconnected(logic, services, connection)
+                            NetServer::disconnected(logic, services, connection, reason.as_str())
                         })?;
                     } else {
                         self.network_disconnected(reason)?;
@@ -1260,7 +1281,7 @@ impl super::Application {
                 } => {
                     // Provider decoding errors have already closed this socket;
                     // its following Disconnected event performs player removal.
-                    eprintln!("[NetServer] Protocol error from {address}: {error}");
+                    crate::native_log::error!("[NetServer] Protocol error from {address}: {error}");
                 }
                 NetEvent::ProtocolError { error, .. } => return Err(error),
             }
@@ -1397,6 +1418,7 @@ impl super::Application {
                     return Ok(());
                 }
                 self.post_client_call(confirm);
+                self.run_native_after(40.0, Self::refresh_presence);
                 self.post_native(|app| {
                     app.ui.loading.hide();
                     Ok(())
@@ -1506,14 +1528,14 @@ impl super::Application {
         if self.net_client.quiet_reset() {
             return Ok(());
         }
-        let quiet = self.net_client.quiet();
-        self.net_client.disconnect_quietly(&mut self.net)?;
+        self.net_client.finish_disconnected();
         self.reset_logic().map_err(io::Error::other)?;
+        self.update_platform_presence();
         self.ui.placement.reset();
         let player = self.logic.players.player_mut(self.local_player_id);
         player.name = Some(self.ui.settings.settings.get_string_or("name", "").into());
         player.color = Color::rgba8888(self.ui.settings.settings.get_int("color-0") as u32);
-        if !quiet {
+        if !self.net_client.quiet() {
             self.run_native_after(3.0, |app| {
                 app.ui.loading.hide();
                 Ok(())
@@ -1556,7 +1578,7 @@ impl super::Application {
             .map_err(io::Error::other)
         })();
         if let Err(error) = result {
-            eprintln!("[NetClient] Failed to read server texture stream: {error}");
+            crate::native_log::error!("[NetClient] Failed to read server texture stream: {error}");
         }
         Ok(())
     }
@@ -1591,8 +1613,17 @@ impl super::Application {
             mode: rules.mode(),
             mode_name: rules.mode_name.clone(),
             ping: 0,
-            port: self.ui.settings.settings.get_int_or("port", 6567),
+            port: self.ui.settings.settings.get_int_or("port", DEFAULT_PORT),
         }
+    }
+
+    fn connected_player(&self, connection: ConnectionId) -> Option<EntityHandle> {
+        self.net
+            .connections
+            .get(&connection)
+            .unwrap()
+            .player
+            .map(|id| self.logic.players.player(id).reference.clone())
     }
 
     fn receive_server_rpc(
@@ -1684,7 +1715,7 @@ impl super::Application {
             RpcId::MenuChoose => {
                 let (id, option) =
                     packet.read(|input| Ok((input.read_i32()?, input.read_i32()?)))?;
-                let actor = self.net.connections.get(&connection).unwrap().player;
+                let actor = self.connected_player(connection);
                 self.with_network_client(|client, logic, net, context| {
                     context.menu_choice(client, logic, net, actor, id, option)
                 })
@@ -1692,7 +1723,7 @@ impl super::Application {
             RpcId::TextInputResult => {
                 let (id, text) =
                     packet.read(|input| Ok((input.read_i32()?, type_io::read_string(input)?)))?;
-                let actor = self.net.connections.get(&connection).unwrap().player;
+                let actor = self.connected_player(connection);
                 self.with_network_client(|client, logic, net, context| {
                     context.text_input_result(client, logic, net, actor, id, text.as_deref())
                 })
@@ -1700,7 +1731,7 @@ impl super::Application {
             RpcId::MenuBuilderChoose => {
                 let (id, mut result) =
                     packet.read(|input| Ok((input.read_i32()?, MenuResult::read(input)?)))?;
-                let actor = self.net.connections.get(&connection).unwrap().player;
+                let actor = self.connected_player(connection);
                 self.with_network_client(|client, logic, net, context| {
                     context.menu_builder_choice(client, logic, net, actor, id, &mut result)
                 })
@@ -1827,6 +1858,15 @@ impl super::Application {
         Ok(())
     }
 
+    /// ChatFragment has formatted icons and submitted any location ping.
+    /// Programmatic Call.sendChatMessage invocations bypass this UI event.
+    pub(super) fn send_client_chat(&mut self, message: &str) -> io::Result<()> {
+        self.fire_network_event(&mut ClientChatEvent {
+            message: message.into(),
+        })?;
+        self.submit_chat_message(message)
+    }
+
     pub(super) fn submit_chat_message(&mut self, message: &str) -> io::Result<()> {
         if self.net.client() {
             self.net
@@ -1928,7 +1968,12 @@ impl super::Application {
         Ok(())
     }
 
-    pub(super) fn submit_location_ping(&mut self, x: f32, y: f32, text: &str) -> io::Result<()> {
+    pub(super) fn submit_location_ping(
+        &mut self,
+        x: f32,
+        y: f32,
+        text: Option<&str>,
+    ) -> io::Result<()> {
         if !self.net.client() {
             self.net_server.ping_location(
                 &mut self.net,
@@ -1937,7 +1982,7 @@ impl super::Application {
                 Some(self.local_player_id),
                 x,
                 y,
-                Some(text),
+                text,
                 &self.ui.settings.settings,
             )?;
         }
@@ -1946,7 +1991,7 @@ impl super::Application {
                 (!self.net.client()).then_some(self.local_player_id),
                 x,
                 y,
-                Some(text),
+                text,
             )?)?;
         }
         Ok(())
@@ -1955,14 +2000,8 @@ impl super::Application {
     pub(super) fn submit_menu_choice(&mut self, menu_id: i32, option: i32) -> io::Result<()> {
         if self.net.invokes_locally(RpcId::MenuChoose) {
             self.with_network_client(|client, logic, net, context| {
-                context.menu_choice(
-                    client,
-                    logic,
-                    net,
-                    Some(*context.local_player),
-                    menu_id,
-                    option,
-                )
+                let player = logic.players.player(*context.local_player).reference.clone();
+                context.menu_choice(client, logic, net, Some(player), menu_id, option)
             })?;
         }
         if self.net.transmits(RpcId::MenuChoose) {
@@ -1986,7 +2025,8 @@ impl super::Application {
     ) -> io::Result<()> {
         if self.net.invokes_locally(RpcId::TextInputResult) {
             self.with_network_client(|client, logic, net, context| {
-                context.text_input_result(client, logic, net, Some(*context.local_player), id, text)
+                let player = logic.players.player(*context.local_player).reference.clone();
+                context.text_input_result(client, logic, net, Some(player), id, text)
             })?;
         }
         if self.net.transmits(RpcId::TextInputResult) {
@@ -2010,14 +2050,8 @@ impl super::Application {
     ) -> io::Result<()> {
         if self.net.invokes_locally(RpcId::MenuBuilderChoose) {
             self.with_network_client(|client, logic, net, context| {
-                context.menu_builder_choice(
-                    client,
-                    logic,
-                    net,
-                    Some(*context.local_player),
-                    id,
-                    result,
-                )
+                let player = logic.players.player(*context.local_player).reference.clone();
+                context.menu_builder_choice(client, logic, net, Some(player), id, result)
             })?;
         }
         if self.net.transmits(RpcId::MenuBuilderChoose) {
@@ -2166,14 +2200,7 @@ fn receive_input_rpc(
 
 // Source: core/src/mindustry/io/TypeIO.java:559 (readEntity)
 fn read_player_handle(input: &mut Reads<&[u8]>, logic: &Logic) -> io::Result<Option<EntityHandle>> {
-    match logic.world.sync_entities.get_by_id(input.read_i32()?) {
-        Some(SyncEntity::Player(player)) => Ok(Some(player)),
-        None => Ok(None),
-        Some(_) => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Groups.sync entity is not a Player",
-        )),
-    }
+    mindustry::net::rpc::read_player_handle(input, &logic.world)
 }
 
 fn read_player(input: &mut Reads<&[u8]>, logic: &Logic) -> io::Result<Option<EntityId>> {
@@ -2280,30 +2307,18 @@ fn receive_client_rpc(
                 mindustry::net::logic_media_calls::read_client(logic, services, &packet)
             })?;
         }
-        RpcId::ClientPacketReliable | RpcId::ClientPacketUnreliable => {
-            let (packet_type, contents) = packet
-                .read(|input| Ok((type_io::read_string(input)?, type_io::read_string(input)?)))?;
-            let Some(packet_type) =
-                mindustry::net::custom_packet_calls::packet_key(packet_type.as_deref())
-            else {
-                return Ok(());
-            };
-            client.client_packet(logic, net, packet_type, contents.as_deref())?;
-        }
-        RpcId::ClientBinaryPacketReliable | RpcId::ClientBinaryPacketUnreliable => {
-            let (packet_type, contents) = packet
-                .read(|input| Ok((type_io::read_string(input)?, type_io::read_bytes(input)?)))?;
-            let Some(packet_type) =
-                mindustry::net::custom_packet_calls::packet_key(packet_type.as_deref())
-            else {
-                return Ok(());
-            };
-            client.client_binary_packet(logic, net, packet_type, contents)?;
+        RpcId::ClientPacketReliable
+        | RpcId::ClientPacketUnreliable
+        | RpcId::ClientBinaryPacketReliable
+        | RpcId::ClientBinaryPacketUnreliable => {
+            context.with_services(client, logic, net, |logic, services| {
+                mindustry::net::custom_packet_calls::read_client_packet(logic, services, &packet)
+            })?;
         }
         RpcId::DebugStatusClient | RpcId::DebugStatusClientUnreliable => {
             let (value, last_snapshot) =
                 packet.read(|input| Ok((input.read_i32()?, input.read_i32()?)))?;
-            eprintln!(
+            crate::native_log::info!(
                 "[{}] Debug status received. disconnected = {}, connected = {}, added = {}, begunConnecting = {} lastClientSnapshot = {}",
                 if packet.id == RpcId::DebugStatusClient {
                     "RELIABLE"
@@ -2492,7 +2507,7 @@ fn receive_client_rpc(
                 context
                     .ui
                     .menus
-                    .menu_builder(builder)
+                    .menu_builder(builder)?
                     .into_iter()
                     .map(UiAction::MenuCommand),
             );
@@ -2511,7 +2526,7 @@ fn receive_client_rpc(
             let Some(table) = table else {
                 return Ok(());
             };
-            context.ui.menus.menu_builder_update(id, &table, &builder);
+            context.ui.menus.menu_builder_update(id, &table, &builder)?;
         }
         RpcId::HideMenuBuilder => {
             let id = packet.read(|input| input.read_i32())?;
@@ -2552,7 +2567,7 @@ fn receive_client_rpc(
         RpcId::MenuChoose => {
             let (actor, id, option) = packet.read(|input| {
                 Ok((
-                    read_player(input, logic)?,
+                    read_player_handle(input, logic)?,
                     input.read_i32()?,
                     input.read_i32()?,
                 ))
@@ -2562,7 +2577,7 @@ fn receive_client_rpc(
         RpcId::TextInputResult => {
             let (actor, id, text) = packet.read(|input| {
                 Ok((
-                    read_player(input, logic)?,
+                    read_player_handle(input, logic)?,
                     input.read_i32()?,
                     type_io::read_string(input)?,
                 ))
@@ -2572,7 +2587,7 @@ fn receive_client_rpc(
         RpcId::MenuBuilderChoose => {
             let (actor, id, mut result) = packet.read(|input| {
                 Ok((
-                    read_player(input, logic)?,
+                    read_player_handle(input, logic)?,
                     input.read_i32()?,
                     MenuResult::read(input)?,
                 ))
@@ -2604,7 +2619,7 @@ fn receive_client_rpc(
             if let Err(error) = context.with_services(client, logic, net, |logic, services| {
                 mindustry::net::snapshot::read_entity_snapshot(logic, &packet, services)
             }) {
-                eprintln!("[NetClient] Error reading entity snapshot: {error}");
+                crate::native_log::error!("[NetClient] Error reading entity snapshot: {error}");
             }
         }
         RpcId::StateSnapshot => {
@@ -2614,28 +2629,22 @@ fn receive_client_rpc(
             })?;
         }
         RpcId::BlockSnapshot => {
-            let header = mindustry::io::save_runtime::content_header(context.registry);
-            let mut entities = mindustry::io::map_io::MapEntityContext {
-                units: &mut logic.units,
-                rules: &logic.state.rules,
-                header: &header,
-                time: logic.time.time,
-                read_buildings: None,
-            };
-            if let Err(error) = client.block_snapshot(
-                &mut logic.world,
-                context.registry,
-                &header,
-                &logic.state.rules,
-                &packet,
-                Some(&mut entities),
-            ) {
-                eprintln!("[NetClient] Error reading block snapshot: {error}");
+            let time = logic.time.time;
+            if let Err(error) =
+                context.with_frame(client, logic, net, |world, units, combat, frame| {
+                    NetClient::block_snapshot(world, units, combat, frame, &packet, time)
+                })
+            {
+                crate::native_log::error!("[NetClient] Error reading block snapshot: {error}");
             }
         }
         RpcId::PingResponse => client.ping_response(packet.read(|input| input.read_i64())?),
         RpcId::HiddenSnapshot => {
-            client.hidden_snapshot(logic, &packet.read(|input| type_io::read_int_seq(input))?)
+            let ids = packet.read(|input| type_io::read_int_seq(input))?;
+            context.with_frame(client, logic, net, |world, units, combat, frame| {
+                NetClient::hidden_snapshot(world, units, combat, frame, &ids);
+                Ok(())
+            })?;
         }
         RpcId::ClientPlanSnapshotReceived => {
             client.client_plan_snapshot_received(logic, &packet, context.registry)?
@@ -2690,7 +2699,7 @@ fn receive_client_rpc(
                 },
             )?;
             if let Some(error) = error {
-                eprintln!("[ObjectiveScript] {error}");
+                crate::native_log::error!("[ObjectiveScript] {error}");
             }
         }
         RpcId::CreateBullet => {
@@ -2762,15 +2771,19 @@ fn receive_client_rpc(
             })?;
         }
         RpcId::PlayerSpawn => {
-            let (position, player) =
-                packet.read(|input| Ok((input.read_i32()?, read_player_handle(input, logic)?)))?;
+            let (tile, player) = packet.read(|input| {
+                Ok((
+                    type_io::read_tile(input, &logic.world.tiles)?,
+                    read_player_handle(input, logic)?,
+                ))
+            })?;
             context.with_frame(client, logic, net, |world, units, combat, frame| {
                 mindustry::world::blocks::storage::CoreBlock::player_spawn(
                     world,
                     units,
                     combat,
                     frame,
-                    (position != -1).then_some(position),
+                    tile.as_ref(),
                     player.as_ref(),
                 )
             })?;
@@ -3106,6 +3119,7 @@ fn receive_client_rpc(
             context.with_services(client, logic, net, |logic, services| {
                 logic.clear_groups(services)
             })?;
+            client.clear_removed_entities();
             context.reset_world(client, logic, net)?;
             client.world_data_begin(net);
             context.ui.loading.show("@connecting.establish");
@@ -3167,24 +3181,6 @@ fn unhandled_rpc(packet: &RpcPacket) -> io::Error {
             packet.schema().signature,
             packet.schema().source
         ),
-    )
-}
-
-// Source: Arc/arc-core/src/arc/util/Strings.java:formatByteCount
-fn format_bytes(bytes: i32) -> String {
-    if -1000 < bytes && bytes < 1000 {
-        return format!("{bytes} B");
-    }
-    let mut bytes = i64::from(bytes);
-    let mut unit = 0;
-    while bytes <= -999_950 || bytes >= 999_950 {
-        bytes /= 1000;
-        unit += 1;
-    }
-    format!(
-        "{:.1} {}B",
-        bytes as f64 / 1000.0,
-        ['k', 'M', 'G', 'T', 'P', 'E'][unit]
     )
 }
 

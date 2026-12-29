@@ -1,13 +1,69 @@
 // Source: core/src/mindustry/ui/fragments/MenuFragment.java
+// Source: core/src/mindustry/ui/MobileButton.java
+// Source: Arc/arc-core/src/arc/scene/ui/layout/Table.java (button, buttonRow)
+// Source: Arc/arc-core/src/arc/scene/ui/ScrollPane.java (noBarPane)
 //! Menu definitions, layout, submenu actions, and input. Background world rendering belongs to MenuRenderer.
+use crate::arc::{math::Interp, scene::ui::tooltip::{Tooltip, TooltipTarget}, util::Time};
 use crate::graphics::draw::{DrawList, FontKind, align};
+use crate::input::{Gesture, TouchEvent, TouchPhase, mobile_input::GestureDetector};
 use crate::ui::{
     UiAction, UiInput,
     bundle::Bundle,
-    element::{Bounds, WHITE, alpha, rgba},
+    element::{Bounds, TextMetrics, WHITE, alpha, rgba},
     fonts::icon_code,
+    menu_builder::MenuAssetSource,
     styles::Styles,
 };
+
+/// Fonts.getGlyph uses the glyph bitmap's largest dimension as its square
+/// Image cell. MobileButton and Table.buttonRow center both rows together.
+pub(crate) fn draw_button_label(
+    list: &mut DrawList,
+    bounds: Bounds,
+    icon: Option<char>,
+    label: &str,
+    mobile: bool,
+    paused: bool,
+    scale: f32,
+    metrics: &impl TextMetrics,
+    atlas: &impl MenuAssetSource,
+) {
+    let [left, right, top, bottom] = if !mobile && !paused {
+        [11.0 * scale, 0.0, 0.0, 0.0]
+    } else {
+        atlas.drawable_padding("button").map(|pad| pad * scale)
+    };
+    let icon_size = icon.map_or(0.0, |glyph| atlas.glyph_min_size(glyph, FontKind::Icon));
+    let width = bounds.width - left - right;
+    let center_x = bounds.x + left + width / 2.0;
+    let center_y = bounds.y + (bounds.height + bottom - top) / 2.0;
+    let (image_center, label_center, label_width) = if mobile {
+        let pad = if paused { 4.0 * scale } else { 0.0 };
+        let width = width - 2.0 * pad;
+        let height = metrics.wrapped_height(label, FontKind::Default, scale, width);
+        (
+            [center_x, center_y + (height + pad) / 2.0],
+            [center_x, center_y - (icon_size + pad) / 2.0],
+            width,
+        )
+    } else {
+        (
+            [bounds.x + left + icon_size / 2.0, center_y],
+            [center_x + icon_size / 2.0, center_y],
+            width - icon_size,
+        )
+    };
+    if let Some(glyph) = icon {
+        let color = list.color;
+        if paused && !mobile {
+            // Only buttonRow sets the image tint when its button is disabled.
+            list.color = WHITE;
+        }
+        crate::ui::icon_draw::centered(list, glyph, image_center);
+        list.color = color;
+    }
+    list.text_wrapped(label, label_center, label_width, scale, align::CENTER, FontKind::Default);
+}
 
 #[derive(Clone, Debug)]
 pub struct MenuButton {
@@ -100,6 +156,15 @@ enum MenuTarget {
     Info,
 }
 
+#[derive(Clone, Copy)]
+enum SubmenuAction {
+    None,
+    FadeIn { from: f32, elapsed: f32 },
+    Opaque,
+    FadeOut { elapsed: f32 },
+    Clear,
+}
+
 struct MenuLayout {
     buttons: Vec<(MenuButton, Bounds, bool)>,
     scroll_max: [f32; 2],
@@ -114,27 +179,28 @@ pub struct MenuFragment {
     pub visible: bool,
     pub console_shown: bool,
     pub content_errors: bool,
-    pub logo_size: [f32; 2],
-    pub logo_scale: f32,
     pub version: String,
+    discord_tooltip: Tooltip,
+    ui_scale: f32,
     width: f32,
     height: f32,
     scale: f32,
     pointer: [f32; 2],
     pressed: Option<MenuTarget>,
     scroll: [f32; 2],
-    pan_start: Option<[f32; 2]>,
+    visual_scroll: [f32; 2],
+    gesture: GestureDetector,
     panning: bool,
+    velocity: [f32; 2],
+    fling_time: f32,
     submenu: Vec<MenuButton>,
     submenu_top: f32,
     submenu_alpha: f32,
-    fade_start: f32,
-    fade_elapsed: f32,
-    fading_in: bool,
+    submenu_action: SubmenuAction,
 }
 
 impl MenuFragment {
-    pub fn new(version: String) -> Self {
+    pub fn new(version: String, bundle: &Bundle, ui_scale: i32) -> Self {
         use UiAction::*;
         Self {
             desktop_buttons: vec![
@@ -169,8 +235,8 @@ impl MenuFragment {
             visible: true,
             console_shown: false,
             content_errors: false,
-            logo_size: [768.0, 107.0],
-            logo_scale: 1.0,
+            discord_tooltip: Tooltip::new(bundle.resolve("@discord")),
+            ui_scale: ui_scale.max(25) as f32 / 100.0,
             version,
             width: 0.0,
             height: 0.0,
@@ -178,14 +244,15 @@ impl MenuFragment {
             pointer: [-1.0, -1.0],
             pressed: None,
             scroll: [0.0; 2],
-            pan_start: None,
+            visual_scroll: [0.0; 2],
+            gesture: GestureDetector::default(),
             panning: false,
+            velocity: [0.0; 2],
+            fling_time: 0.0,
             submenu: Vec::new(),
             submenu_top: 0.0,
             submenu_alpha: 0.0,
-            fade_start: 0.0,
-            fade_elapsed: 0.0,
-            fading_in: false,
+            submenu_action: SubmenuAction::None,
         }
     }
 
@@ -195,11 +262,18 @@ impl MenuFragment {
         self.scale = scale;
         self.current_menu = None;
         self.pressed = None;
-        self.pan_start = None;
-        self.scroll = [0.0; 2];
+        self.gesture.reset();
+        self.panning = false;
+        self.fling_time = 0.0;
         self.submenu.clear();
         self.submenu_top = 0.0;
         self.submenu_alpha = 0.0;
+        self.submenu_action = SubmenuAction::None;
+        // ResizeEvent rebuilds the children, not the surrounding ScrollPane.
+        for (axis, max) in self.layout().scroll_max.into_iter().enumerate() {
+            self.scroll[axis] = self.scroll[axis].min(max);
+            self.visual_scroll[axis] = self.visual_scroll[axis].min(max);
+        }
     }
 
     pub fn add_button(&mut self, button: MenuButton) {
@@ -286,20 +360,21 @@ impl MenuFragment {
                 (grid_width - pane.width).max(0.0),
                 (grid_height + margin - pane.height).max(0.0),
             ];
-            let x_start = pane.x + (pane.width - grid_width).max(0.0) / 2.0 + 5.0 * s
-                - self.scroll[0].min(scroll_max[0]);
-            let y_top =
-                pane.y + pane.height - margin - (pane.height - grid_height - margin).max(0.0) / 2.0
-                    + self.scroll[1].min(scroll_max[1]);
+            let x_start = pane.x - self.visual_scroll[0].min(scroll_max[0]).trunc();
+            let y_top = pane.y + pane.height + scroll_max[1]
+                - (scroll_max[1] - self.visual_scroll[1]).max(0.0).trunc();
+            let left = (pane.width - grid_width).max(0.0) / 2.0 + 5.0 * s;
+            let top = margin + (pane.height - grid_height - margin).max(0.0) / 2.0 + 4.0 * s;
+            let size = (120.0 * s).round();
             for (row_index, row) in rows.into_iter().enumerate() {
                 for (column, button) in row.into_iter().enumerate() {
                     buttons.push((
                         button,
                         Bounds::new(
-                            x_start + column as f32 * 130.0 * s,
-                            y_top - (row_index + 1) as f32 * 129.0 * s + 5.0 * s,
-                            120.0 * s,
-                            120.0 * s,
+                            x_start + (left + column as f32 * 130.0 * s).round(),
+                            y_top - (top + row_index as f32 * 129.0 * s).round() - size,
+                            size,
+                            size,
                         ),
                         false,
                     ));
@@ -309,28 +384,28 @@ impl MenuFragment {
             let main = self.main_buttons();
             let width = 230.0 * s;
             let height = 70.0 * s;
-            // Core's desktop layout reserves `graphics.getWidth() / 10f` in
-            // screen coordinates.  Unlike the fixed 230/70 button sizes,
-            // this value is already a pixel width and must not be scaled a
-            // second time on high-DPI displays.
-            let left = self.width / 10.0;
+            // Cell.width applies Scl.product to graphics.getWidth()/10.
+            // The physical width already contains the window's DPI factor.
+            let left = self.width / 10.0 * self.ui_scale;
             let main_height = main.len() as f32 * height;
             let submenu_height = self.submenu_top + self.submenu.len() as f32 * height;
             scroll_max = [
                 (left + width * 2.0 - pane.width).max(0.0),
                 (main_height.max(submenu_height) - pane.height).max(0.0),
             ];
-            desktop_x = pane.x + left - self.scroll[0].min(scroll_max[0]);
-            let top = pane.y + pane.height + self.scroll[1].min(scroll_max[1]);
-            let main_top = top - (pane.height + scroll_max[1] - main_height) / 2.0;
+            let x = pane.x - self.visual_scroll[0].min(scroll_max[0]).trunc();
+            desktop_x = x + left.round();
+            let top = pane.y + pane.height + scroll_max[1]
+                - (scroll_max[1] - self.visual_scroll[1]).max(0.0).trunc();
+            let main_pad = ((pane.height + scroll_max[1]).round() - main_height) / 2.0;
             for (index, button) in main.into_iter().enumerate() {
                 buttons.push((
                     button,
                     Bounds::new(
                         desktop_x,
-                        main_top - (index + 1) as f32 * height,
-                        width,
-                        height,
+                        top - (main_pad + index as f32 * height).round() - height.round(),
+                        width.round(),
+                        height.round(),
                     ),
                     false,
                 ));
@@ -339,10 +414,10 @@ impl MenuFragment {
                 buttons.push((
                     button.clone(),
                     Bounds::new(
-                        desktop_x + width,
-                        top - self.submenu_top - (index + 1) as f32 * height,
-                        width,
-                        height,
+                        x + (left + width).round(),
+                        top - (self.submenu_top + index as f32 * height).round() - height.round(),
+                        width.round(),
+                        height.round(),
                     ),
                     true,
                 ));
@@ -356,29 +431,100 @@ impl MenuFragment {
     }
 
     pub fn update(&mut self, delta_seconds: f32) {
-        if self.submenu.is_empty() {
-            self.submenu_alpha = 0.0;
-            return;
+        // Arc SequenceAction advances a single child each frame, including
+        // the zero-duration alpha(1) and the final clearChildren runnable.
+        match self.submenu_action {
+            SubmenuAction::None => {}
+            SubmenuAction::FadeIn { from, elapsed } => {
+                let elapsed = elapsed + delta_seconds;
+                self.submenu_alpha = Interp::FADE.apply_range(from, 1.0, (elapsed / 0.15).min(1.0));
+                self.submenu_action = if elapsed >= 0.15 {
+                    SubmenuAction::None
+                } else {
+                    SubmenuAction::FadeIn { from, elapsed }
+                };
+            }
+            SubmenuAction::Opaque => {
+                self.submenu_alpha = 1.0;
+                self.submenu_action = SubmenuAction::FadeOut { elapsed: 0.0 };
+            }
+            SubmenuAction::FadeOut { elapsed } => {
+                let elapsed = elapsed + delta_seconds;
+                self.submenu_alpha = 1.0 - Interp::FADE.apply((elapsed / 0.2).min(1.0));
+                self.submenu_action = if elapsed >= 0.2 {
+                    SubmenuAction::Clear
+                } else {
+                    SubmenuAction::FadeOut { elapsed }
+                };
+            }
+            SubmenuAction::Clear => {
+                self.submenu.clear();
+                self.submenu_top = 0.0;
+                self.submenu_action = SubmenuAction::None;
+            }
         }
-        self.fade_elapsed += delta_seconds;
-        let duration = if self.fading_in { 0.15 } else { 0.2 };
-        let progress = (self.fade_elapsed / duration).clamp(0.0, 1.0);
-        let fade = progress * progress * progress * (progress * (progress * 6.0 - 15.0) + 10.0);
-        let target = if self.fading_in { 1.0 } else { 0.0 };
-        self.submenu_alpha = self.fade_start + (target - self.fade_start) * fade;
-        if !self.fading_in && progress == 1.0 {
-            self.submenu.clear();
-            self.submenu_top = 0.0;
+        if self.fling_time > 0.0 {
+            for (axis, max) in self.layout().scroll_max.into_iter().enumerate() {
+                self.scroll[axis] = (self.scroll[axis] + self.velocity[axis] * self.fling_time * delta_seconds)
+                    .clamp(0.0, max);
+            }
+            self.fling_time -= delta_seconds;
+        }
+        if self.panning || self.fling_time > 0.0 {
+            self.visual_scroll = self.scroll;
+        } else {
+            for (visual, target) in self.visual_scroll.iter_mut().zip(self.scroll) {
+                let distance = target - *visual;
+                let step = (200.0 * delta_seconds).max(distance.abs() * 7.0 * delta_seconds);
+                *visual += distance.clamp(-step, step);
+            }
         }
     }
 
     fn fade_out(&mut self) {
         if !self.submenu.is_empty() {
-            self.fading_in = false;
-            self.fade_elapsed = 0.0;
-            self.submenu_alpha = 1.0;
-            self.fade_start = 1.0;
+            self.submenu_action = SubmenuAction::Opaque;
         }
+    }
+
+    fn touch(&mut self, phase: TouchPhase) {
+        for gesture in self.gesture.handle(TouchEvent {
+            phase,
+            pointer: 0,
+            position: self.pointer,
+            time_ns: Time::nanos() as u64,
+        }) {
+            match gesture {
+                Gesture::Pan { delta: [dx, dy], .. } => {
+                    self.panning = true;
+                    let [mx, my] = self.layout().scroll_max;
+                    self.scroll[0] = (self.scroll[0] - dx).clamp(0.0, mx);
+                    self.scroll[1] = (self.scroll[1] + dy).clamp(0.0, my);
+                    if (mx > 0.0 && dx != 0.0) || (my > 0.0 && dy != 0.0) {
+                        self.pressed = None;
+                    }
+                }
+                Gesture::PanStop => self.panning = false,
+                Gesture::Fling { velocity: [vx, vy] } => {
+                    let [mx, my] = self.layout().scroll_max;
+                    self.velocity = [
+                        if mx > 0.0 && vx.abs() > 150.0 { -vx } else { 0.0 },
+                        if my > 0.0 && vy.abs() > 150.0 { vy } else { 0.0 },
+                    ];
+                    if self.velocity != [0.0; 2] {
+                        self.fling_time = 1.0;
+                        self.pressed = None;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn scroll_horizontal(&mut self, amount: f32) {
+        let max_x = self.layout().scroll_max[0];
+        self.scroll[0] =
+            (self.scroll[0] + amount * self.pane().width * 0.9 / 4.0).clamp(0.0, max_x);
     }
 
     pub fn input(&mut self, input: UiInput) -> Vec<UiAction> {
@@ -388,19 +534,9 @@ impl MenuFragment {
         let pane = self.pane();
         match input {
             UiInput::PointerMoved { x, y } => {
-                let [px, py] = self.pointer;
                 self.pointer = [x, y];
-                if let Some([start_x, start_y]) = self.pan_start {
-                    // Arc ElementGestureListener starts a pan outside its 20px tap square.
-                    self.panning |= (x - start_x).abs() >= 20.0 || (y - start_y).abs() >= 20.0;
-                    if self.panning {
-                        let [mx, my] = self.layout().scroll_max;
-                        if (mx > 0.0 && px != x) || (my > 0.0 && py != y) {
-                            self.pressed = None;
-                            self.scroll[0] = (self.scroll[0] + px - x).clamp(0.0, mx);
-                            self.scroll[1] = (self.scroll[1] + y - py).clamp(0.0, my);
-                        }
-                    }
+                if self.gesture.touched(0) {
+                    self.touch(TouchPhase::Drag);
                 }
                 return Vec::new();
             }
@@ -410,18 +546,13 @@ impl MenuFragment {
                     (self.scroll[1] - amount * pane.height * 0.9 / 4.0).clamp(0.0, max_y);
                 return Vec::new();
             }
-            UiInput::KeyEscape => {
-                self.current_menu = None;
-                self.fade_out();
-                return Vec::new();
-            }
             UiInput::PointerDown | UiInput::PointerUp => {}
             _ => return Vec::new(),
         }
         let [x, y] = self.pointer;
         let layout = self.layout();
-        let hit = layout.buttons.into_iter().find(|(_, bounds, submenu)| {
-            pane.contains(x, y) && (!submenu || self.fading_in) && bounds.contains(x, y)
+        let hit = layout.buttons.into_iter().find(|(_, bounds, _)| {
+            pane.contains(x, y) && bounds.contains(x, y)
         });
         let target = if !self.console_shown && self.discord_bounds().contains(x, y) {
             Some(MenuTarget::Discord)
@@ -434,13 +565,17 @@ impl MenuFragment {
         match input {
             UiInput::PointerDown => {
                 self.pressed = target;
-                self.panning = false;
-                self.pan_start = (pane.contains(x, y)
-                    && !matches!(target, Some(MenuTarget::Discord | MenuTarget::Info)))
-                .then_some(self.pointer);
+                if pane.contains(x, y)
+                    && !matches!(target, Some(MenuTarget::Discord | MenuTarget::Info))
+                {
+                    self.fling_time = 0.0;
+                    self.touch(TouchPhase::Down);
+                }
             }
             UiInput::PointerUp => {
-                self.pan_start = None;
+                if self.gesture.touched(0) {
+                    self.touch(TouchPhase::Up);
+                }
                 if self.pressed.take() != target {
                     return Vec::new();
                 }
@@ -457,12 +592,14 @@ impl MenuFragment {
                     } else if !self.platform.mobile && !button.submenu.is_empty() {
                         self.current_menu = Some(button.id);
                         self.submenu = button.submenu;
-                        self.submenu_top =
-                            pane.y + pane.height + self.scroll[1].min(layout.scroll_max[1])
-                                - (bounds.y + bounds.height);
-                        self.fade_start = self.submenu_alpha;
-                        self.fade_elapsed = 0.0;
-                        self.fading_in = true;
+                        // getY(Align.topLeft) is local to the main button table,
+                        // not a stage coordinate. Negative spacer rows occupy zero.
+                        let parent_y = pane.y - (layout.scroll_max[1] - self.visual_scroll[1]).max(0.0).trunc();
+                        self.submenu_top = (pane.height - (bounds.y + bounds.height - parent_y)).max(0.0);
+                        self.submenu_action = SubmenuAction::FadeIn {
+                            from: self.submenu_alpha,
+                            elapsed: 0.0,
+                        };
                     } else {
                         self.current_menu = None;
                         self.fade_out();
@@ -499,12 +636,27 @@ impl MenuFragment {
         )
     }
 
+    pub fn discord_tooltip_target(&self) -> TooltipTarget {
+        TooltipTarget {
+            bounds: self.discord_bounds(),
+            tooltip: self.discord_tooltip.clone(),
+        }
+    }
+
     fn info_bounds(&self) -> Bounds {
         let pane = self.pane();
         Bounds::new(pane.x, pane.y, 84.0 * self.scale, 45.0 * self.scale)
     }
 
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
+    pub fn draw(
+        &self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        atlas: &impl MenuAssetSource,
+        active: bool,
+    ) {
         if !self.visible {
             return;
         }
@@ -512,7 +664,7 @@ impl MenuFragment {
         let layout = self.layout();
         list.push_clip(pane.rect());
         if !self.platform.mobile {
-            let width = 230.0 * self.scale;
+            let width = (230.0 * self.scale).round();
             let background = &styles.drawables["black6"];
             background.draw(
                 list,
@@ -531,7 +683,7 @@ impl MenuFragment {
         }
         for (button, bounds, submenu) in layout.buttons {
             let opacity = if submenu { self.submenu_alpha } else { 1.0 };
-            let hover = pane.contains(self.pointer[0], self.pointer[1])
+            let hover = active && pane.contains(self.pointer[0], self.pointer[1])
                 && bounds.contains(self.pointer[0], self.pointer[1]);
             let style = styles.get(if self.platform.mobile {
                 "defaulti"
@@ -551,46 +703,42 @@ impl MenuFragment {
                 drawable.draw(list, bounds, self.scale, opacity);
             }
             list.color = alpha(WHITE, opacity);
-            if self.platform.mobile {
-                if let Some(glyph) = icon_code(&button.icon) {
-                    crate::ui::icon_draw::centered(
-                        list,
-                        glyph,
-                        [
-                            bounds.x + bounds.width / 2.0,
-                            bounds.y + bounds.height * 0.64,
-                        ],
-                    );
-                }
-                list.text_wrapped(
-                    bundle.resolve(&button.text),
-                    [bounds.x + bounds.width / 2.0, bounds.y + 23.0 * self.scale],
-                    bounds.width - 12.0 * self.scale,
-                    self.scale,
-                    align::CENTER,
-                    FontKind::Default,
-                );
-            } else {
-                if let Some(glyph) = icon_code(&button.icon) {
-                    crate::ui::icon_draw::centered(
-                        list,
-                        glyph,
-                        [bounds.x + 26.0 * self.scale, bounds.y + bounds.height / 2.0],
-                    );
-                }
-                let label_x = bounds.x + 41.0 * self.scale;
-                let label_width = bounds.width - 41.0 * self.scale;
-                list.text_wrapped(
-                    bundle.resolve(&button.text),
-                    [label_x + label_width / 2.0, bounds.y + bounds.height / 2.0],
-                    label_width,
-                    self.scale,
-                    align::CENTER,
-                    FontKind::Default,
-                );
-            }
+            draw_button_label(
+                list,
+                bounds,
+                icon_code(&button.icon),
+                bundle.resolve(&button.text),
+                self.platform.mobile,
+                false,
+                self.scale,
+                metrics,
+                atlas,
+            );
         }
         list.pop_clip();
+        if !self.console_shown {
+            list.color = WHITE;
+            let bounds = self.discord_bounds();
+            if active {
+                list.cursor_hit(bounds.rect(), crate::ui::fonts::Cursor::Hand);
+            }
+            list.sprite(
+                "discord-banner",
+                bounds.x + bounds.width / 2.0,
+                bounds.y + bounds.height / 2.0,
+                bounds.width,
+                bounds.height,
+                0.0,
+            );
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code("discord").unwrap(),
+                [
+                    bounds.x + bounds.width / 2.0 + 5.0 * self.scale,
+                    bounds.y + bounds.height / 2.0 - 4.5 * self.scale,
+                ],
+            );
+        }
         if self.platform.mobile {
             list.color = WHITE;
             let p = self.platform;
@@ -611,6 +759,9 @@ impl MenuFragment {
             }
             if !self.console_shown {
                 let info = self.info_bounds();
+                if active {
+                    list.cursor_hit(info.rect(), crate::ui::fonts::Cursor::Hand);
+                }
                 list.sprite(
                     "info-banner",
                     info.x + info.width / 2.0,
@@ -621,9 +772,13 @@ impl MenuFragment {
                 );
             }
         }
+        let logo = atlas.region("logo");
+        // TextureRegion.scale includes Draw.scl in world space; MenuFragment
+        // needs only the atlas region multiplier, including mod overrides.
+        let logo_scale = logo.scale / 0.25;
         let logo_width =
-            (self.logo_size[0] * self.scale * self.logo_scale).min(self.width - 20.0 * self.scale);
-        let logo_height = logo_width * self.logo_size[1] / self.logo_size[0];
+            (logo.width * self.scale * logo_scale).min(self.width - 20.0 * self.scale);
+        let logo_height = logo_width * logo.height / logo.width;
         let x = (self.width / 2.0) as i32 as f32;
         let y = (self.height - self.platform.margin_top - 6.0 - logo_height) as i32 as f32
             + logo_height / 2.0
@@ -648,26 +803,6 @@ impl MenuFragment {
             align::CENTER | align::TOP,
             FontKind::Outline,
         );
-        if !self.console_shown {
-            list.color = WHITE;
-            let bounds = self.discord_bounds();
-            list.sprite(
-                "discord-banner",
-                bounds.x + bounds.width / 2.0,
-                bounds.y + bounds.height / 2.0,
-                bounds.width,
-                bounds.height,
-                0.0,
-            );
-            crate::ui::icon_draw::centered(
-                list,
-                icon_code("discord").unwrap(),
-                [
-                    bounds.x + bounds.width / 2.0 + 5.0 * self.scale,
-                    bounds.y + bounds.height / 2.0 - 4.5 * self.scale,
-                ],
-            );
-        }
         list.reset();
     }
 }

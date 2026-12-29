@@ -330,7 +330,9 @@ pub struct IntraEdge {
 }
 impl IntraEdge {
     pub fn packed(self) -> i64 {
-        self.direction as i64 | ((self.portal as i64) << 8) | ((self.cost.to_bits() as i64) << 16)
+        // StructProcess casts Float.floatToIntBits to long before shifting.
+        let cost = crate::arc::math::geom::vec2::java_float_bits(self.cost) as i32 as i64;
+        self.direction as i64 | ((self.portal as i64) << 8) | (cost << 16)
     }
     pub fn unpack(value: i64) -> Self {
         Self {
@@ -381,6 +383,12 @@ pub struct Cluster {
     pub portal_connections: [Vec<Vec<IntraEdge>>; 4],
 }
 
+#[derive(Debug)]
+enum PathTask {
+    Recalculate(u64),
+    AddFlowCluster(Rc<RefCell<FieldCache>>, i32, i32),
+}
+
 /// The hierarchical cluster graph, local A* workspaces, and shared flow caches.
 /// Per-unit request lifetime and steering belong to the command-controller runtime.
 #[derive(Debug)]
@@ -394,11 +402,9 @@ pub struct ControlPathfinder {
     pub clusters_to_inner_update: BTreeSet<i32>,
     pub fields: BTreeMap<i64, Rc<RefCell<FieldCache>>>,
     pub requests: BTreeMap<u64, PathRequest>,
-    pending_requests: BTreeSet<u64>,
+    tasks: Vec<PathTask>,
     invalid_requests: BTreeSet<u64>,
     last_invalid_check: u64,
-    world_tile_changes: i32,
-    world_floor_changes: i32,
     inner_costs: HashMap<i32, f32>,
     inner_frontier: PathfindQueue,
 }
@@ -415,11 +421,9 @@ impl ControlPathfinder {
             clusters_to_inner_update: BTreeSet::new(),
             fields: BTreeMap::new(),
             requests: BTreeMap::new(),
-            pending_requests: BTreeSet::new(),
+            tasks: Vec::new(),
             invalid_requests: BTreeSet::new(),
             last_invalid_check: 0,
-            world_tile_changes: -1,
-            world_floor_changes: -1,
             inner_costs: HashMap::new(),
             inner_frontier: PathfindQueue::default(),
         }
@@ -797,8 +801,25 @@ impl ControlPathfinder {
             (other.tile_x(), other.tile_y()),
         )
     }
-    /// Per-unit request/cache lifetime and worker work use the same request IDs;
-    /// the caller schedules this once per simulation update, never per query.
+    /// Trigger.update runs before Logic advances updateId and before units move.
+    pub(crate) fn expire_requests(
+        &mut self,
+        update_id: i64,
+        mut added: impl FnMut(&UnitRef) -> bool,
+    ) {
+        self.requests.retain(|_, request| {
+            request.last_update_id > update_id - 10 && added(&request.unit)
+        });
+        self.invalid_requests.retain(|id| self.requests.contains_key(id));
+        self.tasks.retain(|task| match task {
+            PathTask::Recalculate(id) => self.requests.contains_key(id),
+            PathTask::AddFlowCluster(..) => true,
+        });
+        self.fields
+            .retain(|_, field| field.borrow().last_update_id > update_id - 30);
+    }
+
+    /// Process queued requests, the clusters touched by TileChangeEvent, and flow fields.
     pub fn update_world(
         &mut self,
         world: &World,
@@ -808,20 +829,24 @@ impl ControlPathfinder {
         now_ms: u64,
         budget: Option<Duration>,
     ) {
-        if self.width != world.width() || self.height != world.height() {
-            *self = Self::new(world.width(), world.height());
-        }
-        self.requests.retain(|_, request| {
-            request.last_update_id > state.update_id - 10
-                && units.resolve_ref(world, &request.unit, None).added
-        });
-        self.fields
-            .retain(|_, field| field.borrow().last_update_id > state.update_id - 30);
-        let pending = std::mem::take(&mut self.pending_requests);
-        for id in pending {
-            let Some(mut request) = self.requests.remove(&id) else {
-                continue;
+        // TaskQueue.run takes the current batch in insertion order. New tasks
+        // posted while invalidating fields wait for the next worker update.
+        for task in std::mem::take(&mut self.tasks) {
+            let id = match task {
+                PathTask::Recalculate(id) => id,
+                PathTask::AddFlowCluster(cache, cx, cy) => {
+                    cache.borrow_mut().add_flow_cluster(
+                        self.width,
+                        self.cluster_width,
+                        self.cluster_height,
+                        cx,
+                        cy,
+                        true,
+                    );
+                    continue;
+                }
             };
+            let mut request = self.requests.remove(&id).unwrap();
             let unit = units.resolve_ref(world, &request.unit, None);
             let grid =
                 ControlPathGrid::for_team(world, &state.rules, tiles, request.team, request.cost);
@@ -829,23 +854,14 @@ impl ControlPathfinder {
                 request.destination % self.width,
                 request.destination / self.width,
             );
-            request.not_found = self
+            if self
                 .initialize_path(&grid, (unit.tile_x(), unit.tile_y()), goal, state.update_id)
-                .is_none();
-            if request.not_found {
+                .is_none()
+            {
+                request.not_found = true;
                 request.old_cache = None;
             }
             self.requests.insert(id, request);
-        }
-        if self.world_tile_changes != world.tile_changes
-            || self.world_floor_changes != world.floor_changes
-        {
-            // World publishes change counters; invalidate all instantiated clusters
-            // when no narrower TilePreChangeEvent batch is supplied.
-            self.clusters_to_update
-                .extend(self.clusters.keys().map(|(_, _, index)| *index));
-            self.world_tile_changes = world.tile_changes;
-            self.world_floor_changes = world.floor_changes;
         }
         let complete = std::mem::take(&mut self.clusters_to_update);
         for cluster in &complete {
@@ -897,10 +913,9 @@ impl ControlPathfinder {
         if now_ms.saturating_sub(self.last_invalid_check) > 1000 {
             self.last_invalid_check = now_ms;
             let invalid = std::mem::take(&mut self.invalid_requests);
+            let mut recalculate = BTreeSet::new();
             for id in invalid {
-                let Some(request) = self.requests.get(&id) else {
-                    continue;
-                };
+                let request = &self.requests[&id];
                 let destination = request.destination;
                 let key = FieldIndex::new(destination, request.cost, request.team).0;
                 if self
@@ -915,12 +930,14 @@ impl ControlPathfinder {
                     for (other_id, other) in &mut self.requests {
                         if other.destination == destination {
                             other.old_cache = Some(field.clone());
-                            self.pending_requests.insert(*other_id);
+                            recalculate.insert(*other_id);
                         }
                     }
                 }
-                self.pending_requests.insert(id);
+                recalculate.insert(id);
             }
+            self.tasks
+                .extend(recalculate.into_iter().map(PathTask::Recalculate));
         }
         self.update_fields(world.width(), world.height(), tiles, budget);
     }
@@ -952,13 +969,7 @@ impl ControlPathfinder {
         let initial_cost = tile_on.map_or(0, |tile| {
             grid.raw_cost(tile.x as i32 + tile.y as i32 * grid.width)
         });
-        if world.tile(actual.0, actual.1).is_none()
-            || (rules.limit_map_area
-                && (actual.0 < rules.limit_x
-                    || actual.1 < rules.limit_y
-                    || actual.0 > rules.limit_x + rules.limit_width
-                    || actual.1 > rules.limit_y + rules.limit_height))
-        {
+        if !world.is_in_map_area(actual.0, actual.1, rules) {
             result.unreachable = true;
             return result;
         }
@@ -1016,6 +1027,10 @@ impl ControlPathfinder {
                 now_ms,
             );
             if let Some(previous) = request {
+                self.invalid_requests.remove(&unit.object_id);
+                self.tasks.retain(|task| {
+                    !matches!(task, PathTask::Recalculate(id) if *id == unit.object_id)
+                });
                 let current = self
                     .fields
                     .get(&FieldIndex::new(previous.destination, grid.path_cost, unit.team).0);
@@ -1025,7 +1040,7 @@ impl ControlPathfinder {
                 };
             }
             self.requests.insert(unit.object_id, new);
-            self.pending_requests.insert(unit.object_id);
+            self.tasks.push(PathTask::Recalculate(unit.object_id));
             return result;
         }
         let mut request = request.unwrap();
@@ -1042,11 +1057,20 @@ impl ControlPathfinder {
                 let target = old.as_ref().unwrap_or(&current);
                 result = steer_request(
                     &mut request,
-                    &mut target.borrow_mut(),
-                    old.is_none(),
                     grid,
-                    self.cluster_width,
-                    self.cluster_height,
+                    |x, y| {
+                        let (cx, cy) = (x / CLUSTER_SIZE, y / CLUSTER_SIZE);
+                        let key = cx + cy * self.cluster_width;
+                        if let Some(field) = target.borrow().fields.get(&key) {
+                            let index = x % CLUSTER_SIZE + y % CLUSTER_SIZE * CLUSTER_SIZE;
+                            return field[index as usize];
+                        }
+                        if old.is_none() {
+                            self.tasks
+                                .push(PathTask::AddFlowCluster(target.clone(), cx, cy));
+                        }
+                        0
+                    },
                     unit,
                     definition,
                     initial,
@@ -1069,38 +1093,10 @@ impl ControlPathfinder {
     }
 }
 
-fn flow_cost(
-    cache: &mut FieldCache,
-    x: i32,
-    y: i32,
-    requeue: bool,
-    width: i32,
-    cluster_width: i32,
-    cluster_height: i32,
-) -> i32 {
-    let key = x / CLUSTER_SIZE + y / CLUSTER_SIZE * cluster_width;
-    if let Some(field) = cache.fields.get(&key) {
-        return field[(x % CLUSTER_SIZE + y % CLUSTER_SIZE * CLUSTER_SIZE) as usize];
-    }
-    if requeue {
-        cache.add_flow_cluster(
-            width,
-            cluster_width,
-            cluster_height,
-            x / CLUSTER_SIZE,
-            y / CLUSTER_SIZE,
-            true,
-        );
-    }
-    0
-}
 fn steer_request(
     request: &mut PathRequest,
-    cache: &mut FieldCache,
-    requeue: bool,
     grid: &ControlPathGrid<'_>,
-    cluster_width: i32,
-    cluster_height: i32,
+    mut flow_cost: impl FnMut(i32, i32) -> i32,
     unit: &Unit,
     definition: &UnitType,
     initial: (i32, i32),
@@ -1120,15 +1116,7 @@ fn steer_request(
         let mut near_solid = false;
         let mut moved = false;
         for _ in 0..30 {
-            let value = flow_cost(
-                cache,
-                tile.0,
-                tile.1,
-                requeue,
-                grid.width,
-                cluster_width,
-                cluster_height,
-            );
+            let value = flow_cost(tile.0, tile.1);
             let mut current = None;
             let mut minimum = 0;
             for (dx, dy) in D4 {
@@ -1137,15 +1125,7 @@ fn steer_request(
                     continue;
                 }
                 let packed = next.0 + next.1 * grid.width;
-                let other = flow_cost(
-                    cache,
-                    next.0,
-                    next.1,
-                    requeue,
-                    grid.width,
-                    cluster_width,
-                    cluster_height,
-                );
+                let other = flow_cost(next.0, next.1);
                 let relative = other.wrapping_sub(value);
                 if relative > 2 || other <= 0 {
                     near_solid = true;

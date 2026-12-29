@@ -7,7 +7,10 @@ use crate::{
     entities::{CombatWorld, UnitCombatAccess},
     io::save_runtime::{MapRuntimeResources, SaveMapFilter, SaveRuntime},
     maps::Map,
-    world::{WorldParams, meta::BlockFlag},
+    world::{
+        WorldParams,
+        blocks::distribution::runtime::{LogisticsBlock, LogisticsState},
+    },
 };
 use std::{io, path::Path};
 
@@ -184,15 +187,15 @@ impl FileMapGenerator {
                                         &mut frame,
                                     )?;
                                 } else {
-                                    world.set_block_ref(
-                                        tile.x() as i32,
-                                        tile.y() as i32,
+                                    world.set_block_on_tile(
+                                        &tile,
                                         core_type.clone(),
                                         default_team,
                                         0,
                                         combat,
                                         &mut access,
                                         &mut frame,
+                                        None,
                                     )?;
                                 }
                                 any_cores = true;
@@ -210,32 +213,31 @@ impl FileMapGenerator {
                                 }
                             } else if let Some(id) = world.resolve_tile(&tile).build_id() {
                                 let building = &world.buildings[&id];
-                                if world
-                                    .resolve_block(&building.block)
-                                    .flags
-                                    .contains(&BlockFlag::Core)
-                                    && building.team == default_team
+                                if matches!(
+                                    world.logistics.states.get_ref(&building.reference),
+                                    Some(LogisticsState::Core(_))
+                                ) && building.team == default_team
                                     && building.tile != params.core_position_override
                                 {
-                                    world.set_block(
-                                        tile.x() as i32,
-                                        tile.y() as i32,
-                                        Blocks::AIR,
-                                        0,
+                                    world.set_block_on_tile(
+                                        &tile,
+                                        world.block_ref(Blocks::AIR),
+                                        crate::game::team::DERELICT,
                                         0,
                                         combat,
                                         &mut access,
                                         &mut frame,
+                                        None,
                                     )?;
                                 }
                             }
                         } else if let Some(id) = world.resolve_tile(&tile).build_id() {
                             let building = &world.buildings[&id];
-                            if building.tile == tile.pos()
+                            if building.tile_ref() == &tile
                                 && world
-                                    .resolve_block(&world.resolve_tile(&tile).block)
-                                    .flags
-                                    .contains(&BlockFlag::Core)
+                                    .logistics
+                                    .definition(&world.resolve_tile(&tile).block)
+                                    .is_some_and(|block| matches!(&*block, LogisticsBlock::Core(_)))
                                 && building.team == default_team
                                 && !any_cores
                             {

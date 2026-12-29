@@ -81,7 +81,7 @@ impl FlyingFollowAI {
             }
             if !self.should_face_target(unit, definition, context) {
                 unit.look_at(
-                    unit.pref_rotation(definition, context.world),
+                    unit.pref_rotation(definition, context.world, context.state),
                     definition,
                     context.delta,
                 );

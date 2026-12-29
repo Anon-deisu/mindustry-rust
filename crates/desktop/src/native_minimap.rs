@@ -7,23 +7,22 @@ use mindustry::{
     arc::{
         events::EventListener,
         graphics::Color,
-        math::{Mathf, Vec2, geom::Rect},
+        math::{Vec2, geom::Rect},
     },
     core::simulation_events::{SimulationEventBus, SimulationEvents},
     game::{
-        AttackIndicators,
+        AttackIndicators, MarkerChannel,
         event_type::{BuildDamageEvent, ResetEvent},
-        objective_markers::{MarkerKind, ObjectiveMarker, TextureReference},
     },
     graphics::{
         Layer,
-        draw::{DrawList, FontKind, align},
+        draw::{FontKind, align},
         minimap_renderer::{MinimapDrawContext, MinimapRegion},
     },
     input::{Binding, Key},
     ui::{
         UiInput,
-        fragments::minimap_fragment::MinimapAction as FullAction,
+        fragments::minimap_fragment::{MinimapAction as FullAction, MinimapFragment},
         minimap::{Minimap, MinimapAction},
     },
 };
@@ -47,166 +46,6 @@ pub(super) struct NativeMinimapState {
 impl NativeMinimapState {
     pub(super) fn update_indicators(&self, delta: f32) {
         self.indicators.borrow_mut().update(delta);
-    }
-}
-
-/// Objective markers share the minimap world transform, so their geometry can
-/// be submitted directly to the overlay list. Texture and quad markers are
-/// atlas dependent; named texture markers still resolve through Sprite while
-/// unsupported dynamic holders remain absent instead of becoming placeholders.
-fn draw_minimap_marker(
-    marker: &ObjectiveMarker,
-    draw: &mut DrawList,
-    global_time: f32,
-    logic: &mindustry::core::Logic,
-    regions: &dyn mindustry::graphics::draw::RegionSource,
-    planets: &[mindustry::type_::Planet],
-    presets: &[mindustry::type_::SectorPreset],
-) {
-    draw.z = marker.common.draw_layer;
-    match &marker.kind {
-        MarkerKind::ShapeText(value) => {
-            draw_marker_polygon(
-                draw,
-                value.pos.x,
-                value.pos.y,
-                value.sides,
-                value.radius,
-                value.rotation,
-                value.color,
-                false,
-            );
-            if value.font_size != 0.0 {
-                draw.color = value.color;
-                let text = value.fetched_text.as_deref().unwrap_or(&value.text);
-                draw.text(
-                    text,
-                    [value.pos.x, value.pos.y + value.radius + value.text_height],
-                    value.font_size,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Outline,
-                );
-            }
-        }
-        MarkerKind::Point(value) => {
-            let fin = 1.0 - (1.0 - (global_time / 100.0) % 1.0).powi(2);
-            draw_marker_polygon(
-                draw,
-                value.pos.x,
-                value.pos.y,
-                11,
-                value.radius * mindustry::world::TILE_SIZE * fin,
-                0.0,
-                value.color,
-                false,
-            );
-        }
-        MarkerKind::Shape(value) => {
-            let sides = value.sides.max(3);
-            if value.fill {
-                let mut points = vec![[value.pos.x, value.pos.y]];
-                let span = value.end_angle - value.start_angle;
-                for i in 0..=sides {
-                    let angle = value.rotation + value.start_angle + span * i as f32 / sides as f32;
-                    points.push([
-                        value.pos.x + Mathf::cos_deg(angle) * value.radius,
-                        value.pos.y + Mathf::sin_deg(angle) * value.radius,
-                    ]);
-                }
-                draw.color = value.color;
-                draw.push(mindustry::graphics::draw::Primitive::Polygon(points));
-            } else {
-                draw_marker_polygon(
-                    draw,
-                    value.pos.x,
-                    value.pos.y,
-                    sides,
-                    value.radius,
-                    value.rotation + value.start_angle,
-                    value.color,
-                    true,
-                );
-            }
-        }
-        MarkerKind::Text(value) => {
-            if value.font_size != 0.0 {
-                draw.color = Color::WHITE;
-                let text = value.fetched_text.as_deref().unwrap_or(&value.text);
-                draw.text(
-                    text,
-                    [value.pos.x, value.pos.y],
-                    value.font_size,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Outline,
-                );
-            }
-        }
-        MarkerKind::Line(value) => {
-            draw.color = value.color1;
-            draw.stroke = value.stroke.max(1.0);
-            draw.line(
-                [value.pos.x, value.pos.y],
-                [value.end_pos.x, value.end_pos.y],
-            );
-        }
-        MarkerKind::Texture(value) => {
-            draw.color = value.color;
-            let mut resolve = |texture: &TextureReference| {
-                native_draw_group::resolve_marker_texture(logic, regions, planets, presets, texture)
-            };
-            marker.draw_world_with_resolver(draw, 1.0, global_time, &mut resolve);
-        }
-        MarkerKind::Quad(_) => {
-            let mut resolve = |texture: &TextureReference| {
-                native_draw_group::resolve_marker_texture(logic, regions, planets, presets, texture)
-            };
-            marker.draw_world_with_resolver(draw, 1.0, global_time, &mut resolve);
-        }
-        MarkerKind::Light(value) => {
-            draw_marker_polygon(
-                draw,
-                value.pos.x,
-                value.pos.y,
-                16,
-                value.radius,
-                0.0,
-                value.color,
-                true,
-            );
-        }
-    }
-    draw.reset();
-}
-
-fn draw_marker_polygon(
-    draw: &mut DrawList,
-    x: f32,
-    y: f32,
-    sides: i32,
-    radius: f32,
-    rotation: f32,
-    color: Color,
-    outline: bool,
-) {
-    let sides = sides.max(3).min(200);
-    let mut points = Vec::with_capacity(sides as usize);
-    for i in 0..sides {
-        let angle = rotation + 360.0 * i as f32 / sides as f32;
-        points.push([
-            x + Mathf::cos_deg(angle) * radius,
-            y + Mathf::sin_deg(angle) * radius,
-        ]);
-    }
-    draw.color = color;
-    if outline {
-        draw.stroke = 1.0;
-        for i in 0..points.len() {
-            draw.line(points[i], points[(i + 1) % points.len()]);
-        }
-    } else {
-        draw.push(mindustry::graphics::draw::Primitive::Polygon(points));
     }
 }
 
@@ -309,8 +148,9 @@ impl Application {
         self.ui
             .minimapfrag
             .toggle(available, screen, scale, world, center);
+        self.ui.minimapfrag.pointer_position(self.input.pointer);
     }
-    fn minimap_pan_camera(&mut self, position: Vec2) {
+    pub(super) fn minimap_pan_camera(&mut self, position: Vec2) {
         let cutscene = self.native_launch.renderer.is_cutscene();
         let target = if self.mobile_input.is_some() {
             (!self.desktop_input.handler.locked(cutscene)).then_some(position)
@@ -322,34 +162,51 @@ impl Application {
             self.camera.y = position.y;
         }
     }
-    pub(super) fn update_native_minimap_input(&mut self) -> io::Result<()> {
+    pub(super) fn send_pointer_ping(
+        &mut self,
+        map_position: Option<[f32; 2]>,
+        text: Option<&str>,
+    ) -> io::Result<()> {
+        let [x, y] = map_position.unwrap_or_else(|| {
+            let size = self.native.as_ref().unwrap().window.inner_size();
+            self.camera
+                .world_point(self.input.pointer, size.width, size.height)
+        });
+        self.submit_location_ping(x, y, text)
+    }
+    pub(super) fn update_native_minimap_input(&mut self, mouse_captured: bool) -> io::Result<()> {
         if !self.logic.state.is_game() {
             return Ok(());
         }
         let field =
             self.native_text_focus() || self.ui.config.has_keyboard_focus() || self.ui.chat.shown;
-        if !self.ui.has_dialog() && !field && self.input.tap(&self.bindings, Binding::Minimap) {
+        if self.mobile_input.is_none()
+            && !self.ui.has_dialog()
+            && !field
+            && self.input.tap(&self.bindings, Binding::Minimap)
+        {
             self.toggle_native_minimap();
         }
         if self.ui.minimapfrag.shown() && self.input.tap(&self.bindings, Binding::Menu) {
             self.ui.minimapfrag.hide();
         }
-        if self.ui.minimapfrag.shown()
-            && !self.ui.has_dialog()
+        if !self.ui.has_dialog()
             && !field
-            && !self.ui.chat.shown
+            && (self.ui.minimapfrag.shown() || self.mobile_input.is_none() && !mouse_captured)
             && self.input.tap(&self.bindings, Binding::Ping)
         {
-            let (screen, scale, world, margins) = self.minimap_screen();
-            let p = self
-                .ui
-                .minimapfrag
-                .convert(self.input.pointer, screen, scale, world, margins);
-            if self.input.pressed(Key::ControlLeft) || self.input.pressed(Key::ControlRight) {
-                let text = self.ui.bundle.resolve("@ping.text").to_owned();
-                self.submit_location_ping(p.x, p.y, &text)?;
+            let map_position = self.ui.minimapfrag.shown().then(|| {
+                let (screen, scale, world, margins) = self.minimap_screen();
+                let p = self
+                    .ui
+                    .minimapfrag
+                    .convert(self.input.pointer, screen, scale, world, margins);
+                [p.x, p.y]
+            });
+            if self.input.ctrl() {
+                self.ui.menus.ping_text_input(map_position);
             } else {
-                self.submit_location_ping(p.x, p.y, "")?;
+                self.send_pointer_ping(map_position, None)?;
             }
         }
         Ok(())
@@ -360,8 +217,10 @@ impl Application {
         }
         let (screen, scale, world, margins) = self.minimap_screen();
         if self.ui.minimapfrag.shown() {
-            if matches!(event, UiInput::KeyEscape)
-                && (self.ui.chat.shown || self.native_text_focus())
+            if matches!(event, UiInput::KeyEscape | UiInput::Scroll { .. })
+                && (self.ui.chat.shown
+                    || self.native_text_focus()
+                    || self.ui.config.has_keyboard_focus())
             {
                 return Ok(false);
             }
@@ -514,7 +373,8 @@ impl Application {
                     TouchPoint {
                         current: point,
                         initial: point,
-                        tap: true,
+                        tap: !MinimapFragment::back_bounds(screen, scale)
+                            .contains(point[0], point[1]),
                         slot,
                     },
                 );
@@ -577,6 +437,7 @@ impl Application {
                 if touch.phase == TouchPhase::Cancelled {
                     self.ui.minimapfrag.cancel_pointer();
                 } else {
+                    self.ui.minimapfrag.pointer_position(point);
                     self.ui
                         .minimapfrag
                         .input(&UiInput::PointerUp, screen, scale, world, margins);
@@ -584,7 +445,11 @@ impl Application {
                 if let Some(remaining) = self.native_minimap.touches.values().next() {
                     self.ui.minimapfrag.resume_pan(remaining.current);
                 }
-                if touch.phase == TouchPhase::Ended && p.tap {
+                if touch.phase == TouchPhase::Ended
+                    && p.tap
+                    && (point[0] - p.initial[0]).abs() < 20.0
+                    && (point[1] - p.initial[1]).abs() < 20.0
+                {
                     let now = Instant::now();
                     let repeated =
                         self.native_minimap
@@ -609,7 +474,7 @@ impl Application {
                             world,
                             margins,
                         );
-                        self.submit_location_ping(p.x, p.y, "")?;
+                        self.submit_location_ping(p.x, p.y, None)?;
                     }
                 }
             }
@@ -666,21 +531,12 @@ impl Application {
         if let Some(region) = region {
             let view = self.camera.view(screen[0] as u32, screen[1] as u32);
             let spawn_icon = self.native.as_ref().unwrap().renderer.icon_region("units");
-            let objectives = self.logic.state.rules.objectives.all();
-            let running_objectives: Vec<usize> = objectives
-                .iter()
-                .enumerate()
-                .filter_map(|(index, reference)| {
-                    let objective = reference.borrow();
-                    (!objective.is_completed()
-                        && objective
-                            .parents
-                            .iter()
-                            .all(|parent| parent.borrow().is_completed()))
-                    .then_some(index)
-                })
-                .collect();
-            let global_time = self.logic.time.global_time;
+            let running_objectives = native_draw_group::prepare_markers(
+                &mut self.logic,
+                &self.native.as_ref().unwrap().renderer,
+                &self.ui,
+                MarkerChannel::Minimap,
+            );
             let planets = &self.planets.all;
             let presets = &self.sector_presets.all;
             let frame = {
@@ -711,16 +567,16 @@ impl Application {
                     .as_mut()
                     .unwrap()
                     .renderer
-                    .prepare_minimap_entities(&context, |marker, _, draw, regions| {
-                        draw_minimap_marker(
-                            marker,
-                            draw,
-                            global_time,
-                            &self.logic,
-                            regions,
+                    .prepare_minimap_entities(&context, |marker, _, draw, assets| {
+                        native_draw_group::MarkerScene {
+                            logic: &self.logic,
+                            assets,
                             planets,
                             presets,
-                        );
+                            camera_scale: self.camera.scale,
+                            pixelate: self.ui.settings.settings.get_bool("pixelate"),
+                        }
+                        .draw(marker, MarkerChannel::Minimap, draw);
                     })
             };
             if !full {

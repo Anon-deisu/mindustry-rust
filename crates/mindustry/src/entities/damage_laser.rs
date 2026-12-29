@@ -1,17 +1,20 @@
 // Source: core/src/mindustry/entities/Damage.java
 use super::bullet::{Bullet, BulletBuilding, BulletContext, BulletTarget, BulletType};
 use crate::{
-    EntityId, TeamId,
+    TeamId,
     arc::math::{
         Mathf, Vec2,
         geom::{Geometry, Intersector, Rect},
     },
     core::World,
+    entities::UnitRef,
+    world::{BuildingRef, TileRef},
 };
 use std::collections::HashSet;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct LineUnit {
+    pub reference: UnitRef,
     pub target: BulletTarget,
     pub hitbox: Rect,
     pub hittable: bool,
@@ -19,10 +22,10 @@ pub struct LineUnit {
 }
 pub trait LineDamageContext: BulletContext {
     fn line_units(&self, team: TeamId, rect: Rect, air: bool, ground: bool) -> Vec<LineUnit>;
-    fn line_building(&self, id: EntityId) -> BulletBuilding;
+    fn line_building(&self, building: &BuildingRef) -> BulletBuilding;
     fn unit_collision(
         &mut self,
-        unit: EntityId,
+        unit: &UnitRef,
         bullet: &mut Bullet,
         x: f32,
         y: f32,
@@ -32,18 +35,18 @@ pub trait LineDamageContext: BulletContext {
 /// these same algorithms without inventing mutation hooks for a read-only view.
 pub trait LineQueryContext {
     fn query_building_at(&self, x: i32, y: i32) -> Option<BulletBuilding>;
-    fn query_building_collides(&mut self, bullet: &Bullet, building: EntityId) -> bool;
-    fn query_aim_building(&self, tile: crate::TilePosition) -> Option<EntityId>;
+    fn query_building_collides(&mut self, bullet: &Bullet, building: &BuildingRef) -> bool;
+    fn query_aim_building(&self, tile: &TileRef) -> Option<BuildingRef>;
     fn query_units(&self, team: TeamId, rect: Rect, air: bool, ground: bool) -> Vec<LineUnit>;
 }
 impl<T: LineDamageContext> LineQueryContext for T {
     fn query_building_at(&self, x: i32, y: i32) -> Option<BulletBuilding> {
         self.building_at(x, y)
     }
-    fn query_building_collides(&mut self, bullet: &Bullet, building: EntityId) -> bool {
+    fn query_building_collides(&mut self, bullet: &Bullet, building: &BuildingRef) -> bool {
         self.building_collides(bullet, building)
     }
-    fn query_aim_building(&self, tile: crate::TilePosition) -> Option<EntityId> {
+    fn query_aim_building(&self, tile: &TileRef) -> Option<BuildingRef> {
         self.aim_building(tile)
     }
     fn query_units(&self, team: TeamId, rect: Rect, air: bool, ground: bool) -> Vec<LineUnit> {
@@ -98,13 +101,14 @@ pub fn find_pierce_length(
             |x, y| {
                 if let Some(building) = context.query_building_at(x, y) {
                     if building.target.team != Some(bullet.team)
-                        && context.query_building_collides(bullet, building.target.id)
+                        && context.query_building_collides(bullet, &building.reference)
                         && bullet.check_under_build_with_aim(
                             definition,
                             bullet
                                 .aim_tile
+                                .as_ref()
                                 .and_then(|tile| context.query_aim_building(tile)),
-                            building,
+                            &building,
                             x as f32 * 8.0,
                             y as f32 * 8.0,
                         )
@@ -193,12 +197,10 @@ pub fn collide_laser(
     bullet.fdata = result;
     Ok(result)
 }
-#[derive(Clone, Copy)]
 enum CollisionTarget {
-    Unit(BulletTarget),
-    Building(EntityId),
+    Unit(UnitRef),
+    Building(BuildingRef),
 }
-#[derive(Clone, Copy)]
 struct LineCollision {
     x: f32,
     y: f32,
@@ -232,24 +234,23 @@ pub fn collide_line(
             World::to_tile(end.y),
             |cx, cy| {
                 if let Some(building) = context.building_at(cx, cy) {
-                    let id = building.target.id;
-                    let collide = context.building_collides(bullet, id)
+                    let collide = context.building_collides(bullet, &building.reference)
                         && bullet.check_under_build(
                             definition,
                             context,
-                            building,
+                            &building,
                             cx as f32 * 8.0,
                             cy as f32 * 8.0,
                         )
                         && ((building.target.team != Some(bullet.team)
-                            && context.building_collides(bullet, id))
-                            || context.type_test_collision(bullet, id))
+                            && context.building_collides(bullet, &building.reference))
+                            || context.type_test_collision(bullet, &building.reference))
                         && blocks.insert(building.tile_position);
                     if collide {
                         collided.push(LineCollision {
                             x: cx as f32 * 8.0,
                             y: cy as f32 * 8.0,
-                            target: CollisionTarget::Building(id),
+                            target: CollisionTarget::Building(building.reference),
                         });
                         for (dx, dy) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
                             let (tx, ty) = (cx + dx, cy + dy);
@@ -270,7 +271,7 @@ pub fn collide_line(
                                     if bullet.check_under_build(
                                         definition,
                                         context,
-                                        other,
+                                        &other,
                                         cx as f32 * 8.0,
                                         cy as f32 * 8.0,
                                     ) && blocks.insert(other.tile_position)
@@ -279,7 +280,7 @@ pub fn collide_line(
                                         collided.push(LineCollision {
                                             x: dx as f32 + cx as f32 * 8.0,
                                             y: (dy + cy) as f32 * 8.0,
-                                            target: CollisionTarget::Building(other.target.id),
+                                            target: CollisionTarget::Building(other.reference),
                                         });
                                     }
                                 }
@@ -306,7 +307,7 @@ pub fn collide_line(
                 collided.push(LineCollision {
                     x: point.x,
                     y: point.y,
-                    target: CollisionTarget::Unit(unit.target),
+                    target: CollisionTarget::Unit(unit.reference),
                 });
             }
         }
@@ -319,27 +320,26 @@ pub fn collide_line(
     for collision in collided {
         if bullet.damage > 0.0 && (pierce_cap <= 0 || count < pierce_cap) {
             match collision.target {
-                CollisionTarget::Unit(target) => {
-                    context.unit_collision(target.id, bullet, collision.x, collision.y)?;
-                    let target = context.target(target.id).unwrap();
-                    bullet.collision(definition, context, target, collision.x, collision.y)?;
+                CollisionTarget::Unit(reference) => {
+                    context.unit_collision(&reference, bullet, collision.x, collision.y)?;
+                    bullet.collision(definition, context, &reference, collision.x, collision.y)?;
                     count += 1;
                 }
-                CollisionTarget::Building(id) => {
-                    let building = context.line_building(id);
+                CollisionTarget::Building(reference) => {
+                    let building = context.line_building(&reference);
                     let health = building.target.health.unwrap();
                     if building.target.team != Some(bullet.team)
-                        && context.building_collides(bullet, id)
+                        && context.building_collides(bullet, &reference)
                     {
-                        context.building_collision(bullet, id)?;
+                        context.building_collision(bullet, &reference)?;
                         context.hit(bullet, definition, collision.x, collision.y)?;
                         count += 1;
                     }
-                    if context.type_test_collision(bullet, id) {
+                    if context.type_test_collision(bullet, &reference) {
                         context.hit_tile(
                             bullet,
                             definition,
-                            id,
+                            &reference,
                             collision.x,
                             collision.y,
                             health,

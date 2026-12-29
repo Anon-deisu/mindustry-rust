@@ -196,7 +196,7 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
         world: &mut World,
         state: &mut GameState,
         spawner: &mut WaveSpawner,
-        group: usize,
+        group: &SpawnGroup,
         team: TeamId,
         x: f32,
         y: f32,
@@ -213,8 +213,7 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
             spawner,
             services: self.frame.services,
         };
-        SpawnGroup::create_registered_unit(
-            group,
+        group.create_unit(
             self.units,
             team,
             x,

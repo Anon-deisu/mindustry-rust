@@ -101,12 +101,8 @@ impl WorldReloader {
                     .map_err(|error| io::Error::other(error.to_string()))?;
                 player.admin = admin;
                 if logic.state.rules.pvp {
-                    let players = self
-                        .players
-                        .iter()
-                        .map(EntityHandle::id)
-                        .collect::<Vec<_>>();
-                    let team = server.assign_team_with_players(logic, Some(id), &players)?;
+                    let team =
+                        server.assign_team_with_handles(logic, reference, &self.players)?;
                     logic.players.resolve_handle_mut(reference).set_team(
                         team,
                         &mut logic.world,

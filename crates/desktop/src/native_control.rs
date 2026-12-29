@@ -9,6 +9,7 @@ use mindustry::{
     },
     entities::UnitCombatAccess,
     game::event_type::{HostEvent, Trigger},
+    input::{Binding, BindingValue},
 };
 use std::io;
 
@@ -201,8 +202,72 @@ impl crate::Application {
         ) {
             self.with_simulation(|logic, services| logic.set_state(State::Paused, services))?;
         }
-        if self.logic.state.is_paused() && self.native_launch.renderer.is_cutscene() {
+        let cutscene = self.native_launch.renderer.is_cutscene();
+        if self.logic.state.is_paused() && cutscene {
             self.with_simulation(|logic, services| logic.set_state(State::Playing, services))?;
+        }
+        let campaign_over = self.logic.state.is_campaign() && self.logic.state.after_game_over;
+        if self.logic.state.is_game()
+            && !self.net.client()
+            && self.input.tap(&self.bindings, Binding::Pause)
+            && !campaign_over
+            && !cutscene
+            && !self.ui.has_dialog()
+            && !self.native_text_focus()
+            && !self.ui.config.has_keyboard_focus()
+            && !self.ui.chat.shown
+            && !self.ui.menu.console_shown
+            && !self.ui.restart.shown
+        {
+            if self.logic.state.rules.pause_disabled {
+                self.ui.hud.show_pause_disabled();
+            } else {
+                let state = if self.logic.state.is_paused() {
+                    State::Playing
+                } else {
+                    State::Paused
+                };
+                self.with_simulation(|logic, services| logic.set_state(state, services))?;
+            }
+        }
+        if self.logic.state.is_game() && campaign_over {
+            self.with_simulation(|logic, services| logic.set_state(State::Paused, services))?;
+        }
+        Ok(())
+    }
+
+    // Source: core/src/mindustry/ui/fragments/HudFragment.java
+    pub(super) fn update_hud_bindings(&mut self) -> io::Result<()> {
+        if self.logic.state.is_menu()
+            || self.ui.has_dialog()
+            || self.native_text_focus()
+            || self.ui.config.has_keyboard_focus()
+            || self.ui.chat.shown
+            || self.ui.menu.console_shown
+        {
+            return Ok(());
+        }
+        if let BindingValue::Key(key) = self.bindings.get(Binding::ToggleMenus) {
+            if self.input.tapped(key) {
+                if self.ui.settings.settings.get_bool_once("ui-hidden") {
+                    let text = self.ui.bundle.format("showui", &[key.display_name(), "11"]);
+                    self.ui.announcements.announce(text, 3.0);
+                }
+                self.ui.hud.toggle_menus();
+            }
+        }
+        if self.input.tap(&self.bindings, Binding::SkipWave)
+            && self.ui.hud.can_skip_wave(&self.logic)
+        {
+            if self.net.client() && self.ui.hud.player_admin {
+                self.submit_admin_request(
+                    self.local_player_id,
+                    mindustry::net::packets::AdminAction::Wave,
+                    None,
+                )?;
+            } else {
+                self.with_simulation(|logic, services| logic.skip_wave(services))?;
+            }
         }
         Ok(())
     }

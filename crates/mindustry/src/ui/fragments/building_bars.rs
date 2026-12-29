@@ -1,20 +1,20 @@
 // Source: core/src/mindustry/world/Block.java (setBars/addLiquidBar)
 // Source: core/src/mindustry/entities/comp/BuildingComp.java (displayBars)
 // Source: core/src/mindustry/world/blocks/liquid/LiquidJunction.java (setBars)
+// Source: core/src/mindustry/world/blocks/storage/CoreBlock.java (setBars)
 //! The hover panel's real Bar actors. Content callbacks read the canonical
 //! building; only the UI animation state is retained between frames.
 use crate::{
     ContentId, TeamId,
     arc::{graphics::Color, math::Mathf},
     core::{Logic, World},
-    entities::UnitWorld,
     graphics::{Pal, draw::DrawList},
-    ui::{Bundle, bar::Bar, element::Bounds, format::format_amount},
+    ui::{Bundle, bar::Bar, element::Bounds, fonts::ContentIcons, format::format_amount},
     world::{
         Block, Building, BuildingRef,
         blocks::{
-            Attributes,
-            distribution::runtime::{LogisticsBlock, requested_power_of},
+            distribution::runtime::LogisticsBlock,
+            power::demand::{DemandContext, requested_power},
         },
         consumers::Consumer,
     },
@@ -26,6 +26,7 @@ mod defense;
 mod diode;
 mod heat;
 mod mining;
+mod payload;
 mod power;
 
 #[derive(Clone, Copy)]
@@ -33,6 +34,7 @@ enum BarKind {
     Health,
     Power { buffered: bool, capacity: f32 },
     Items,
+    CoreCapacity,
     Liquid(ContentId),
     CurrentLiquid,
     Special(power::PowerBarKind),
@@ -41,6 +43,7 @@ enum BarKind {
     Heat(heat::HeatBarKind),
     Campaign(campaign::CampaignBarKind),
     Defense(defense::DefenseBarKind),
+    Payload(payload::PayloadBar),
 }
 
 impl BarKind {
@@ -69,14 +72,14 @@ impl BarKind {
 
     fn sample(
         self,
-        world: &World,
-        units: &UnitWorld,
+        logic: &Logic,
         building: &Building,
         block: &Block,
         bundle: &Bundle,
-        delta: f32,
-        environment_attributes: &Attributes,
+        icons: &ContentIcons,
     ) -> Bar {
+        let world = &logic.world;
+        let units = &logic.units;
         match self {
             Self::Health => {
                 let mut bar = Bar::new(
@@ -101,24 +104,18 @@ impl BarKind {
                     bundle.get("bar.power").unwrap().to_owned()
                 };
                 let graph = world.power_graph(module.graph);
-                let requested = if let Some(
-                    crate::world::blocks::defense::runtime::DefenseState::BuildTurret(state),
-                ) = world.defense.states.get(&building.id)
-                {
-                    let should_consume =
-                        !units.resolve_ref(world, &state.unit, None).plans.is_empty()
-                            && !building.is_heal_suppressed(block.suppressable, world.time);
-                    block
-                        .cons_power
-                        .as_ref()
-                        .unwrap()
-                        .power()
-                        .requested_power(building, should_consume)
-                } else {
-                    requested_power_of(world, building)
-                };
+                let requested = requested_power(
+                    world,
+                    building,
+                    Some(DemandContext {
+                        units,
+                        game: &logic.state,
+                        detached_unit: None,
+                    }),
+                );
                 let fraction = if Mathf::zero(requested)
-                    && graph.power_produced(world, delta) + graph.battery_stored(world) > 0.0
+                    && graph.power_produced(world, logic.time.delta) + graph.battery_stored(world)
+                        > 0.0
                 {
                     1.0
                 } else {
@@ -132,6 +129,31 @@ impl BarKind {
                     bundle.format("bar.items", &[&total.to_string()]),
                     Pal::ITEMS,
                     total as f32 / block.item_capacity as f32,
+                )
+            }
+            Self::CoreCapacity => {
+                let capacity = crate::world::blocks::storage::core_lifecycle::core_state_in_world(
+                    world,
+                    units,
+                    &building.reference,
+                )
+                .storage_capacity;
+                let unlocked = world
+                    .items
+                    .iter()
+                    .filter(|item| {
+                        item.unlocked_now_rules(
+                            logic.state.is_campaign(),
+                            logic.network_client,
+                            &logic.state.rules.researched,
+                        )
+                    })
+                    .count();
+                Bar::new(
+                    bundle.format("bar.capacity", &[&format_amount(capacity as i64, bundle)]),
+                    Pal::ITEMS,
+                    building.items.as_ref().unwrap().total() as f32
+                        / (capacity as f32 * unlocked as f32),
                 )
             }
             Self::Liquid(id) => {
@@ -161,12 +183,13 @@ impl BarKind {
                 building,
                 block,
                 bundle,
-                environment_attributes,
+                &logic.state.env_attrs,
             ),
             Self::Mining(kind) => mining::sample(kind, world, units, building, block, bundle),
             Self::Heat(kind) => heat::sample(kind, world, units, building, block, bundle),
             Self::Campaign(kind) => campaign::sample(kind, world, units, building, block, bundle),
             Self::Defense(kind) => defense::sample(kind, world, units, building, bundle),
+            Self::Payload(kind) => kind.sample(logic, building, bundle, icons),
         }
     }
 }
@@ -249,6 +272,11 @@ fn kinds(world: &World, building: &Building, block: &Block) -> Vec<(String, BarK
     // bar associated with that module (fixed liquid inputs remain visible).
     if let Some(definition) = world.logistics.definition(&building.block) {
         match &*definition {
+            LogisticsBlock::Core(_) => {
+                // CoreBuild toggles configurable at runtime, after Block.init registered bars.
+                kinds.retain(|(key, _)| key != "items");
+                put(&mut kinds, "capacity".to_owned(), BarKind::CoreCapacity);
+            }
             LogisticsBlock::LiquidJunction
             | LogisticsBlock::LiquidSource(_)
             | LogisticsBlock::LiquidVoid(_) => {
@@ -290,6 +318,7 @@ fn kinds(world: &World, building: &Building, block: &Block) -> Vec<(String, BarK
         campaign::overrides(world, building),
         BarKind::Campaign,
     );
+    payload::register(&mut kinds, world, building);
     kinds
 }
 
@@ -297,12 +326,14 @@ fn kinds(world: &World, building: &Building, block: &Block) -> Vec<(String, BarK
 pub struct BuildingBars {
     target: Option<(BuildingRef, TeamId)>,
     bars: Vec<(BarKind, Bar)>,
+    pub(super) output: super::building_flow_view::OutputRow,
 }
 
 impl BuildingBars {
     pub fn clear(&mut self) {
         self.target = None;
         self.bars.clear();
+        self.output = Default::default();
     }
 
     /// PlacementFragment rebuilds the table on displayed-object/team changes.
@@ -313,6 +344,7 @@ impl BuildingBars {
         reference: &BuildingRef,
         team: TeamId,
         bundle: &Bundle,
+        icons: &ContentIcons,
     ) {
         if self
             .target
@@ -325,6 +357,7 @@ impl BuildingBars {
         self.bars.clear();
         let world = &logic.world;
         let building = world.resolve_building_ref(&logic.units, reference, None);
+        self.output = super::building_flow_view::OutputRow::build(logic, building, team);
         if building.team != team {
             return;
         }
@@ -339,15 +372,7 @@ impl BuildingBars {
                     continue;
                 }
             }
-            let mut bar = kind.sample(
-                world,
-                &logic.units,
-                building,
-                block,
-                bundle,
-                logic.time.delta,
-                &logic.state.env_attrs,
-            );
+            let mut bar = kind.sample(logic, building, block, bundle, icons);
             if kind.clamp_initial() {
                 bar.value = Mathf::clamp(bar.value);
                 bar.last_value = bar.value;
@@ -365,16 +390,16 @@ impl BuildingBars {
     pub fn draw(
         &mut self,
         list: &mut DrawList,
-        world: &World,
-        units: &UnitWorld,
+        logic: &Logic,
         reference: &BuildingRef,
         bounds: Bounds,
         scale: f32,
         bundle: &Bundle,
-        delta: f32,
+        icons: &ContentIcons,
         top_width: f32,
-        environment_attributes: &Attributes,
     ) {
+        let world = &logic.world;
+        let units = &logic.units;
         let building = world.resolve_building_ref(units, reference, None);
         let block = world.resolve_block(&building.block);
         let mut y = bounds.y + bounds.height;
@@ -395,15 +420,7 @@ impl BuildingBars {
                     defense::shield_fraction(world, units, building)
                 }
                 _ => {
-                    let sampled = kind.sample(
-                        world,
-                        units,
-                        building,
-                        block,
-                        bundle,
-                        delta,
-                        environment_attributes,
-                    );
+                    let sampled = kind.sample(logic, building, block, bundle, icons);
                     bar.name = sampled.name;
                     bar.color = sampled.color;
                     bar.blink_color = sampled.blink_color;
@@ -420,7 +437,7 @@ impl BuildingBars {
                     18.0 * scale,
                 ),
                 fraction,
-                delta,
+                logic.time.delta,
                 1.0,
                 scale,
                 top_width,

@@ -7,6 +7,7 @@ mod entity_schema;
 pub mod entity_sync;
 pub mod json_io;
 pub mod json_reader;
+pub(crate) mod json_value;
 pub mod map_io;
 pub mod network_io;
 pub mod player_serialization;

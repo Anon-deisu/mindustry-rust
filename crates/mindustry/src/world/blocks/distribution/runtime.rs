@@ -249,6 +249,7 @@ pub struct LogisticsRuntime {
     pub power_events: Vec<PowerEvent>,
     pub pending_power_autolinks: BTreeSet<TilePosition>,
     pub allow_core_unloaders: bool,
+    pub(crate) free_container_stats: Vec<crate::world::blocks::storage::unloader::FreeContainerStat>,
     /// Control.lastDamagedCore is the original receiver, even if its tile is recaptured.
     pub last_damaged_core: Option<crate::world::BuildingRef>,
     /// CoreBlock.itemTaken requires the campaign SectorInfo service; its
@@ -836,56 +837,17 @@ impl World {
     /// Membership cleanup after Core's source onRemoved already ran with GameState.
     pub fn logistics_removed_after_core(
         &mut self,
-        reference: &crate::world::BuildingRef,
-    ) -> Option<LogisticsState> {
-        let building = self
-            .buildings
-            .values()
-            .find(|building| building.object_ref() == *reference)
-            .unwrap();
-        let position = building.tile;
-        if let Some(power) = building.power.as_ref() {
-            let id = power.graph;
-            let mut graph = self.logistics.graphs.remove(&id).unwrap();
-            for branch in graph.remove(self, reference, 1.0) {
-                self.logistics.graphs.insert(branch.id(), branch);
-            }
-            self.logistics.retired_graphs.insert(id, graph);
-        }
-        self.finish_logistics_removed(position, reference)
-    }
-
-    /// The graph view borrows the original detached body; no tile entry is made.
-    pub fn logistics_removed_detached_after_core(
-        &mut self,
-        building: &mut Building,
-    ) -> Option<LogisticsState> {
-        let position = building.tile;
-        if let Some(power) = building.power.as_ref() {
-            let id = power.graph;
-            let mut graph = self.logistics.graphs.remove(&id).unwrap();
-            let reference = building.object_ref();
-            let branches = graph.remove(
-                &mut DetachedPowerWorld {
-                    world: self,
-                    building,
-                },
-                &reference,
-                1.0,
-            );
-            for branch in branches {
-                self.logistics.graphs.insert(branch.id(), branch);
-            }
-            self.logistics.retired_graphs.insert(id, graph);
-        }
-        self.finish_logistics_removed(position, &building.reference)
-    }
-
-    fn finish_logistics_removed(
-        &mut self,
         position: TilePosition,
         reference: &crate::world::BuildingRef,
+        access: &mut UnitCombatAccess<'_>,
+        game: &crate::game::GameState,
+        delta: f32,
+        detached_unit: Option<&mut crate::entities::Unit>,
+        detached_building: Option<&mut Building>,
     ) -> Option<LogisticsState> {
+        self.remove_power_graph_ref(
+            reference, access, game, delta, detached_unit, detached_building,
+        );
         let removed_state = self.logistics.states.remove_ref(reference);
         self.logistics.power_production.remove(&position);
         self.logistics.pending_power_autolinks.remove(&position);
@@ -913,28 +875,34 @@ impl World {
     ) {
         use super::state_refs;
         use crate::world::blocks::defense::block_unit_world::resolve_building;
-        state_refs::with_build_state(self, access, receiver, None, None, |building, state| {
-            building.no_sleep();
-            let LogisticsState::Unloader(state) = state.unwrap() else {
-                unreachable!("UnloaderBuild owns its original subtype state");
-            };
-            state.possible_blocks.clear();
-        });
+        let previous =
+            state_refs::with_build_state(self, access, receiver, None, None, |building, state| {
+                building.no_sleep();
+                let LogisticsState::Unloader(state) = state.unwrap() else {
+                    unreachable!("UnloaderBuild owns its original subtype state");
+                };
+                std::mem::take(&mut state.possible_blocks)
+            });
         let building = resolve_building(self, access, receiver, None, None);
         let definition = self.logistics.definitions[&building.block.object_id()].clone();
         let definition_body = definition.borrow();
         let LogisticsBlock::Unloader(config) = &*definition_body else {
             unreachable!("UnloaderBuild belongs to Unloader");
         };
-        let candidates =
+        let mut candidates =
             UnloaderBuild::proximity_candidates(config, self, access, frame, receiver, None, None);
         drop(definition_body);
+        crate::world::blocks::storage::unloader::FreeContainerStat::recycle(
+            &mut self.logistics.free_container_stats,
+            previous,
+            &mut candidates,
+        );
         let LogisticsState::Unloader(state) =
             state_refs::state_mut(self, access, receiver, None, None).unwrap()
         else {
             unreachable!("UnloaderBuild owns its original subtype state");
         };
-        state.possible_blocks.extend(candidates);
+        state.possible_blocks = candidates;
     }
     pub fn building_proximity_updated_ref_dispatch(
         &mut self,
@@ -1046,7 +1014,7 @@ impl World {
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
-        self.update_power_graphs_ref(delta, access);
+        self.update_power_graphs_ref(delta, access, frame.state);
         self.update_logistics_buildings(delta, combat, access, frame)
     }
 
@@ -1090,6 +1058,22 @@ impl World {
             return Ok(());
         }
         let receiver = b.object_ref();
+        self.update_logistics_tile_ref(receiver, delta, combat, access, frame)
+    }
+
+    /// Building.updatePayload calls updateTile even if the carried building
+    /// was sleeping when picked up. Both paths use its original subtype state.
+    pub(crate) fn update_logistics_tile_ref(
+        &mut self,
+        receiver: crate::world::BuildingRef,
+        delta: f32,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> io::Result<()> {
+        let b = self.resolve_building_ref(access.world, &receiver, None);
+        let id = b.block.clone();
+        let position = b.tile;
         let definition = self.logistics.definitions[&id.object_id()].clone();
         let kind = definition.borrow().kind();
         match kind {
@@ -1293,8 +1277,8 @@ impl World {
                 return self.update_thermal_generator_ref(combat, access, frame, &receiver, delta);
             }
             LogisticsBlockKind::LandingPad => {
-                return crate::world::blocks::campaign::landing_runtime::update(
-                    self, combat, access, frame, position, delta,
+                return crate::world::blocks::campaign::landing_runtime::update_ref(
+                    self, combat, access, frame, receiver, delta,
                 );
             }
             LogisticsBlockKind::ConsumeGenerator | LogisticsBlockKind::HeaterGenerator => {
@@ -1303,8 +1287,8 @@ impl World {
                 );
             }
             LogisticsBlockKind::MassDriver => {
-                return super::mass_driver_runtime::update(
-                    self, combat, access, frame, position, delta,
+                return super::mass_driver_runtime::update_ref(
+                    self, combat, access, frame, receiver, delta,
                 );
             }
             LogisticsBlockKind::NuclearReactor => {
@@ -1322,18 +1306,32 @@ impl World {
                     self, combat, access, frame, position, delta,
                 );
             }
-            LogisticsBlockKind::LaunchPad => self.update_launch_pad(position, delta, frame),
+            LogisticsBlockKind::LaunchPad => {
+                crate::world::building_ref::with_building_ref(
+                    self,
+                    access.world,
+                    &receiver,
+                    |target, world, _| world.update_launch_pad_target(target, delta, frame),
+                );
+            }
             LogisticsBlockKind::Accelerator => {
                 let config = definition.borrow();
                 let LogisticsBlock::Accelerator(config) = &*config else {
                     unreachable!()
                 };
-                let LogisticsState::Accelerator(state) =
-                    self.logistics.states.get_ref_mut(&receiver).unwrap()
-                else {
-                    unreachable!()
-                };
-                state.update(config, &self.buildings[&receiver.id()], delta);
+                super::state_refs::with_build_state(
+                    self,
+                    access,
+                    &receiver,
+                    None,
+                    None,
+                    |building, state| {
+                        let LogisticsState::Accelerator(state) = state.unwrap() else {
+                            unreachable!()
+                        };
+                        state.update(config, building, delta);
+                    },
+                );
             }
             LogisticsBlockKind::Core => {
                 let LogisticsState::Core(state) =
@@ -1821,107 +1819,7 @@ pub(crate) fn power_production_of(world: &World, building: &Building) -> f32 {
 }
 
 pub(crate) fn requested_power_of(world: &World, building: &Building) -> f32 {
-    if let Some(demand) = ProductionRuntime::requested_power(world, building, || {
-        world_power_payload(world, &building.reference)
-    }) {
-        return demand;
-    }
-    if matches!(
-        world
-            .defense
-            .blocks
-            .get(&building.block.object_id())
-            .map(Definition::borrow)
-            .as_deref(),
-        Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(_))
-    ) {
-        let state = world_power_payload(world, &building.reference)
-            .and_then(|p| p.defense.as_ref())
-            .and_then(|p| p.defense.as_ref())
-            .or_else(|| world.defense.states.get(&building.id))
-            .unwrap();
-        let crate::world::blocks::defense::runtime::DefenseState::RepairTurret(state) = state
-        else {
-            unreachable!()
-        };
-        let power = world
-            .resolve_block(&building.block)
-            .cons_power
-            .as_ref()
-            .unwrap()
-            .power();
-        return power.requested_power(building, power.repair_demand(building, state));
-    }
-    if matches!(
-        world
-            .defense
-            .blocks
-            .get(&building.block.object_id())
-            .map(Definition::borrow)
-            .as_deref(),
-        Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(_))
-    ) {
-        let state = world_power_payload(world, &building.reference)
-            .and_then(|p| p.defense.as_ref())
-            .and_then(|p| p.defense.as_ref())
-            .or_else(|| world.defense.states.get(&building.id))
-            .unwrap();
-        let crate::world::blocks::defense::runtime::DefenseState::RepairTower(state) = state else {
-            unreachable!()
-        };
-        return world
-            .resolve_block(&building.block)
-            .cons_power
-            .as_ref()
-            .unwrap()
-            .power()
-            .requested_power(building, state.should_consume());
-    }
-
-    if world
-        .cargo
-        .definitions
-        .contains_key(&building.block.object_id())
-    {
-        let body = world.cargo.state_ref(&building.reference);
-        return world
-            .resolve_block(&building.block)
-            .cons_power
-            .as_ref()
-            .unwrap()
-            .power()
-            .requested_power(building, body.borrow().should_consume(building));
-    }
-    if world
-        .payloads
-        .definitions
-        .contains_key(&building.block.object_id())
-    {
-        if let Some(requested) = world.payloads.payload_requested_power(
-            building,
-            world_power_payload_state(world, building),
-            &world.blocks,
-        ) {
-            return requested;
-        }
-    }
-    let should_consume = match (
-        world.logistics.definition(&building.block).as_deref(),
-        world_power_logistics(world, &building.reference),
-    ) {
-        (Some(LogisticsBlock::LaunchPad(config)), Some(LogisticsState::LaunchPad(state))) => {
-            state.should_consume(config)
-        }
-        (_, Some(state)) => state.should_consume(building),
-        _ => building.should_consume(),
-    };
-    world
-        .resolve_block(&building.block)
-        .cons_power
-        .as_ref()
-        .unwrap()
-        .power()
-        .requested_power(building, should_consume)
+    crate::world::blocks::power::demand::requested_power(world, building, None)
 }
 
 pub(crate) fn power_connections_of(
@@ -1966,46 +1864,4 @@ pub(crate) fn power_connections_of(
         }
     }
     result
-}
-
-struct DetachedPowerWorld<'a> {
-    world: &'a mut World,
-    building: &'a mut Building,
-}
-impl PowerWorld for DetachedPowerWorld<'_> {
-    fn building(&self, reference: &crate::world::BuildingRef) -> &Building {
-        if *reference == self.building.reference {
-            self.building
-        } else {
-            world_power_building(self.world, reference)
-        }
-    }
-    fn building_mut(&mut self, reference: &crate::world::BuildingRef) -> &mut Building {
-        if *reference == self.building.reference {
-            self.building
-        } else {
-            world_power_building_mut(self.world, reference)
-        }
-    }
-    fn block(&self, reference: &crate::ctype::ContentRef) -> &Block {
-        self.world.resolve_block(reference)
-    }
-    fn power_production(&self, reference: &crate::world::BuildingRef) -> f32 {
-        power_production_of(self.world, self.building(reference))
-    }
-    fn requested_power(&self, reference: &crate::world::BuildingRef) -> f32 {
-        requested_power_of(self.world, self.building(reference))
-    }
-    fn cheating(&self, reference: &crate::world::BuildingRef) -> bool {
-        self.world
-            .logistics
-            .cheating_teams
-            .contains(&self.building(reference).team)
-    }
-    fn power_connections(
-        &self,
-        reference: &crate::world::BuildingRef,
-    ) -> Vec<crate::world::BuildingRef> {
-        power_connections_of(self.world, self.building(reference), Some(self.building))
-    }
 }

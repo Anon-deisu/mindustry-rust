@@ -16,7 +16,7 @@ use mindustry::{
     core::Logic,
     ctype::{ContentType, UnlockableContent},
     entities::abilities::Ability,
-    game::{Schematic, SchematicHandle},
+    game::{Schematic, SchematicHandle, event_type::Trigger},
     graphics::{
         Layer, Pal,
         draw::{BlendMode, DrawCommand, DrawList, Primitive, TextureRegion},
@@ -82,7 +82,7 @@ impl Application {
             .set_world_size(self.logic.world.width(), self.logic.world.height());
     }
 
-    fn refresh_native_content_cursor(&self) {
+    pub(super) fn native_content_hand_cursor(&self) -> bool {
         let visibility = super::visibility(&self.logic);
         let context = mindustry::ui::dialogs::database_context::DatabaseContext {
             logic: &self.logic,
@@ -92,22 +92,13 @@ impl Application {
             visibility: &visibility,
             advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
         };
-        let hand_cursor = if self.ui.mod_content.shown {
+        if self.ui.mod_content.shown {
             self.ui.mod_content.hand_cursor()
         } else {
             self.ui
                 .database
                 .hand_cursor_at(&context, self.input.pointer)
-        };
-        self.native
-            .as_ref()
-            .unwrap()
-            .window
-            .set_cursor(if hand_cursor {
-                winit::window::CursorIcon::Pointer
-            } else {
-                winit::window::CursorIcon::Default
-            });
+        }
     }
 
     pub(super) fn input_context_ui(&mut self, event: UiInput) -> io::Result<Option<ContextInput>> {
@@ -145,15 +136,6 @@ impl Application {
             if !self.ui.effects.shown {
                 self.ui.effects_statement = None;
             }
-            self.native
-                .as_ref()
-                .unwrap()
-                .window
-                .set_cursor(if self.ui.effects.hand_cursor() {
-                    winit::window::CursorIcon::Pointer
-                } else {
-                    winit::window::CursorIcon::Default
-                });
             return Ok(Some((Vec::new(), Vec::new())));
         }
         if self.ui_actions.map_processors.icon_select.shown {
@@ -218,9 +200,12 @@ impl Application {
             || self.ui.save_dialog.shown
         {
             let content_was_shown = self.ui.content_info.shown;
-            let result = self
-                .ui
-                .input_game_with_saves(event, &mut self.logic, &self.saves);
+            let result = self.ui.input_game_with_saves(
+                event,
+                &mut self.logic,
+                &self.saves,
+                self.native.as_ref().unwrap().renderer.font_metrics(),
+            )?;
             if content_was_shown
                 && !self.ui.content_info.shown
                 && (self.ui.database.shown || self.ui.mod_content.shown)
@@ -232,9 +217,24 @@ impl Application {
                 } else {
                     self.ui.database.resume_pointer(self.input.pointer);
                 }
-                self.refresh_native_content_cursor();
             }
             return Ok(Some(result));
+        }
+        if self.ui.host.shown {
+            let actions = self.ui.host.input_with_metrics(
+                event,
+                &self.ui.bundle,
+                self.native.as_ref().unwrap().renderer.font_metrics(),
+            )?;
+            return Ok(Some((actions, Vec::new())));
+        }
+        if self.ui.join.shown {
+            let actions = self.ui.join.input_with_metrics(
+                event,
+                &self.ui.bundle,
+                self.native.as_ref().unwrap().renderer.font_metrics(),
+            )?;
+            return Ok(Some((actions, Vec::new())));
         }
         if self.ui.settings.shown {
             return Ok(Some((
@@ -245,7 +245,6 @@ impl Application {
         }
         if self.ui.mod_content.shown {
             let actions = self.ui.mod_content.input(event);
-            self.refresh_native_content_cursor();
             return Ok(Some((actions, Vec::new())));
         }
         if self.ui.database.shown {
@@ -266,7 +265,6 @@ impl Application {
                 renderer.content_icons(),
                 self.input.pressed(mindustry::input::Key::ShiftLeft),
             )?;
-            self.refresh_native_content_cursor();
             return Ok(Some((actions, Vec::new())));
         }
         if self.ui.mod_browser.shown {
@@ -285,6 +283,14 @@ impl Application {
                     command => UiAction::ModBrowserCommand(command),
                 })
                 .collect();
+            return Ok(Some((actions, Vec::new())));
+        }
+        if self.ui.mods.shown {
+            let actions = self.ui.mods.input_with_metrics(
+                event,
+                &self.ui.bundle,
+                self.native.as_ref().unwrap().renderer.font_metrics(),
+            )?;
             return Ok(Some((actions, Vec::new())));
         }
         if self.ui.restart.shown {
@@ -333,8 +339,8 @@ impl Application {
                     &mut self.planets,
                     &self.sector_presets,
                     &self.tech_tree,
-                    &self.saves,
-                ),
+                    self.native.as_ref().unwrap().renderer.font_metrics(),
+                )?,
                 Vec::new(),
             )));
         }
@@ -516,13 +522,15 @@ impl Application {
                     .collect();
                 return Ok(Some((actions, Vec::new())));
             }
-            if self.ui.editor.map_load.import_shown {
-                use mindustry::editor::map_load_dialog::MapImportChoice;
-                let commands = self.ui.editor.map_load.input_import(event).map(|choice| {
+            if self.ui.editor.map_load.chooser_shown {
+                use mindustry::{editor::map_load_dialog::MapFileChoice, ui::dialogs::map_editor_dialog::EditorCommand};
+                let commands = self.ui.editor.map_load.input_chooser(event).map(|choice| {
                     UiAction::EditorCommand(match choice {
-                        MapImportChoice::Map => mindustry::ui::dialogs::map_editor_dialog::EditorCommand::ImportMap,
-                        MapImportChoice::File => mindustry::ui::dialogs::map_editor_dialog::EditorCommand::ImportFile,
-                        MapImportChoice::Image => mindustry::ui::dialogs::map_editor_dialog::EditorCommand::ImportImage,
+                        MapFileChoice::ImportMap => EditorCommand::ImportMap,
+                        MapFileChoice::ImportFile => EditorCommand::ImportFile,
+                        MapFileChoice::ImportImage => EditorCommand::ImportImage,
+                        MapFileChoice::ExportMap => EditorCommand::ExportMap,
+                        MapFileChoice::ExportImage => EditorCommand::ExportImage,
                     })
                 }).into_iter().collect();
                 return Ok(Some((commands, Vec::new())));
@@ -594,7 +602,7 @@ impl Application {
             let renderer = &self.native.as_ref().unwrap().renderer;
             if let Some(actions) = self.ui.input_editor_selection(
                 &event,
-                &self.logic.world,
+                &mut self.logic.world,
                 renderer.font_metrics(),
                 renderer,
             )? {
@@ -625,12 +633,16 @@ impl Application {
                 Vec::new(),
             )));
         }
+        if let Some(actions) = self.input_editor_blocks(event)? {
+            return Ok(Some((actions, Vec::new())));
+        }
         Ok(None)
     }
 
     /// Returns true only when the planet scene has already been presented. The
     /// caller then swaps without running the world renderer's clearing pass.
     pub(super) fn draw_context_ui(&mut self, delta_ticks: f32) -> Result<bool, Box<dyn Error>> {
+        self.draw_list.cursor.begin(self.ui.tooltips.mouse_over_scene().then_some(self.input.pointer));
         // UI.draw establishes the screen-space batch after world/effect rendering.
         // Already submitted world commands retain their own transform and blend.
         self.draw_list.reset();
@@ -639,6 +651,19 @@ impl Application {
         self.draw_list.blend = BlendMode::Normal;
         self.draw_list.text_integer_positions = true;
         self.draw_list.text_markup = true;
+        if self.ui.planet_dialog.shown {
+            self.draw_list.commands.clear();
+            self.draw_list.lights.clear();
+        }
+        self.draw_list.z = Layer::MAX + 1.0;
+        let size = self.native.as_ref().unwrap().window.inner_size();
+        let screen = mindustry::graphics::Viewport {
+            x: size.width as f32 * 0.5,
+            y: size.height as f32 * 0.5,
+            width: size.width as f32,
+            height: size.height as f32,
+        };
+        self.fire_render_trigger(Trigger::UiDrawBegin, screen)?;
         let clipboard = if self.ui.schematics.shown
             || self.ui.logic_dialog.shown
             || self.ui.editor.locales.active()
@@ -652,6 +677,11 @@ impl Application {
         };
         if self.ui.logic_dialog.shown {
             self.ui.logic_dialog.clipboard_available = clipboard.is_some();
+            if let Some(audio) = &self.audio {
+                self.ui.logic_dialog.canvas.update_sound_preview(|id| {
+                    audio.logic_preview_active(id)
+                });
+            }
         }
         if self.ui.editor.locales.active() {
             self.ui.editor.locales.clipboard_available = clipboard.is_some();
@@ -692,11 +722,8 @@ impl Application {
             HashMap::new()
         };
         let scene = self.prepare_campaign_scene(delta_ticks);
-        if scene.is_some() {
-            self.draw_list.commands.clear();
-            self.draw_list.lights.clear();
-        } else {
-            self.draw_game_ui();
+        if scene.is_none() {
+            self.draw_game_ui(delta_ticks);
             self.draw_native_minimap()?;
         }
         self.sync_native_tooltips();
@@ -749,14 +776,28 @@ impl Application {
                 result
             });
         let high_score = self.campaign_high_score();
-        let native = self.native.as_mut().unwrap();
-        self.ui.prepare(native.renderer.font_metrics());
+        let renderer = &self.native.as_ref().unwrap().renderer;
+        self.ui.prepare(renderer.font_metrics(), renderer);
         self.draw_list.z = Layer::MAX + 1.0;
         self.draw_list.reset();
         if scene.is_none() {
-            self.ui
-                .menu
-                .draw(&mut self.draw_list, &self.ui.bundle, &self.ui.styles);
+            self.ui.draw_menu(&mut self.draw_list, renderer.font_metrics(), renderer);
+            if self.ui.menu.platform.mobile && self.ui.menu.visible && !self.logic.state.is_game() {
+                self.draw_native_mobile_ui();
+            }
+        }
+        let native = self.native.as_mut().unwrap();
+        for dialog in [&mut self.ui.editor.generate, &mut self.ui.editor.info_generate] {
+            use mindustry::ui::dialogs::map_generate_dialog::PreviewUpdate;
+            match dialog.take_preview_update(&self.logic.world) {
+                Some(PreviewUpdate::Upload(name, image)) => {
+                    native.renderer.register_nearest_rgba(
+                        name, image.width, image.height, &image.pixels,
+                    )?;
+                }
+                Some(PreviewUpdate::Dispose(name)) => native.renderer.remove_generated_texture(name),
+                None => {}
+            }
         }
         self.ui.draw_editor_maps(
             &mut self.draw_list,
@@ -764,7 +805,7 @@ impl Application {
             &native.renderer,
         );
         if self.ui.editor.shown {
-            let active = self.ui.editor_selection_active();
+            let active = self.ui.editor_selection_active() && !self.ui.menu.console_shown;
             self.ui.editor.act_map_view(&self.input, &self.bindings, delta_ticks, active);
             self.ui.editor.renderer.frame_id = self.frames;
             self.ui.editor.renderer.fog = self.logic.state.rules.fog;
@@ -846,6 +887,7 @@ impl Application {
                 &self.logic.world,
                 &self.ui.bundle,
                 &self.ui.styles,
+                native.renderer.font_metrics(),
             );
         }
         if self.ui.editor.sector_generate.shown {
@@ -934,6 +976,11 @@ impl Application {
                 native.renderer.content_icons(),
             );
         }
+        self.ui.draw_paused(
+            &mut self.draw_list,
+            native.renderer.font_metrics(),
+            &native.renderer,
+        );
         self.ui.draw_campaign(
             &mut self.draw_list,
             &self.logic,
@@ -1084,6 +1131,8 @@ impl Application {
         self.ui.draw_saves(
             &mut self.draw_list,
             &self.saves,
+            native.renderer.font_metrics(),
+            &native.renderer,
             |slot| previews.get(&slot.id).cloned(),
             |timestamp| dates[&timestamp].clone(),
         );
@@ -1106,6 +1155,11 @@ impl Application {
         );
         self.ui
             .draw_text_dialogs(&mut self.draw_list, native.renderer.font_metrics());
+        if self.ui.hud.editor_blocks.color_picker.shown {
+            self.ui.hud.editor_blocks.color_picker.draw(
+                &mut self.draw_list, &self.ui.bundle, &self.ui.styles,
+            );
+        }
         self.ui
             .draw_chat(&mut self.draw_list, native.renderer.font_metrics());
         self.ui.draw_menus(
@@ -1130,6 +1184,7 @@ impl Application {
                     bundle: &self.ui.bundle,
                 },
                 registry: &self.content,
+                icons: native.renderer.content_icons(),
                 metrics: native.renderer.font_metrics(),
                 glyph_size: &|icon| {
                     native
@@ -1183,7 +1238,7 @@ impl Application {
         for request in preview_submissions.into_iter().rev() {
             let region = native
                 .renderer
-                .schematic_preview(&request.schematic, &self.logic.world);
+                .schematic_preview(&request.schematic, &self.logic.world, &self.logic.units);
             let fit =
                 (request.bounds.width / region.width).min(request.bounds.height / region.height);
             let size = [
@@ -1213,6 +1268,15 @@ impl Application {
                 },
             );
         }
+        mindustry::ui::fragments::performance_fragment::PerformanceFragment::draw(
+            &mut self.draw_list,
+            &mut self.logic.perf,
+            &self.ui,
+            native.renderer.font_metrics(),
+            size.height as f32,
+            native.window.scale_factor() as f32 * self.ui_scale,
+            self.input.pointer,
+        );
         // User-requested OS process overlay is screen-space in both world and
         // planet presentation paths, with no dependency on simulation updates.
         let performance_size = native.window.inner_size();
@@ -1226,22 +1290,19 @@ impl Application {
             native.window.scale_factor() as f32 * self.ui_scale,
             self.ui.bundle.locale(),
         );
-        if let Some(scene) = scene {
-            native
-                .renderer
-                .sync_planet_meshes(&mut self.planet_renderer)?;
-            native
-                .renderer
-                .render_planet_scene(&self.planet_renderer, &scene)?;
-            native.renderer.render_planet_projections(&scene)?;
-            let size = native.window.inner_size();
-            native
+        if let Some(scene) = &scene {
+            self.render_universe(scene, None)?;
+            self.native.as_mut().unwrap().renderer.render_planet_projections(scene)?;
+        }
+        self.fire_render_trigger(Trigger::UiDrawEnd, screen)?;
+        if scene.is_some() {
+            self.native
+                .as_mut()
+                .unwrap()
                 .renderer
                 .draw_planet_overlay(&mut self.draw_list, size.width, size.height)?;
-            Ok(true)
-        } else {
-            Ok(false)
         }
+        Ok(scene.is_some())
     }
 
     pub(super) fn run_native_app_tasks(&mut self) -> std::io::Result<()> {
@@ -1277,7 +1338,7 @@ impl Application {
             },
         );
         if let Some(text) = announcement {
-            self.ui.show_info_fade(text);
+            self.ui.announcements.announce(text, 2.0);
         }
         let size = self.native.as_ref().unwrap().window.inner_size();
         let mut scene = self.planet_renderer.scene(
@@ -1291,8 +1352,10 @@ impl Application {
         let planet = &self.planets.all[self.ui.planet_dialog.state.planet as usize];
         let [x, y] = self.input.pointer;
         self.planet_renderer.update_mouse(&mut scene, planet, x, y);
+        self.ui.planet_dialog.set_camera(&scene.camera);
         if planet.has_grid() {
             let covered = self.ui.research_dialog.shown
+                || self.ui.planet_dialog.popup_shown()
                 || self.ui.planet_dialog.loadouts.shown
                 || self.ui.planet_dialog.campaign_rules.shown
                 || self.ui.content_info.shown
@@ -1311,9 +1374,6 @@ impl Application {
             } else {
                 PlanetRenderer::pick_sector(&scene, planet, x, y)
             });
-        } else if !planet.is_landable() {
-            self.ui.planet_dialog.set_hovered(None);
-            self.ui.planet_dialog.selected = None;
         }
         let view = CampaignView {
             logic: &self.logic,
@@ -1325,14 +1385,11 @@ impl Application {
         self.ui
             .planet_dialog
             .add_overlays(&mut scene, &view, self.logic.time.global_time);
+        let renderer = &self.native.as_ref().unwrap().renderer;
         self.ui
             .planet_dialog
-            .populate_projections(&mut scene, &view, |name| {
-                self.native
-                    .as_ref()
-                    .unwrap()
-                    .renderer
-                    .large_icon_region(name)
+            .populate_projections(&mut scene, &view, renderer, |name| {
+                renderer.large_icon_region(name)
             });
         Some(scene)
     }
@@ -1390,13 +1447,12 @@ impl Application {
         result
     }
 
-    fn draw_game_ui(&mut self) {
+    fn draw_game_ui(&mut self, delta_ticks: f32) {
         if !self.logic.state.is_game() {
-            if self.ui.menu.platform.mobile && self.ui.menu.visible {
-                self.draw_native_mobile_ui();
-            }
+            self.desktop_controls = Default::default();
             return;
         }
+        self.draw_desktop_controls(delta_ticks);
         let native_size = self.native.as_ref().unwrap().window.inner_size();
         let cursor =
             self.camera
@@ -1430,6 +1486,18 @@ impl Application {
         self.ui
             .draw_hud(&mut self.draw_list, &self.logic, &objectives, Some(&player));
         self.draw_native_hints();
+        self.draw_editor_blocks();
+        let renderer = &self.native.as_ref().unwrap().renderer;
+        self.ui.hud.draw_core_info(
+            &mut self.draw_list,
+            &self.logic,
+            self.local_player_id,
+            self.ui.settings.settings.get_bool("coreitems"),
+            &self.ui.bundle,
+            renderer.font_metrics(),
+            renderer.content_icons(),
+            mindustry::graphics::draw::RegionSource::region(renderer, "bar-top").width,
+        );
         self.ui
             .hud
             .draw_saving(&mut self.draw_list, &self.ui.bundle, &self.saves);
@@ -1466,6 +1534,8 @@ impl Application {
             &context,
             &self.ui.bundle,
             &self.ui.styles,
+            (!self.ui.menu.platform.mobile).then_some(&self.bindings),
+            renderer.font_metrics(),
         );
         self.ui.placement.draw_building_hover(
             &mut self.draw_list,

@@ -76,6 +76,14 @@ impl CampaignView<'_> {
     pub fn sector(&self, key: SectorId) -> &Sector {
         &self.planets.all[key.planet as usize].sectors[key.id as usize]
     }
+    /// UnlockableContent.unlocked: the planet dialog includes local unlocks even as a client.
+    pub fn unlocked_local(&self, content: &ContentValue) -> bool {
+        self.content(content).unlocked_rules(
+            self.logic.network_client,
+            &self.logic.state.rules.researched,
+        )
+    }
+    /// UnlockableContent.unlockedHost: research costs and objectives follow the host.
     pub fn unlocked(&self, content: &ContentValue) -> bool {
         self.content(content).unlocked_now_host_rules(
             true,

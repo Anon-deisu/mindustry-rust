@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/comp/UnitComp.java
+// Source: core/src/mindustry/entities/comp/HitboxComp.java
 // Source: core/src/mindustry/entities/comp/WeaponsComp.java
 // Source: core/src/mindustry/entities/comp/ItemsComp.java
 // Source: core/src/mindustry/entities/comp/TankComp.java
@@ -39,6 +40,7 @@ pub enum UnitEvent {
     },
     Drowned(EntityId),
     Unloaded(EntityId),
+    StatusUnlocked(crate::ctype::ContentValue),
     StatusRemoved {
         unit: EntityId,
         effect: ContentId,
@@ -57,7 +59,7 @@ pub enum UnitEvent {
         volume: f32,
         pitch: f32,
     },
-    Trigger(String),
+    Trigger(crate::game::event_type::Trigger),
     Pickup {
         carrier: EntityId,
         unit: EntityId,
@@ -133,7 +135,6 @@ pub struct Unit {
     pub last_active_plan: Option<crate::entities::units::BuildPlanRef>,
     pub last_build_size: i32,
     pub build_alpha: f32,
-    pub builder_events: Vec<super::builder_comp::BuilderEvent>,
     pub added: bool,
     pub pending_destroy: bool,
     pub spawned_by_core: bool,
@@ -152,7 +153,8 @@ pub struct Unit {
     pub stack: ItemStack,
     pub item_time: f32,
     pub payloads: Vec<Payload>,
-    pub payload_power: Option<crate::world::blocks::power::PowerGraph>,
+    /// PayloadComp.payloadPower refers to the same graph as each PowerModule.
+    pub payload_power: Option<i32>,
     pub statuses: Vec<StatusEntry>,
     pub applied: HashSet<ContentId>,
     pub speed_multiplier: f32,
@@ -176,9 +178,9 @@ pub struct Unit {
     pub tether_building: Option<crate::world::BuildingRef>,
     pub time: f32,
     pub lifetime: f32,
-    pub parent_segment: Option<EntityId>,
-    pub child_segment: Option<EntityId>,
-    pub head_segment: Option<EntityId>,
+    pub parent_segment: Option<crate::entities::UnitRef>,
+    pub child_segment: Option<crate::entities::UnitRef>,
+    pub head_segment: Option<crate::entities::UnitRef>,
     pub segment_index: i32,
     pub legs: Option<super::legs_comp::LegsComp>,
     pub crawl: Option<super::crawl_comp::CrawlComp>,
@@ -292,7 +294,6 @@ impl Unit {
             last_active_plan: None,
             last_build_size: 0,
             build_alpha: 0.0,
-            builder_events: Vec::new(),
             added: false,
             pending_destroy: false,
             spawned_by_core: false,
@@ -429,7 +430,6 @@ impl Unit {
             last_active_plan: None,
             last_build_size: 0,
             build_alpha: 0.0,
-            builder_events: Vec::new(),
             added: false,
             pending_destroy: false,
             spawned_by_core: false,
@@ -558,6 +558,9 @@ impl Unit {
     /// UnitComp.afterRead type-derived state; controller restoration is owned by AiRuntime.
     pub fn after_read(&mut self, def: &UnitType) {
         self.plans.after_read();
+        self.hitbox.update_last_position(self.x, self.y);
+        self.delta_x = self.hitbox.delta_x;
+        self.delta_y = self.hitbox.delta_y;
         self.set_type(def);
     }
     pub fn is_valid(&self) -> bool {
@@ -679,8 +682,9 @@ impl Unit {
             delta,
         );
         if event {
-            self.events
-                .push(UnitEvent::Trigger("unitCommandBoost".into()));
+            self.events.push(UnitEvent::Trigger(
+                crate::game::event_type::Trigger::UnitCommandBoost,
+            ));
         }
     }
     pub fn physic_size(&self) -> f32 {
@@ -875,20 +879,21 @@ impl Unit {
         self.x += Mathf::sin(phase / 25.0) * 0.05 * delta * self.elevation;
         self.y += Mathf::cos(phase / 25.0) * 0.05 * delta * self.elevation;
     }
-    pub fn pref_rotation(&self, def: &UnitType, world: &crate::core::World) -> f32 {
-        if def.rotate_to_building {
-            if let Some(plan) = self.build_plan() {
-                return Angles::angle(plan.draw_x(world) - self.x, plan.draw_y(world) - self.y);
-            }
+    pub fn pref_rotation(
+        &self,
+        def: &UnitType,
+        world: &crate::core::World,
+        state: &crate::game::GameState,
+    ) -> f32 {
+        if def.rotate_to_building
+            && self.actively_building(def, world, &state.rules, state.is_editor())
+            && let Some(plan) = self.build_plan()
+        {
+            return Angles::angle(plan.draw_x(world) - self.x, plan.draw_y(world) - self.y);
         }
-        self.pref_rotation_without_building(def)
-    }
-    pub(crate) fn pref_rotation_without_building(&self, def: &UnitType) -> f32 {
-        if let Some(tile) = self.mine_tile {
-            return Angles::angle(
-                ((tile >> 16) as i16) as f32 * 8.0 - self.x,
-                (tile as i16) as f32 * 8.0 - self.y,
-            );
+        if let Some(tile) = self.mine_tile.and_then(|pos| world.tile_at(pos)) {
+            let block = world.resolve_block(&tile.block);
+            return Angles::angle(tile.drawx(block) - self.x, tile.drawy(block) - self.y);
         }
         if self.moving() && def.omni_movement {
             return self.vel.angle();

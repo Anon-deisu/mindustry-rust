@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/world/blocks/logic/LogicDisplay.java
-use crate::arc::math::{Angles, Mat};
-use crate::graphics::draw::{DrawList, Primitive};
+use crate::arc::math::{Angles, Mat, Mathf};
+use crate::graphics::draw::DrawList;
 use crate::{
     arc::graphics::Color,
     logic::{LExecutor, LogicAccess},
@@ -205,45 +205,76 @@ impl LogicDisplayBuild {
                     1.0,
                 ))),
                 1 => {
+                    // Color.toFloatBits packs signed components before the
+                    // SpriteBatch vertex shader expands its 0..254 alpha.
+                    let abgr = ((p2 << 24) | (p1 << 16) | (y << 8) | x) as u32;
                     self.color = Color::new(
-                        x as f32 / 255.0,
-                        y as f32 / 255.0,
-                        p1 as f32 / 255.0,
-                        p2 as f32 / 255.0,
+                        (abgr & 255) as f32 / 255.0,
+                        ((abgr >> 8) & 255) as f32 / 255.0,
+                        ((abgr >> 16) & 255) as f32 / 255.0,
+                        ((abgr >> 24) & 254) as f32 / 254.0,
                     )
                 }
                 3 => self.stroke = x as f32,
-                4 => list.line([x as f32, y as f32], [p1 as f32, p2 as f32]),
+                4 => {
+                    let (x, y, x2, y2) = (x as f32, y as f32, p1 as f32, p2 as f32);
+                    let length = Mathf::len(x2 - x, y2 - y);
+                    let half = self.stroke / 2.0;
+                    let dx = (x2 - x) / length * half;
+                    let dy = (y2 - y) / length * half;
+                    list.quad([
+                        [x - dx - dy, y - dy + dx],
+                        [x - dx + dy, y - dy - dx],
+                        [x2 + dx + dy, y2 + dy - dx],
+                        [x2 + dx - dy, y2 + dy + dx],
+                    ]);
+                }
                 5 => list.rect(x as f32, y as f32, p1 as f32, p2 as f32),
-                6 => list.push(Primitive::Polyline {
-                    points: vec![
-                        [x as f32, y as f32],
-                        [(x + p1) as f32, y as f32],
-                        [(x + p1) as f32, (y + p2) as f32],
-                        [x as f32, (y + p2) as f32],
-                    ],
-                    stroke: self.stroke,
-                    closed: true,
-                }),
+                6 => {
+                    let (x, y, w, h) = (x as f32, y as f32, p1 as f32, p2 as f32);
+                    list.rect(x, y, w, self.stroke);
+                    list.rect(x, y + h, w, -self.stroke);
+                    list.rect(x + w, y, -self.stroke, h);
+                    list.rect(x, y, self.stroke, h);
+                }
                 7 | 8 => {
                     let sides = p1.min(definition.max_sides);
                     let step = 360.0 / sides as f32;
-                    let points = (0..sides)
-                        .map(|i| {
-                            [
-                                x as f32 + Angles::trnsx(step * i as f32 + p3 as f32, p2 as f32),
-                                y as f32 + Angles::trnsy(step * i as f32 + p3 as f32, p2 as f32),
-                            ]
-                        })
-                        .collect();
+                    let radius = p2 as f32;
+                    let point = |angle, radius| {
+                        [
+                            x as f32 + Angles::trnsx(angle, radius),
+                            y as f32 + Angles::trnsy(angle, radius),
+                        ]
+                    };
                     if kind == 7 {
-                        list.push(Primitive::Polygon(points));
+                        let vertex = |i: i32| point(step * i as f32 + p3 as f32, radius);
+                        match sides {
+                            3 => list.triangle([vertex(0), vertex(1), vertex(2)]),
+                            4 => list.quad([vertex(0), vertex(1), vertex(2), vertex(3)]),
+                            _ => {
+                                let center = [x as f32, y as f32];
+                                for i in (0..sides - 1).step_by(2) {
+                                    list.quad([center, vertex(i), vertex(i + 1), vertex(i + 2)]);
+                                }
+                                if sides % 2 != 0 {
+                                    list.triangle([center, vertex(sides - 1), vertex(sides)]);
+                                }
+                            }
+                        }
                     } else {
-                        list.push(Primitive::Polyline {
-                            points,
-                            stroke: self.stroke,
-                            closed: true,
-                        });
+                        let half_step = self.stroke / 2.0 / Mathf::cos_deg(step / 2.0);
+                        let inner = radius - half_step;
+                        let outer = radius + half_step;
+                        for i in 0..sides {
+                            let angle = step * i as f32 + p3 as f32;
+                            list.quad([
+                                point(angle, inner),
+                                point(angle + step, inner),
+                                point(angle + step, outer),
+                                point(angle, outer),
+                            ]);
+                        }
                     }
                 }
                 9 => list.triangle([
@@ -260,7 +291,7 @@ impl LogicDisplayBuild {
                             continue;
                         }
                         DisplayImage::Display(id)
-                    } else if content_type < 18 {
+                    } else if content_type < crate::ctype::ContentType::ALL.len() as i32 {
                         DisplayImage::Content {
                             kind: content_type as u8,
                             id,

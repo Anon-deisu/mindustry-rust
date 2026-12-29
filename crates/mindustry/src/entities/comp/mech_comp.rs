@@ -82,7 +82,7 @@ impl Unit {
             && scaled < self.walk_extension
             && base % 2.0 > 1.0
             && !self.is_flying()
-            && !self.hidden_in_fog
+            && !self.in_fog_to_player(frame)
         {
             let side = -Mathf::sign(extend);
             let width = self.hit_size / 2.0 * side as f32;

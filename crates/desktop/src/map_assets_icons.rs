@@ -90,7 +90,7 @@ impl ContentIconPacker for ContentSpriteSaver<'_> {
             Err(error) => {
                 // Original saver logs a failed input and caches its blankPixmap
                 // object, so later requests do not retry that invalid source.
-                eprintln!("Failed loading image: {}: {error}", asset.base.path);
+                crate::native_log::error!("Failed loading image: {}: {error}", asset.base.path);
                 blank_pixmap()
             }
         };
@@ -133,7 +133,7 @@ impl ContentIconPacker for ContentSpriteSaver<'_> {
         if let Err(error) = saved {
             // DataManager's add catches/logs each write independently. A failed
             // output is not appended and does not increase the packed counter.
-            eprintln!("Failed to pack image {name}: {error}");
+            crate::native_log::error!("Failed to pack image {name}: {error}");
         }
         Ok(())
     }
@@ -364,7 +364,7 @@ impl Application {
                     }
                 };
                 if let Err(error) = result {
-                    eprintln!(
+                    crate::native_log::error!(
                         "Failed to create icons for {} {}: {error}",
                         key.content_type.name(),
                         key.id

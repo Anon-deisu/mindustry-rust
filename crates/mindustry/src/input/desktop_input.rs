@@ -1,7 +1,7 @@
 // Source: reference/Mindustry/core/src/mindustry/input/DesktopInput.java
 // Source: reference/Mindustry/core/src/mindustry/input/InputHandler.java
 use super::{
-    Binding, BindingValue, InputState, Key, KeyBindings, PlaceMode, input_handler::InputHandler,
+    Binding, BindingValue, InputState, KeyBindings, PlaceMode, input_handler::InputHandler,
 };
 use crate::{
     ContentId, EntityId, TilePosition,
@@ -358,6 +358,7 @@ impl DesktopInput {
         bindings: &KeyBindings,
         cursor_world: Vec2,
         mouse_captured: bool,
+        minimap_shown: bool,
         scene_has_field: bool,
         scene_has_dialog: bool,
         locked: bool,
@@ -388,7 +389,8 @@ impl DesktopInput {
         player.selected_block = self.handler.block.clone();
         player.selected_rotation = self.handler.rotation;
         self.handler.was_shooting = player.shooting;
-        self.handler.update_controlled_type(player, world, units, delta);
+        self.handler
+            .update_controlled_unit(player_handle, world, units, combat, frame, delta)?;
         if !mouse_captured
             && !locked
             && frame.state.rules.possession_allowed
@@ -489,7 +491,7 @@ impl DesktopInput {
                 {
                     Angles::angle(cursor_world.x - unit.x, cursor_world.y - unit.y)
                 } else {
-                    unit.pref_rotation(&definition, world)
+                    unit.pref_rotation(&definition, world, frame.state)
                 };
                 unit.look_at(angle, &definition, delta);
                 unit.move_pref(movement, &definition, delta);
@@ -535,14 +537,14 @@ impl DesktopInput {
         }
         if !scene_has_dialog && !mouse_captured && input.tap(bindings, Binding::Select) {
             if let Some(tile) = world.tile_world(cursor_world.x, cursor_world.y) {
-                let position = tile.pos();
+                let tile = tile.object_ref();
                 call_input(
                     frame,
                     world,
                     units,
                     combat,
                     Some(player_handle.id()),
-                    InputCall::TileTap { tile: Some(position) },
+                    InputCall::TileTap { tile: Some(tile) },
                 )?;
             }
         }
@@ -610,7 +612,7 @@ impl DesktopInput {
                         self.handler.command_rect_x = cursor_world.x;
                         self.handler.command_rect_y = cursor_world.y;
                     } else {
-                        if let Some(tile) = world.tile_world(cursor_world.x, cursor_world.y) {
+                        if let Some(tile) = world.tile(self.cursor_x, self.cursor_y) {
                             let building = tile.build_id();
                             self.handler.tile_tapped(
                                 building,
@@ -635,8 +637,22 @@ impl DesktopInput {
                 }
             } else if !scene_has_field {
                 self.move_schematic(cursor_world);
+                if input.tap(bindings, Binding::Deselect)
+                    && !minimap_shown
+                    && !self.handler.is_placing()
+                    && !self.handler.command_mode
+                {
+                    let unit = player.unit_mut(world, units).unwrap();
+                    if unit.plans.is_empty() {
+                        unit.mine_tile = None;
+                    }
+                }
+                if input.tap(bindings, Binding::ClearBuilding) {
+                    player.unit_mut(world, units).unwrap().clear_building();
+                }
                 if (input.tap(bindings, Binding::SchematicSelect)
                     || input.tap(bindings, Binding::RebuildSelect))
+                    && !minimap_shown
                     && self.mode != PlaceMode::Breaking
                 {
                     self.schem_x = World::to_tile(cursor_world.x);
@@ -645,7 +661,8 @@ impl DesktopInput {
                 if input.tap(bindings, Binding::ClearBuilding) || self.handler.is_placing() {
                     self.clear_schematic();
                 }
-                if self.select_x == -1
+                if !minimap_shown
+                    && self.select_x == -1
                     && self.select_y == -1
                     && self.schem_x != -1
                     && self.schem_y != -1
@@ -707,31 +724,6 @@ impl DesktopInput {
                     }
                     events.push(DesktopInputEvent::BuildingPaused(!self.handler.is_building));
                 }
-                let mut deselected = false;
-
-                if input.tap(bindings, Binding::Deselect) && self.handler.is_placing() {
-                    self.handler.select_block(None);
-                    self.mode = PlaceMode::None;
-                    deselected = true;
-                } else if input.tap(bindings, Binding::Deselect)
-                    && !self.handler.select_plans.is_empty()
-                {
-                    self.clear_schematic();
-                    deselected = true;
-                }
-                if input.tap(bindings, Binding::Deselect)
-                    && !deselected
-                    && !self.handler.command_mode
-                    && !player.dead(world, units)
-                {
-                    let unit = player.unit_mut(world, units).unwrap();
-                    if unit.plans.is_empty() {
-                        unit.mine_tile = None;
-                    }
-                }
-                if input.tap(bindings, Binding::ClearBuilding) && !player.dead(world, units) {
-                    player.unit_mut(world, units).unwrap().clear_building();
-                }
 
                 // Reprioritize the existing plan under the cursor before release
                 // flushes a new line or finishes dragging the selected plan.
@@ -759,13 +751,8 @@ impl DesktopInput {
                         .handler
                         .plan_at(player, units, world, self.cursor_x, self.cursor_y, 1)
                         .cloned();
-                    let selected = world
-                        .tile_world(cursor_world.x, cursor_world.y)
-                        .map(|tile| tile.pos());
-                    let now_millis = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap()
-                        .as_millis() as i64;
+                    let selected = world.tile(self.cursor_x, self.cursor_y).map(|tile| tile.pos());
+                    let now_millis = now_millis();
                     if input.down(bindings, Binding::BreakBlock) {
                         self.mode = PlaceMode::None;
                     } else if !self.handler.select_plans.is_empty() {
@@ -809,17 +796,24 @@ impl DesktopInput {
                         self.handler.command_rect = true;
                         self.handler.command_rect_x = cursor_world.x;
                         self.handler.command_rect_y = cursor_world.y;
-                    } else if !self.handler.try_tap_player(
-                        cursor_world.x,
-                        cursor_world.y,
-                        player,
-                        world,
-                        units,
-                    ) {
-                        let building = world
-                            .build_world(cursor_world.x, cursor_world.y)
-                            .map(|build| build.id);
-                        if !self.handler.tile_tapped(
+                    } else if let Some(tile) = selected
+                        && !self.handler.try_repair_derelict(
+                            tile,
+                            player,
+                            world,
+                            units,
+                            environment,
+                            unlocks.is_client(),
+                        )?
+                    {
+                        let building = world.build_at(tile).map(|build| build.id);
+                        if !self.handler.try_tap_player(
+                            cursor_world.x,
+                            cursor_world.y,
+                            player,
+                            world,
+                            units,
+                        ) && !self.handler.tile_tapped(
                             building,
                             player,
                             world,
@@ -838,7 +832,7 @@ impl DesktopInput {
                             &mut events,
                         ) {
                             self.shoot_or_mine(
-                                selected,
+                                tile,
                                 now_millis,
                                 player,
                                 world,
@@ -846,16 +840,22 @@ impl DesktopInput {
                                 environment,
                             );
                         }
+                    } else {
+                        player.shooting = self.should_shoot;
                     }
                     self.select_millis = now_millis;
                     self.previous_selected = selected;
-                }
-                if !mouse_captured
-                    && !deselected
+                } else if input.tap(bindings, Binding::Deselect) && self.handler.is_placing() {
+                    self.handler.select_block(None);
+                    self.mode = PlaceMode::None;
+                } else if input.tap(bindings, Binding::Deselect)
+                    && !self.handler.select_plans.is_empty()
+                {
+                    self.clear_schematic();
+                } else if !mouse_captured
                     && input.tap(bindings, Binding::BreakBlock)
                     && player.is_builder(world, units)
                     && !self.handler.command_mode
-                    && !self.handler.is_placing()
                 {
                     self.mode = PlaceMode::Breaking;
                     self.deleting = false;
@@ -1050,13 +1050,7 @@ impl DesktopInput {
                                 .plans
                                 .retain(|other| !other.ptr_eq(&plan));
                         }
-                        // Arc Input.ctrl() uses physical modifiers, not Binding.control.
-                        let ctrl = if cfg!(target_os = "macos") {
-                            input.pressed(Key::Sym)
-                        } else {
-                            input.pressed(Key::ControlLeft) || input.pressed(Key::ControlRight)
-                        };
-                        if ctrl {
+                        if input.ctrl() {
                             events.push(DesktopInputEvent::HideInventory);
                             config.hide_config();
                             config.plan_config.show_config(
@@ -1279,17 +1273,14 @@ impl DesktopInput {
     }
     fn shoot_or_mine(
         &mut self,
-        selected: Option<TilePosition>,
+        tile: TilePosition,
         now_millis: i64,
         player: &mut Player,
         world: &mut World,
         units: &mut UnitWorld,
         environment: &BuildEnvironment<'_>,
     ) {
-        if selected.is_none() {
-            player.shooting = self.should_shoot;
-            return;
-        }
+        let selected = Some(tile);
         let building = player.unit(world, units).is_some_and(|unit| {
             unit.actively_building(
                 units.unit_type(unit.type_id),

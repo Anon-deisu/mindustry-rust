@@ -107,8 +107,9 @@ impl<'context, 'extra: 'context, F: Fn(ContentKey) -> &'extra str> MapObjectiveC
         };
         self.icons.unicode_str(name)
     }
-    fn content_localized_name(&self, content: &ContentValue) -> &str {
-        match content {
+    fn content_localized_name(&self, content: &ContentValue) -> String {
+        let team_entry;
+        let name: &str = match content {
             ContentValue::Block(reference) => &self.world.resolve_block(reference).localized_name,
             ContentValue::Other(content) => match content.content_type {
                 ContentType::Item => &self.world.items[content.id as usize].localized_name,
@@ -118,9 +119,14 @@ impl<'context, 'extra: 'context, F: Fn(ContentKey) -> &'extra str> MapObjectiveC
                 }
                 ContentType::Unit => &self.units.unit_type(content.id).localized_name,
                 ContentType::Weather => &self.weather[content.id as usize].localized_name,
+                ContentType::Team => {
+                    team_entry = self.registry.team_entry_ref(content.id);
+                    &team_entry.localized_name
+                }
                 _ => (self.extra_localized_name)(*content),
             },
-        }
+        };
+        name.to_owned()
     }
     fn map_locale(&self, key: &str) -> Option<&str> {
         self.state
@@ -136,8 +142,15 @@ impl<'context, 'extra: 'context, F: Fn(ContentKey) -> &'extra str> MapObjectiveC
             .map(String::as_str)
     }
     fn format(&self, key: &str, args: &[String]) -> String {
+        let Some(pattern) = self.bundle.get(key) else {
+            return format!("???{key}???");
+        };
+        if args.is_empty() {
+            // Flag, DestroyCore and CommandMode use Core.bundle.get, not format.
+            return pattern.to_owned();
+        }
         let args: Vec<_> = args.iter().map(String::as_str).collect();
-        self.bundle.format(key, &args)
+        self.bundle.format_string(pattern, &args).unwrap()
     }
     fn format_raw(&self, template: &str, args: &[String]) -> Result<String, String> {
         let args: Vec<_> = args.iter().map(String::as_str).collect();

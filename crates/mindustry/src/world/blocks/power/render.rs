@@ -508,12 +508,12 @@ impl LogisticsRuntime {
                 }
                 if phase.dynamic()
                     && !carried
-                    && laser_opacity.abs() > 0.000001
-                    && building.team != 0
+                    && !Mathf::zero(laser_opacity)
+                    && building.team != crate::game::team::DERELICT
                 {
                     draw.z = config.power_layer;
                     let power = building.power.as_ref().unwrap();
-                    let satisfaction = world.logistics.graphs[&power.graph].satisfaction();
+                    let satisfaction = world.power_graph(power.graph).satisfaction();
                     draw.color = config.laser_color1;
                     draw.color.lerp(
                         config.laser_color2,
@@ -522,11 +522,15 @@ impl LogisticsRuntime {
                     draw.color.a = laser_opacity * if config.use_lod { lod.alpha2 } else { 1.0 };
                     let (laser, end) = power_node_regions(definition, block, regions);
                     for &link in &power.links {
-                        if !config.link_valid(world, building.tile, link, true) {
+                        let Some(other) = world.build_at(link) else {
+                            continue;
+                        };
+                        if !config.link_valid_buildings(world, building, other, true) {
                             continue;
                         }
-                        let other = world.build_at(link).unwrap();
-                        if PowerNode::definition(world, link).is_some() && other.id >= building.id {
+                        if PowerNode::definition_ref(world, &other.block).is_some()
+                            && other.id >= building.id
+                        {
                             continue;
                         }
                         let [[x, y], [x2, y2]] = PowerNode::laser_endpoints(

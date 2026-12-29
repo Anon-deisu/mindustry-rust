@@ -1,5 +1,12 @@
 // Source: core/src/mindustry/type/LiquidStack.java
-use crate::{ContentId, content::ContentRegistry, ctype::ContentType};
+// Source: core/src/mindustry/io/JsonIO.java
+// Source: Arc/arc-core/src/arc/util/serialization/Json.java
+use crate::{
+    ContentId,
+    content::{ContentRegistry, Liquids},
+    ctype::ContentType,
+    io::json_value::{as_string, float_json, read_float},
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LiquidStack {
@@ -38,10 +45,19 @@ impl LiquidStack {
         Self::with(items)
     }
     pub fn to_json(&self, registry: &ContentRegistry) -> Result<serde_json::Value, String> {
-        let name = registry
-            .name(ContentType::Liquid, self.liquid)
-            .ok_or_else(|| format!("Unknown liquid ID {}", self.liquid))?;
-        Ok(serde_json::json!({ "liquid": name, "amount": self.amount }))
+        // Unlike ItemStack, LiquidStack uses Json.writeFields. Arc omits
+        // values equal to the serialization constructor's water and +0f.
+        let mut fields = serde_json::Map::new();
+        if self.liquid != Liquids::WATER {
+            let name = registry
+                .name(ContentType::Liquid, self.liquid)
+                .ok_or_else(|| format!("Unknown liquid ID {}", self.liquid))?;
+            fields.insert("liquid".into(), name.into());
+        }
+        if self.amount.to_bits() != 0 {
+            fields.insert("amount".into(), float_json(self.amount));
+        }
+        Ok(serde_json::Value::Object(fields))
     }
     pub fn from_json(
         value: &serde_json::Value,
@@ -51,21 +67,16 @@ impl LiquidStack {
             .as_object()
             .ok_or("LiquidStack must be a JSON object")?;
         // LiquidStack uses ordinary field deserialization; the Liquid serializer maps unknowns to water.
-        let name = match object.get("liquid") {
-            None | Some(serde_json::Value::Null) => None,
-            Some(serde_json::Value::String(name)) => Some(name.clone()),
-            Some(serde_json::Value::Bool(value)) => Some(value.to_string()),
-            Some(serde_json::Value::Number(value)) => Some(value.to_string()),
-            _ => return Err("LiquidStack.liquid cannot be an object or array".into()),
-        };
-        let liquid = name
+        let liquid = object
+            .get("liquid")
+            .map(|value| as_string(value, "LiquidStack.liquid"))
+            .transpose()?
+            .flatten()
             .as_deref()
             .and_then(|name| registry.id(ContentType::Liquid, name))
-            .unwrap_or(crate::content::Liquids::WATER);
+            .unwrap_or(Liquids::WATER);
         let amount = match object.get("amount") {
-            Some(value) => value
-                .as_f64()
-                .ok_or("LiquidStack.amount must be a number")? as f32,
+            Some(value) => read_float(value, "LiquidStack.amount")?,
             None => 0.0,
         };
         Ok(Self::new(liquid, amount))

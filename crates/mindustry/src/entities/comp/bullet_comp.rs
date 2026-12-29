@@ -1,12 +1,14 @@
 // Source: core/src/mindustry/entities/comp/BulletComp.java
 use crate::arc::math::geom::{Geometry, Rect};
 use crate::entities::{
+    UnitRef,
     bullet::BulletType,
     mover::{Mover, MovingBullet},
 };
 use crate::{
     ContentId, EntityId, TeamId, TilePosition,
     arc::math::{Mathf, Vec2},
+    world::{BuildingRef, TileRef},
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -19,8 +21,9 @@ pub struct BulletTarget {
     pub valid: bool,
     pub flying: Option<bool>,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct BulletBuilding {
+    pub reference: BuildingRef,
     pub target: BulletTarget,
     pub tile_position: TilePosition,
     pub under_bullets: bool,
@@ -50,6 +53,24 @@ pub enum BulletPositionData {
     Building(crate::world::BuildingRef),
 }
 
+/// Entityc identities accepted by BulletType.create, including logic-spawned bullets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BulletOwner {
+    Unit(UnitRef),
+    Building(BuildingRef),
+    Bullet(crate::entities::entity_pool::EntityHandle),
+}
+impl From<UnitRef> for BulletOwner {
+    fn from(unit: UnitRef) -> Self {
+        Self::Unit(unit)
+    }
+}
+impl From<BuildingRef> for BulletOwner {
+    fn from(building: BuildingRef) -> Self {
+        Self::Building(building)
+    }
+}
+
 /// Integration boundary for type polymorphism, world lookup, damage, and visuals.
 /// Every hook is required: no event or collision can silently disappear.
 pub trait BulletContext {
@@ -58,18 +79,16 @@ pub trait BulletContext {
     fn queue_free(&mut self, handle: crate::entities::entity_pool::EntityHandle);
     fn groups_clearing(&self) -> bool;
     fn world_size(&self) -> (i32, i32);
-    fn target(&self, id: EntityId) -> Option<BulletTarget>;
-    fn capture_target(&self, id: EntityId) -> BulletPositionData;
     fn resolve_target(&self, reference: &BulletPositionData) -> BulletTarget;
     fn building_at(&self, x: i32, y: i32) -> Option<BulletBuilding>;
     fn tile_at(&self, x: i32, y: i32) -> Option<BulletTile>;
-    fn aim_building(&self, tile: TilePosition) -> Option<EntityId>;
-    fn building_collides(&mut self, bullet: &Bullet, building: EntityId) -> bool;
-    fn type_test_collision(&mut self, bullet: &Bullet, building: EntityId) -> bool;
+    fn aim_building(&self, tile: &TileRef) -> Option<BuildingRef>;
+    fn building_collides(&mut self, bullet: &Bullet, building: &BuildingRef) -> bool;
+    fn type_test_collision(&mut self, bullet: &Bullet, building: &BuildingRef) -> bool;
     fn building_collision(
         &mut self,
         bullet: &mut Bullet,
-        building: EntityId,
+        building: &BuildingRef,
     ) -> std::io::Result<bool>;
     fn init_type(&mut self, bullet: &mut Bullet, definition: &BulletType) -> std::io::Result<()>;
     fn update_type(
@@ -89,14 +108,13 @@ pub trait BulletContext {
         &mut self,
         bullet: &mut Bullet,
         definition: &BulletType,
-        target: EntityId,
-        health: f32,
+        target: &UnitRef,
     ) -> std::io::Result<()>;
     fn hit_tile(
         &mut self,
         bullet: &mut Bullet,
         definition: &BulletType,
-        building: EntityId,
+        building: &BuildingRef,
         x: f32,
         y: f32,
         initial_health: f32,
@@ -111,12 +129,9 @@ pub struct Bullet {
     pub id: EntityId,
     pub type_id: ContentId,
     pub team: TeamId,
-    pub owner: Option<EntityId>,
-    pub shooter: Option<EntityId>,
-    pub owner_unit: Option<crate::entities::unit_ref::UnitRef>,
-    pub shooter_unit: Option<crate::entities::unit_ref::UnitRef>,
-    pub owner_building: Option<crate::world::BuildingRef>,
-    pub shooter_building: Option<crate::world::BuildingRef>,
+    pub owner: Option<BulletOwner>,
+    /// The original shooter survives reflection and is passed down to child bullets.
+    pub shooter: Option<BulletOwner>,
     pub x: f32,
     pub y: f32,
     pub last_x: f32,
@@ -125,8 +140,6 @@ pub struct Bullet {
     pub delta_y: f32,
     pub hit_size: f32,
     pub damage: f32,
-    /// Retains the owner's multiplier when that owner leaves the entity store.
-    pub owner_damage_multiplier: f32,
     pub time: f32,
     pub lifetime: f32,
     pub rotation: f32,
@@ -143,7 +156,7 @@ pub struct Bullet {
     >,
     pub keep_alive: bool,
     pub just_spawned: bool,
-    pub aim_tile: Option<TilePosition>,
+    pub aim_tile: Option<TileRef>,
     pub aim_x: f32,
     pub aim_y: f32,
     pub origin_x: f32,
@@ -167,10 +180,6 @@ impl Bullet {
             team,
             owner: None,
             shooter: None,
-            owner_unit: None,
-            shooter_unit: None,
-            owner_building: None,
-            shooter_building: None,
             x: 0.0,
             y: 0.0,
             last_x: 0.0,
@@ -179,7 +188,6 @@ impl Bullet {
             delta_y: 0.0,
             hit_size: 0.0,
             damage: 0.0,
-            owner_damage_multiplier: 1.0,
             time: 0.0,
             lifetime: 0.0,
             rotation: 0.0,
@@ -206,6 +214,18 @@ impl Bullet {
             sticky_target: None,
             timers: [0.0; 6],
             trail: None,
+        }
+    }
+    pub fn owner_unit(&self) -> Option<&UnitRef> {
+        match &self.owner {
+            Some(BulletOwner::Unit(unit)) => Some(unit),
+            _ => None,
+        }
+    }
+    pub fn owner_building(&self) -> Option<&BuildingRef> {
+        match &self.owner {
+            Some(BulletOwner::Building(building)) => Some(building),
+            _ => None,
         }
     }
     /// TimerComp.timer over this bullet's six retained interval slots.
@@ -285,19 +305,14 @@ impl Bullet {
         self.origin_x = 0.0;
         self.origin_y = 0.0;
         self.owner = None;
-        self.owner_unit = None;
-        self.owner_building = None;
         self.rotation = 0.0;
         self.shooter = None;
-        self.shooter_unit = None;
-        self.shooter_building = None;
         self.sticky_target = None;
         self.time = 0.0;
         self.trail = None;
         self.type_id = -1;
         self.x = 0.0;
         self.y = 0.0;
-        self.owner_damage_multiplier = 1.0;
     }
     pub fn absorb(
         &mut self,
@@ -327,7 +342,7 @@ impl Bullet {
         &mut self,
         definition: &BulletType,
         context: &mut impl BulletContext,
-        other: BulletTarget,
+        other: &UnitRef,
         x: f32,
         y: f32,
     ) -> std::io::Result<()> {
@@ -335,7 +350,7 @@ impl Bullet {
             if self.sticky_target.is_none() {
                 self.x = x + self.vel.x;
                 self.y = y + self.vel.y;
-                self.stick_to(definition, context, other);
+                self.stick_to(definition, context, BulletPositionData::Unit(other.clone()));
             }
         } else {
             context.hit(self, definition, x, y)?;
@@ -343,10 +358,9 @@ impl Bullet {
                 self.hit = true;
                 self.remove(definition, context)?;
             } else {
-                self.collided.push(other.id);
+                self.collided.push(other.current_id());
             }
-            let health = context.target(other.id).unwrap().health.unwrap_or(0.0);
-            context.hit_entity(self, definition, other.id, health)?;
+            context.hit_entity(self, definition, other)?;
         }
         Ok(())
     }
@@ -354,12 +368,13 @@ impl Bullet {
         &mut self,
         definition: &BulletType,
         context: &impl BulletContext,
-        other: BulletTarget,
+        reference: BulletPositionData,
     ) {
+        let other = context.resolve_target(&reference);
         self.lifetime += definition.sticky_extra_lifetime;
         self.sticky_target = Some(StickyTarget {
             id: other.id,
-            reference: context.capture_target(other.id),
+            reference,
             x: self.x - other.position.x,
             y: self.y - other.position.y,
             rotation: other.rotation.unwrap_or(0.0),
@@ -435,13 +450,13 @@ impl Bullet {
         &self,
         definition: &BulletType,
         context: &impl BulletContext,
-        build: BulletBuilding,
+        build: &BulletBuilding,
         x: f32,
         y: f32,
     ) -> bool {
         self.check_under_build_with_aim(
             definition,
-            self.aim_tile.and_then(|tile| context.aim_building(tile)),
+            self.aim_tile.as_ref().and_then(|tile| context.aim_building(tile)),
             build,
             x,
             y,
@@ -450,19 +465,19 @@ impl Bullet {
     pub fn check_under_build_with_aim(
         &self,
         definition: &BulletType,
-        aim_building: Option<EntityId>,
-        build: BulletBuilding,
+        aim_building: Option<BuildingRef>,
+        build: &BulletBuilding,
         x: f32,
         y: f32,
     ) -> bool {
         !build.under_bullets
-            || aim_building == Some(build.target.id)
+            || aim_building.as_ref() == Some(&build.reference)
             || definition.hit_under
             || build.target.team == Some(self.team)
             || (definition.pierce
-                && self.aim_tile.is_some_and(|tile| {
-                    let aim_x = (tile >> 16) as i16 as f32 * 8.0;
-                    let aim_y = tile as i16 as f32 * 8.0;
+                && self.aim_tile.as_ref().is_some_and(|tile| {
+                    let aim_x = tile.x() as f32 * 8.0;
+                    let aim_y = tile.y() as f32 * 8.0;
                     Mathf::dst(x, y, self.origin_x, self.origin_y)
                         > Mathf::dst(aim_x, aim_y, self.origin_x, self.origin_y) + 2.0
                 }))
@@ -502,12 +517,12 @@ impl Bullet {
                     && self.check_under_build(
                         definition,
                         context,
-                        build,
+                        &build,
                         x as f32 * 8.0,
                         y as f32 * 8.0,
                     )
-                    && context.building_collides(self, build.target.id)
-                    && context.type_test_collision(self, build.target.id)
+                    && context.building_collides(self, &build.reference)
+                    && context.type_test_collision(self, &build.reference)
                     && !build.dead
                     && (definition.collides_team || build.target.team != Some(self.team))
                     && !(definition.pierce_building && self.has_collided(build.target.id))
@@ -525,7 +540,11 @@ impl Bullet {
                                 self.x = hit.x;
                                 self.y = hit.y;
                             }
-                            self.stick_to(definition, context, build.target);
+                            self.stick_to(
+                                definition,
+                                context,
+                                BulletPositionData::Building(build.reference),
+                            );
                             return Ok(());
                         }
                     } else {
@@ -533,7 +552,7 @@ impl Bullet {
                         let mut do_remove = false;
                         let health = build.target.health.unwrap_or(0.0);
                         if build.target.team != Some(self.team) {
-                            remove = context.building_collision(self, build.target.id)?;
+                            remove = context.building_collision(self, &build.reference)?;
                         }
                         if remove || definition.collides_team {
                             if Mathf::dst2(self.last_x, self.last_y, x as f32 * 8.0, y as f32 * 8.0)
@@ -546,13 +565,13 @@ impl Bullet {
                                 self.hit = true;
                                 do_remove = true;
                             } else {
-                                self.collided.push(build.target.id);
+                                self.collided.push(build.reference.current_id());
                             }
                         }
                         context.hit_tile(
                             self,
                             definition,
-                            build.target.id,
+                            &build.reference,
                             x as f32 * 8.0,
                             y as f32 * 8.0,
                             health,

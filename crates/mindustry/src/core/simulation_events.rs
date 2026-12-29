@@ -414,6 +414,7 @@ pub fn register_logic_building_events(events: &SimulationEventBus) {
         },
         world::blocks::distribution::runtime::LogisticsBlock,
     };
+    crate::ai::WorldPathfinder::register_events(events);
     register_logic_block_destroyed_ghost(events);
     register_logic_block_built(events);
     events.on(&EventListener::<SimulationEvents, PayloadDropEvent>::new(
@@ -629,7 +630,7 @@ pub fn register_service_building_bullet_destroyed(events: &SimulationEventBus) {
                 return Ok(());
             }
             let bullet = context.combat.as_ref().unwrap().bullet(&event.bullet);
-            let Some(owner) = &bullet.owner_unit else {
+            let Some(owner) = bullet.owner_unit() else {
                 return Ok(());
             };
             let owner = context.unit(owner);

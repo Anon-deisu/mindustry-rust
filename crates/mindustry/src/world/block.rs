@@ -18,6 +18,14 @@ pub enum BlockKind {
     OreBlock,
 }
 
+/// Arc EnumSet.size and EnumSet.array are public fields distinct from its
+/// private contains() mask. A patch may edit them after initialization.
+#[derive(Clone, Debug)]
+pub(crate) struct BlockFlagIndices {
+    pub size: i32,
+    pub array: Vec<BlockFlag>,
+}
+
 /// Shared block definition. Primitive defaults retain their upstream values.
 #[derive(Clone, Debug)]
 pub struct Block {
@@ -45,6 +53,7 @@ pub struct Block {
     pub switch: Option<Box<super::blocks::logic::SwitchBlock>>,
     pub group: BlockGroup,
     pub flags: Vec<BlockFlag>,
+    pub(crate) flag_indices: Option<Box<BlockFlagIndices>>,
     pub category: Category,
     pub build_visibility: super::meta::BuildVisibility,
     pub requirements: Vec<ItemStack>,
@@ -217,6 +226,13 @@ pub struct Block {
     pub dump_time: i32,
 }
 impl Block {
+    pub(crate) fn indexed_flags(&self) -> (i32, &[BlockFlag]) {
+        match &self.flag_indices {
+            Some(set) => (set.size, &set.array),
+            None => (self.flags.len() as i32, &self.flags),
+        }
+    }
+
     pub fn new(id: ContentId, name: impl Into<String>) -> Self {
         let mut content =
             crate::ctype::UnlockableContent::new(id, crate::ctype::ContentType::Block, name);
@@ -245,6 +261,7 @@ impl Block {
             switch: None,
             group: BlockGroup::None,
             flags: Vec::new(),
+            flag_indices: None,
             category: Category::Distribution,
             build_visibility: super::meta::BuildVisibility::Hidden,
             requirements: Vec::new(),
@@ -578,7 +595,7 @@ impl Block {
                 .as_ref()
                 .is_some_and(|consumer| consumer.power().buffered)
         {
-            eprintln!(
+            crate::arc::util::log::warn!(
                 "Consumer using buffered power: {}. Disabling buffered power.",
                 self.name
             );

@@ -80,7 +80,7 @@ pub(crate) fn construct(
     let mut warnings = Vec::new();
     let pattern = read_pattern(value, registry, &mut warnings)?;
     for warning in warnings {
-        eprintln!("{warning}");
+        crate::arc::util::log::warn!("{warning}");
     }
     Ok(pattern)
 }

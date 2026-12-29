@@ -257,7 +257,7 @@ impl LogicAI {
         }
         if !self.shoot || !definition.omni_movement {
             unit.look_at(
-                unit.pref_rotation(definition, context.world),
+                unit.pref_rotation(definition, context.world, context.state),
                 definition,
                 context.delta,
             );

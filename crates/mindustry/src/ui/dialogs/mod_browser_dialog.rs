@@ -130,6 +130,12 @@ impl Default for ModBrowserDialog {
 }
 
 impl ModBrowserDialog {
+    pub(crate) fn dialog_depth(&self) -> usize {
+        usize::from(self.browser_shown)
+            + usize::from(self.selected.is_some())
+            + usize::from(self.releases.is_some())
+    }
+
     pub fn show(
         &mut self,
         mods: &Mods,

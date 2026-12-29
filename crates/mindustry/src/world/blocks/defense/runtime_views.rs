@@ -659,10 +659,21 @@ impl DefenseRuntime {
         }
         true
     }
-    pub fn fog_radius(&self, building: &Building, block: &Block) -> Option<f32> {
+    pub fn fog_radius(
+        &self,
+        building: &Building,
+        block: &Block,
+        combat: &crate::entities::CombatWorld,
+        rules: &crate::game::Rules,
+    ) -> Option<f32> {
         if let Some(definition) = self.turrets.blocks.get(&building.block.object_id()) {
             let config = definition.borrow();
-            return Some(self.turrets.states[&building.id].fog_radius(&config));
+            return Some(self.turrets.states[&building.id].fog_radius(
+                &config,
+                building,
+                combat,
+                rules.teams.get(building.team).cheat,
+            ));
         }
         let definition = self.blocks.get(&building.block.object_id())?;
         let config = definition.borrow();
@@ -778,10 +789,11 @@ impl DefenseRuntime {
     pub fn draw_plan_region(
         &self,
         world: &World,
+        units: &UnitWorld,
         plan: &crate::entities::units::BuildPlan,
-        _plans: &[&crate::entities::units::BuildPlan],
+        plans: &[&crate::entities::units::BuildPlan],
         plan_team: Option<TeamId>,
-        regions: &dyn crate::graphics::draw::RegionSource,
+        regions: &impl RegionSource,
         draw: &mut DrawList,
     ) -> bool {
         let block = world.resolve_block(plan.block.as_ref().unwrap());
@@ -828,6 +840,13 @@ impl DefenseRuntime {
                 );
             }
             DefenseBlock::Regen(config) => config.draw_plan_region(&context, regions, draw),
+            DefenseBlock::TargetDummy(config) => {
+                crate::graphics::schematic_renderer::PlanRenderer::draw_default_plan_region(
+                    world, plan, plans, plan_team, regions, draw,
+                );
+                let icon = units.unit_type(config.unit_type).full_icon.as_ref().unwrap();
+                crate::world::draw::sprite(draw, icon, context.x, context.y, 0.0);
+            }
             DefenseBlock::Thruster(config) => config.draw_plan_region(
                 context.x,
                 context.y,

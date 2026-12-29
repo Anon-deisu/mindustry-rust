@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/mod/Mods.java
 use crate::{
     arc::settings::{SettingValue, Settings},
+    arc::structs::ObjectMap,
     core::{FileTree, Version},
     ctype::{ContentKey, ContentType},
     entities::{CombatWorld, UnitWorld},
@@ -192,44 +193,44 @@ pub struct ModDependency {
     pub required: bool,
 }
 
+#[derive(Default)]
 struct ModResolutionContext {
-    dependencies: HashMap<String, Vec<ModDependency>>,
     visited: HashSet<String>,
     ordered: Vec<String>,
-    invalid: Vec<(String, ModState)>,
+    invalid: ObjectMap<String, ModState>,
 }
 
 impl ModResolutionContext {
-    fn invalid(&mut self, name: &str, state: ModState) {
-        if let Some(entry) = self.invalid.iter_mut().find(|entry| entry.0 == name) {
-            entry.1 = state;
-        } else {
-            self.invalid.push((name.into(), state));
-        }
-    }
-
-    fn resolve(&mut self, element: &str, enabled: &impl Fn(&str) -> bool) -> bool {
-        self.visited.insert(element.into());
-        for dependency in self.dependencies[element].clone() {
+    fn resolve(
+        &mut self,
+        element: &String,
+        dependencies: &ObjectMap<String, Vec<ModDependency>>,
+        enabled: &impl Fn(&str) -> bool,
+    ) -> bool {
+        self.visited.insert(element.clone());
+        for dependency in dependencies.get(element).unwrap() {
             if self.visited.contains(&dependency.name) && !self.ordered.contains(&dependency.name) {
-                self.invalid(&dependency.name, ModState::CircularDependencies);
+                self.invalid
+                    .put(dependency.name.clone(), ModState::CircularDependencies);
                 return false;
-            } else if self.dependencies.contains_key(&dependency.name) {
+            } else if dependencies.contains_key(&dependency.name) {
                 if ((!self.ordered.contains(&dependency.name)
-                    && !self.resolve(&dependency.name, enabled))
+                    && !self.resolve(&dependency.name, dependencies, enabled))
                     || !enabled(&dependency.name))
                     && dependency.required
                 {
-                    self.invalid(element, ModState::IncompleteDependencies);
+                    self.invalid
+                        .put(element.clone(), ModState::IncompleteDependencies);
                     return false;
                 }
             } else if dependency.required {
-                self.invalid(element, ModState::MissingDependencies);
+                self.invalid
+                    .put(element.clone(), ModState::MissingDependencies);
                 return false;
             }
         }
-        if !self.ordered.iter().any(|name| name == element) {
-            self.ordered.push(element.into());
+        if !self.ordered.contains(element) {
+            self.ordered.push(element.clone());
         }
         true
     }
@@ -240,21 +241,15 @@ pub fn resolve_dependencies(
     metas: &[ModMeta],
     enabled: impl Fn(&str) -> bool,
 ) -> Vec<(String, ModState)> {
-    let mut context = ModResolutionContext {
-        dependencies: HashMap::new(),
-        visited: HashSet::new(),
-        ordered: Vec::new(),
-        invalid: Vec::new(),
-    };
-    let mut keys = Vec::new();
+    let mut context = ModResolutionContext::default();
+    // Independent mods receive content IDs in Arc's backing-table order,
+    // not in the order in which their files were discovered.
+    let mut graph = ObjectMap::new();
     for meta in metas {
         let name = meta
             .internal_name
             .as_ref()
             .expect("ModMeta.cleanup must run before dependency resolution");
-        if !context.dependencies.contains_key(name) {
-            keys.push(name.clone());
-        }
         let dependencies = meta
             .dependencies
             .iter()
@@ -267,13 +262,13 @@ pub fn resolve_dependencies(
                 required: false,
             }))
             .collect();
-        context.dependencies.insert(name.clone(), dependencies);
+        graph.put(name.clone(), dependencies);
     }
-    for name in keys {
-        if context.ordered.contains(&name) {
+    for name in graph.keys() {
+        if context.ordered.contains(name) {
             continue;
         }
-        context.resolve(&name, &enabled);
+        context.resolve(name, &graph, &enabled);
         context.visited.clear();
     }
     let mut result: Vec<_> = context
@@ -281,11 +276,14 @@ pub fn resolve_dependencies(
         .into_iter()
         .map(|name| (name, ModState::Enabled))
         .collect();
-    for (name, state) in context.invalid {
-        if let Some(entry) = result.iter_mut().find(|entry| entry.0 == name) {
+    // context.invalid is declared as ObjectMap, so putAll(ObjectMap) also
+    // visits backing slots even though the instance is an OrderedMap.
+    for (name, state) in &context.invalid {
+        let state = *state.unwrap();
+        if let Some(entry) = result.iter_mut().find(|entry| entry.0 == *name) {
             entry.1 = state;
         } else {
-            result.push((name, state));
+            result.push((name.clone(), state));
         }
     }
     result
@@ -480,7 +478,13 @@ impl Mods {
             .find(|loaded| loaded.enabled() && loaded.name == name)
     }
     pub fn config_folder(&self, name: &str) -> io::Result<PathBuf> {
-        let folder = self.directory.join(name);
+        let loaded = self.get_mod(name).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "Mod is not loaded yet (or missing)!",
+            )
+        })?;
+        let folder = self.directory.join(loaded.meta.name.as_ref().unwrap());
         fs::create_dir_all(&folder)?;
         Ok(folder)
     }
@@ -676,31 +680,6 @@ impl Mods {
         if file.is_dir() {
             return Err("Importing mod folders is not supported".into());
         }
-        let root =
-            super::mod_source::open_root(file, &self.cache_directory).map_err(|e| e.to_string())?;
-        let meta = Self::find_meta(&root)?.ok_or("Invalid file: No mod.json found.")?;
-        let name = meta
-            .internal_name
-            .clone()
-            .ok_or("Mod metadata has no name")?;
-        if self
-            .get_mod(&name)
-            .is_some_and(|loaded| loaded.workshop_id.is_some())
-        {
-            return Err(format!(
-                "A Workshop mod with the name '{name}' is already imported."
-            ));
-        }
-        let camel = meta.name.as_ref().unwrap().replace(' ', "");
-        let main = meta
-            .main
-            .clone()
-            .unwrap_or_else(|| format!("{}.{}Mod", camel.to_lowercase(), camel));
-        let java_entrypoint = (meta.java
-            || root
-                .join(format!("{}.class", main.replace('.', "/")))
-                .is_file())
-        .then_some(main);
         fs::create_dir_all(&self.directory).map_err(|e| e.to_string())?;
         let base = file
             .file_stem()
@@ -713,38 +692,41 @@ impl Mods {
             destination = self.directory.join(format!("{base}{count}.zip"));
             count += 1;
         }
-        fs::copy(file, &destination).map_err(|e| e.to_string())?;
-        if self.get_mod(&name).is_some() {
-            self.remove_mod(&name)?;
-        }
+        let mut source = fs::File::open(file).map_err(|e| e.to_string())?;
+        let mut archive = fs::File::create_new(&destination).map_err(|e| e.to_string())?;
+        let mut loaded = (|| -> Result<LoadedMod, String> {
+            io::copy(&mut source, &mut archive).map_err(|e| e.to_string())?;
+            drop(archive);
+            drop(source);
+            let loaded = self
+                .read_mod(&destination)?
+                .ok_or("Invalid file: No mod.json found.")?;
+            if let Some(other) = self.get_mod(&loaded.name) {
+                if other.workshop_id.is_some() {
+                    return Err(format!(
+                        "A Workshop mod with the name '{}' is already imported.",
+                        loaded.name
+                    ));
+                }
+                self.remove_mod(&loaded.name)?;
+            }
+            Ok(loaded)
+        })()
+        .inspect_err(|_| {
+            // As in Mods.importMod, only remove the newly copied archive.
+            let _ = fs::remove_file(&destination);
+        })?;
+        let name = loaded.name.clone();
         settings.put(format!("mod-{name}-failed"), SettingValue::Bool(false));
         if force_enable {
             settings.put(format!("mod-{name}-enabled"), SettingValue::Bool(true));
         }
-        let state = if java_entrypoint.is_some() {
-            ModState::Unsupported
-        } else if settings.get_bool_or(&format!("mod-{name}-enabled"), true) {
-            ModState::Enabled
-        } else {
-            ModState::Disabled
-        };
-        self.mods.push(LoadedMod {
-            file: destination,
-            root,
-            name: name.clone(),
-            meta,
-            state,
-            dependencies: Vec::new(),
-            soft_dependencies: Vec::new(),
-            missing_dependencies: Vec::new(),
-            missing_soft_dependencies: Vec::new(),
-            errored_content: Vec::new(),
-            java_entrypoint,
-            workshop_id: None,
-        });
+        if loaded.java_entrypoint.is_some() && !self.skip_mod_code {
+            loaded.state = ModState::Unsupported;
+        }
+        self.mods.push(loaded);
         self.new_imports.push(name.clone());
         self.requires_reload = true;
-        self.update_dependencies();
         self.sort_mods();
         Ok(name)
     }
@@ -773,7 +755,6 @@ impl Mods {
         }
         self.mods.remove(index);
         self.new_imports.retain(|imported| imported != name);
-        self.update_dependencies();
         Ok(())
     }
     pub fn find_meta(root: &Path) -> Result<Option<ModMeta>, String> {
@@ -787,15 +768,50 @@ impl Mods {
                 let mut meta: ModMeta =
                     serde_json::from_value(json).map_err(|e| format!("{}: {e}", file.display()))?;
                 meta.cleanup();
-                if let Some(version) = &mut meta.version {
-                    if let Some(line) = version.find('\n') {
-                        version.truncate(line);
-                    }
-                }
                 return Ok(Some(meta));
             }
         }
         Ok(None)
+    }
+    fn read_mod(&self, file: &Path) -> Result<Option<LoadedMod>, String> {
+        let root =
+            super::mod_source::open_root(file, &self.cache_directory).map_err(|e| e.to_string())?;
+        let Some(mut meta) = Self::find_meta(&root)? else {
+            return Ok(None);
+        };
+        let name = meta
+            .internal_name
+            .clone()
+            .ok_or("Mod metadata has no name")?;
+        let camel = meta.name.as_ref().unwrap().replace(' ', "");
+        let main = meta
+            .main
+            .clone()
+            .unwrap_or_else(|| format!("{}.{}Mod", camel.to_lowercase(), camel));
+        let java_entrypoint = (meta.java
+            || root
+                .join(format!("{}.class", main.replace('.', "/")))
+                .is_file())
+        .then_some(main);
+        if let Some(version) = &mut meta.version
+            && let Some(line) = version.find('\n')
+        {
+            version.truncate(line);
+        }
+        Ok(Some(LoadedMod {
+            file: file.to_owned(),
+            root,
+            name,
+            meta,
+            state: ModState::Enabled,
+            dependencies: Vec::new(),
+            soft_dependencies: Vec::new(),
+            missing_dependencies: Vec::new(),
+            missing_soft_dependencies: Vec::new(),
+            errored_content: Vec::new(),
+            java_entrypoint,
+            workshop_id: None,
+        }))
     }
     /// Discovery reports individual malformed mods; none of their errors are discarded.
     pub fn load(
@@ -826,55 +842,22 @@ impl Mods {
         let mut metas = Vec::new();
         let mut by_name = HashMap::new();
         for file in candidates {
-            let loaded = (|| -> Result<Option<LoadedMod>, String> {
-                let root = super::mod_source::open_root(&file, &self.cache_directory)
-                    .map_err(|e| e.to_string())?;
-                let Some(meta) = Self::find_meta(&root)? else {
-                    if file.is_dir() {
-                        return Ok(None);
+            match self.read_mod(&file) {
+                Ok(Some(mut loaded)) => {
+                    if options.workshop_files.contains(&file) {
+                        loaded.workshop_id =
+                            Some(file.file_name().unwrap().to_string_lossy().into_owned());
                     }
-                    return Err("Invalid file: No mod.json found.".into());
-                };
-                let name = meta
-                    .internal_name
-                    .clone()
-                    .ok_or("Mod metadata has no name")?;
-                let camel = meta.name.as_ref().unwrap().replace(' ', "");
-                let main = meta
-                    .main
-                    .clone()
-                    .unwrap_or_else(|| format!("{}.{}Mod", camel.to_lowercase(), camel));
-                let java_entrypoint = (meta.java
-                    || root
-                        .join(format!("{}.class", main.replace('.', "/")))
-                        .is_file())
-                .then_some(main);
-                Ok(Some(LoadedMod {
-                    workshop_id: options
-                        .workshop_files
-                        .contains(&file)
-                        .then(|| file.file_name().unwrap().to_string_lossy().into_owned()),
-                    file: file.clone(),
-                    root,
-                    name,
-                    meta,
-                    state: ModState::Enabled,
-                    dependencies: Vec::new(),
-                    soft_dependencies: Vec::new(),
-                    missing_dependencies: Vec::new(),
-                    missing_soft_dependencies: Vec::new(),
-                    errored_content: Vec::new(),
-                    java_entrypoint,
-                }))
-            })();
-            match loaded {
-                Ok(Some(loaded)) => {
                     // Both the dependency table and the source mapping use the
                     // last candidate with this internal name.
                     metas.push(loaded.meta.clone());
                     by_name.insert(loaded.name.clone(), loaded);
                 }
-                Ok(None) => {}
+                Ok(None) if file.is_dir() => {}
+                Ok(None) => report.failures.push(ModLoadFailure {
+                    file,
+                    message: "Invalid file: No mod.json found.".into(),
+                }),
                 Err(message) => report.failures.push(ModLoadFailure { file, message }),
             }
         }
@@ -894,6 +877,9 @@ impl Mods {
             }
             self.mods.push(loaded);
         }
+        // Mods.load resolves the dependency slots before applying the version
+        // and user enablement filters to each still-enabled mod.
+        self.update_dependencies();
         for loaded in &mut self.mods {
             if loaded.state == ModState::Enabled {
                 if !loaded.is_supported(options.version, options.headless) {
@@ -912,32 +898,6 @@ impl Mods {
                 }
             }
         }
-        // A native-provider failure has the same dependency consequences as a disabled mod.
-        let enabled: HashSet<_> = self
-            .mods
-            .iter()
-            .filter(|loaded| loaded.enabled())
-            .map(|loaded| loaded.name.clone())
-            .collect();
-        let states = resolve_dependencies(
-            &self
-                .mods
-                .iter()
-                .filter(|loaded| loaded.enabled())
-                .map(|loaded| loaded.meta.clone())
-                .collect::<Vec<_>>(),
-            |name| enabled.contains(name),
-        );
-        for (name, state) in states {
-            if state != ModState::Enabled {
-                self.mods
-                    .iter_mut()
-                    .find(|loaded| loaded.name == name)
-                    .unwrap()
-                    .state = state;
-            }
-        }
-        self.update_dependencies();
         self.sort_mods();
         self.requires_reload = false;
         Ok(report)
@@ -951,7 +911,6 @@ impl Mods {
             .collect();
         resolve_dependencies(&metas, |_| true)
             .into_iter()
-            .filter(|(_, state)| *state == ModState::Enabled)
             .map(|(name, _)| self.get_mod(&name).unwrap())
             .collect()
     }
@@ -979,7 +938,7 @@ impl Mods {
             if directory.is_dir() {
                 for entry in fs::read_dir(directory)? {
                     let file = entry?.path();
-                    if extension(&file, "properties")
+                    if file.extension().is_some_and(|ext| ext == "properties")
                         && file
                             .file_name()
                             .unwrap()
@@ -1054,7 +1013,11 @@ impl Mods {
                     }
                 }
             }
-            unordered.sort_by(|a, b| a.file.file_name().cmp(&b.file.file_name()));
+            unordered.sort_by(|a, b| {
+                let a = a.file.file_name().unwrap().to_string_lossy();
+                let b = b.file.file_name().unwrap().to_string_lossy();
+                a.encode_utf16().cmp(b.encode_utf16())
+            });
             runs.extend(unordered);
         }
         Ok((runs, warnings))
@@ -1357,6 +1320,20 @@ impl Mods {
         for reference in std::mem::take(&mut world.logistics.pending_content_initialization) {
             if pending_blocks.insert(reference.object_id()) {
                 pending.push((None, super::data_patcher::PatchTarget::Block(reference)));
+            }
+        }
+        // Include untouched definitions in the same ID-ordered pass. An earlier
+        // status's init block can populate the opposite/affinity sets of a
+        // later JSON override before its own init block runs.
+        let scheduled: HashSet<_> = pending.iter().map(|(_, target)| target.key()).collect();
+        let liquids = world.liquids.iter().map(|liquid| liquid.key());
+        let statuses = units
+            .as_deref()
+            .into_iter()
+            .flat_map(|units| units.status_effects.iter().map(|status| status.key()));
+        for key in liquids.chain(statuses) {
+            if !scheduled.contains(&key) {
+                pending.push((None, super::data_patcher::PatchTarget::Other(key)));
             }
         }
         pending.sort_by_key(|(_, target)| {

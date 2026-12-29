@@ -2,6 +2,7 @@ pub mod about_dialog;
 pub mod admins_dialog;
 pub mod banned_content_dialog;
 pub mod bans_dialog;
+pub mod base_dialog;
 pub mod campaign_build_config;
 pub mod campaign_complete_dialog;
 pub mod campaign_rules_dialog;

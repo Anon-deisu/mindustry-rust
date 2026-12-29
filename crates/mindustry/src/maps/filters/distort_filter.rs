@@ -1,6 +1,5 @@
 // Source: core/src/mindustry/maps/filters/DistortFilter.java
-use super::{FilterContent, GenerateFilter, GenerateInput, generate_filter::noise};
-use crate::world::Tiles;
+use super::{FilterContent, GenerateFilter, GenerateInput, TileProvider, generate_filter::noise};
 
 #[derive(Clone, Debug)]
 pub struct DistortFilter {
@@ -22,7 +21,12 @@ impl GenerateFilter for DistortFilter {
     fn is_buffered(&self) -> bool {
         true
     }
-    fn apply_tile(&self, input: &mut GenerateInput, tiles: &Tiles, content: &impl FilterContent) {
+    fn apply_tile(
+        &self,
+        input: &mut GenerateInput,
+        tiles: &impl TileProvider,
+        content: &impl FilterContent,
+    ) {
         let x = input.x as f32
             + noise(
                 self.seed,
@@ -47,7 +51,7 @@ impl GenerateFilter for DistortFilter {
             - self.magnitude / 2.0;
         let tile = input.tile(tiles, x, y);
         input.floor = tile.floor.clone();
-        if !content.synthetic(&tile.block) && !content.synthetic(&input.block) {
+        if !content.synthetic(tile.block) && !content.synthetic(&input.block) {
             input.block = tile.block.clone();
         }
         input.overlay = tile.overlay.clone();

@@ -166,7 +166,7 @@ impl PayloadMassDriver {
         Drawf::dash_circle(draw, x, y, self.range, Pal::ACCENT);
         if let Some(selected) = selected.filter(|selected| {
             selected.block == base.reference()
-                && (selected.x - x).powi(2) + (selected.y - y).powi(2) <= self.range * self.range
+                && Mathf::dst2(selected.x, selected.y, x, y) < self.range * self.range
         }) {
             let sin = Mathf::absin(time, 6.0, 1.0);
             let mut vector = Vec2::new(x + base.offset - selected.x, y + base.offset - selected.y);
@@ -177,8 +177,7 @@ impl PayloadMassDriver {
                 x - vector.x,
                 y - vector.y,
             );
-            let segments =
-                (((selected.x - x).powi(2) + (selected.y - y).powi(2)).sqrt() / TILE_SIZE) as i32;
+            let segments = (Mathf::dst(selected.x, selected.y, x, y) / TILE_SIZE) as i32;
             draw.stroke = 4.0;
             draw.color = Pal::GRAY;
             dashed_line(draw, x1, y1, x2, y2, segments);
@@ -287,19 +286,8 @@ impl PayloadDriverStateData {
         (self.link != -1
             && other.block == building.block
             && other.team == building.team
-            && matches!(
-                world
-                    .payloads
-                    .definitions
-                    .get(&other.block.object_id())
-                    .map(|definition| definition.borrow())
-                    .as_deref(),
-                Some(super::PayloadDefinition::Extra(
-                    super::extra_runtime::PayloadExtraDefinition::MassDriver(_)
-                ))
-            )
-            && (other.x - building.x).powi(2) + (other.y - building.y).powi(2)
-                <= block.range * block.range)
+            && world.payloads.mass_driver(&other.block).is_some()
+            && Mathf::dst2(other.x, other.y, building.x, building.y) < block.range * block.range)
             .then_some(other.id)
     }
     /// Only tileConfig applies the change, including for a local game.

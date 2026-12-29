@@ -61,7 +61,7 @@ impl HostHandle {
 }
 
 impl GameHost<'_> {
-    pub(super) fn player_value(player: &EntityHandle) -> HostValue {
+    pub(in crate::modding) fn player_value(player: &EntityHandle) -> HostValue {
         HostHandle::new(
             "mindustry.gen.Player",
             format!("player:{}", player.allocation_id()),

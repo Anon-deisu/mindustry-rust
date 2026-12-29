@@ -1,5 +1,8 @@
-// Source: ConsumeItemDynamic.java, ConsumeLiquidsDynamic.java,
-// ConsumePayloadDynamic.java, ConsumePayloads.java and ConsumePayloadFilter.java.
+// Source: core/src/mindustry/world/consumers/ConsumeItemDynamic.java
+// Source: core/src/mindustry/world/consumers/ConsumeLiquidsDynamic.java
+// Source: core/src/mindustry/world/consumers/ConsumePayloadDynamic.java
+// Source: core/src/mindustry/world/consumers/ConsumePayloads.java
+// Source: core/src/mindustry/world/consumers/ConsumePayloadFilter.java
 use super::{Consume, RequirementArray};
 use crate::{type_::PayloadStack, world::blocks::payloads::PayloadContent};
 

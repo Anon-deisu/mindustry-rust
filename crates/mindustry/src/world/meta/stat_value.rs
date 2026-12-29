@@ -5,7 +5,7 @@ use crate::{
     type_::ItemStack,
     world::{
         blocks::payloads::PayloadContent,
-        consumers::{ConsumerRef, RequirementArray},
+        consumers::{ConsumerRef, RequirementArray, RequirementRef},
     },
 };
 
@@ -54,6 +54,9 @@ pub enum StatValue {
     ForceCoolants {
         block: crate::ctype::ContentRef,
     },
+    CoreUnit {
+        unit: ContentId,
+    },
     UnitAbilities {
         unit: ContentId,
     },
@@ -83,13 +86,28 @@ pub enum StatValue {
             RequirementArray<crate::type_::LiquidStack>,
         )>,
     },
+    /// StatValues' filtered overloads evaluate their predicates at display time.
     ItemFilter {
-        items: Vec<ContentId>,
+        consumer: ConsumerRef,
         time_period: f32,
     },
     ItemEfficiency {
-        entries: Vec<(ContentId, f32, f32)>,
+        consumer: ConsumerRef,
         time_period: f32,
+    },
+    LiquidFilter {
+        consumer: ConsumerRef,
+        amount: f32,
+    },
+    LiquidEfficiency {
+        consumer: ConsumerRef,
+        amount: f32,
+    },
+    RequiredPayload {
+        stack: RequirementRef<crate::type_::PayloadStack>,
+    },
+    PayloadList {
+        entries: Vec<PayloadContent>,
     },
     ItemPercent {
         item: ContentId,
@@ -186,6 +204,18 @@ impl StatValue {
             } => visitor(block),
             Self::Ammo { entries, .. } => {
                 for (content, _) in entries {
+                    if let PayloadContent::Block(block) = content {
+                        visitor(block);
+                    }
+                }
+            }
+            Self::RequiredPayload { stack } => {
+                if let PayloadContent::Block(block) = &stack.borrow().item {
+                    visitor(block);
+                }
+            }
+            Self::PayloadList { entries } => {
+                for content in entries {
                     if let PayloadContent::Block(block) = content {
                         visitor(block);
                     }

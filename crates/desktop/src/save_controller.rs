@@ -86,7 +86,7 @@ impl SavePreviewBackend for NativeSavePreviews<'_> {
     }
     fn load_preview(&mut self, asset_path: &Path) {
         if let Err(error) = self.renderer.load_save_preview(asset_path) {
-            eprintln!("{}: {error}", asset_path.display());
+            crate::native_log::error!("{}: {error}", asset_path.display());
         }
     }
     fn texture(&self, asset_path: &Path) -> Option<&Self::Texture> {
@@ -199,10 +199,27 @@ impl super::Application {
         command: SaveDialogCommand,
     ) -> io::Result<()> {
         if let Some(ticks) = command.delay_ticks() {
+            self.ui.begin_save_command(kind, &command);
             self.run_native_after(ticks, move |app| app.process_save_command(kind, command));
             return Ok(());
         }
         self.process_save_command(kind, command)
+    }
+
+    /// Shared by the load dialog and a save imported through desktop file drop.
+    pub(super) fn run_load_save(&mut self, id: i32) -> io::Result<()> {
+        let missing = self.saves.slot(id).missing_mods(&self.mods.mod_strings());
+        let command = SaveDialogCommand::Load(id);
+        if missing.is_empty() {
+            self.handle_save_command(SaveDialogKind::Load, command)?;
+        } else {
+            self.ui.menus.confirm(
+                "@warning",
+                self.ui.bundle.format("mod.missing", &[&missing.join("\n")]),
+                mindustry::ui::menus::MenuCommand::SaveDialog(SaveDialogKind::Load, command),
+            );
+        }
+        Ok(())
     }
 
     fn process_save_command(
@@ -229,17 +246,15 @@ impl super::Application {
                 if matches!(command, SaveDialogCommand::Add(_)) {
                     return Err(error);
                 }
-                eprintln!("{error}");
+                crate::native_log::error!("{error}");
                 match command {
                     SaveDialogCommand::Load(_) => {
                         self.reset_saved_game()?;
                         self.ui.show_error_message("@save.corrupted");
                     }
                     SaveDialogCommand::Save(_) => {
-                        self.ui.show_error_message(format!(
-                            "{}\n{error}",
-                            self.ui.bundle.resolve("@savefail")
-                        ));
+                        let message = format!("[accent]{}", self.ui.bundle.resolve("@savefail"));
+                        self.ui.show_exception(&message, &error);
                     }
                     _ => self.ui.show_error_message(error.to_string()),
                 }
@@ -255,6 +270,10 @@ impl super::Application {
         command: &SaveDialogCommand,
     ) -> io::Result<bool> {
         match command {
+            SaveDialogCommand::CautiousLoad(id) => {
+                self.run_load_save(*id)?;
+                return Ok(true);
+            }
             SaveDialogCommand::Load(id) => self.load_saved_game(*id)?,
             SaveDialogCommand::Save(id) => self.save_game_slot(*id)?,
             SaveDialogCommand::Add(name) => {
@@ -269,7 +288,9 @@ impl super::Application {
                 });
             }
             SaveDialogCommand::Delete(id) => self.delete_game_save(*id)?,
-            SaveDialogCommand::PersistSettings => self.ui.settings.settings.force_save()?,
+            SaveDialogCommand::Rename(id, name) => {
+                self.saves.slot(*id).set_name(name.clone(), &mut self.ui.settings.settings);
+            }
             SaveDialogCommand::Import => {
                 let request = FileChooser::open(["msav"])
                     .submit_multi(&self.ui.bundle)
@@ -359,14 +380,13 @@ impl super::Application {
             .borrow()
             .get_missing_assets(&self.asset_cache)
             .into_iter()
-            .map(|asset| format!("{}: {}", asset.base().asset_type.name(), asset.base().path))
+            .map(|asset| {
+                let base = asset.base();
+                format!("[accent]{}: [lightgray]{}", base.asset_type.name(), base.path)
+            })
             .collect::<Vec<_>>();
         if !missing.is_empty() {
-            self.ui.show_info(format!(
-                "{}\n{}",
-                self.ui.bundle.resolve("@save.assets.missing.info"),
-                missing.join("\n")
-            ));
+            self.ui.error_message.show_missing_assets(missing);
         }
         Ok(())
     }
@@ -386,7 +406,7 @@ impl super::Application {
             self.logic.units.network_client = self.net.client();
         }
         if self.logic.state.is_editor() && !was_client {
-            return self.with_editor_simulation(|editor, logic, services| {
+            self.with_editor_simulation(|editor, logic, services| {
                 let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
                 let mut frame = mindustry::core::runtime_context::UnitFrameContext {
                     state: &mut logic.state,
@@ -399,7 +419,9 @@ impl super::Application {
                     services,
                 };
                 editor.resume_editing(&mut logic.world, &mut access, &mut frame)
-            });
+            })?;
+            self.editor_presence_shown();
+            return Ok(());
         }
         if self
             .resume_editor_playtest()
@@ -427,11 +449,9 @@ impl super::Application {
                     .ok_or_else(|| io::Error::other("Current save is null in runExitSave task"))
                     .and_then(|id| app.save_game_slot(id));
                 if let Err(error) = result {
-                    eprintln!("{error}");
-                    app.ui.show_error_message(format!(
-                        "{}\n{error}",
-                        app.ui.bundle.resolve("@savefail")
-                    ));
+                    crate::native_log::error!("{error}");
+                    let message = format!("[accent]{}", app.ui.bundle.resolve("@savefail"));
+                    app.ui.show_exception(&message, &error);
                 }
                 app.reset_saved_game()
             });
@@ -541,7 +561,7 @@ impl super::Application {
                 }
             }
             Err(error) => {
-                eprintln!("{error}");
+                crate::native_log::error!("{error}");
                 self.ui.show_error_message("@map.invalid");
                 self.logic.world.set_invalid_map(true);
                 self.logic.world.set_generating(false);
@@ -571,9 +591,6 @@ impl super::Application {
     /// No Settings/World/Logic owner is copied to get around the backend borrow.
     pub(super) fn update_save_controller(&mut self, delta_ticks: f32) -> io::Result<()> {
         self.poll_native_files()?;
-        let mods = self.mods.mod_strings();
-        self.ui.load_dialog.installed_mods.clone_from(&mods);
-        self.ui.save_dialog.installed_mods = mods;
         self.ui.update_saves(self.logic.state.is_menu());
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -607,12 +624,12 @@ impl super::Application {
                 self.logic.state.is_game(),
                 &self.logic.world.app_tasks,
             ) {
-                eprintln!("{error}");
+                crate::native_log::error!("{error}");
             }
         }
         // Preview tasks log their exception independently of the completed save.
         if let Err(error) = self.flush_save_previews() {
-            eprintln!("{error}");
+            crate::native_log::error!("{error}");
         }
         Ok(())
     }
@@ -714,7 +731,7 @@ impl super::Application {
                             if let Err(error) =
                                 self.complete_native_ui_file(purpose, selection.files)
                             {
-                                eprintln!("{error}");
+                                crate::native_log::error!("{error}");
                                 self.ui.show_error_message(error.to_string());
                             }
                         }
@@ -725,7 +742,7 @@ impl super::Application {
                             if let Err(error) =
                                 self.complete_native_canvas_file(purpose, selection.files)
                             {
-                                eprintln!("{error}");
+                                crate::native_log::error!("{error}");
                                 self.ui.show_error_message(error.to_string());
                             }
                         }
@@ -777,11 +794,8 @@ impl super::Application {
                         Ok::<_, io::Error>(())
                     })();
                     if let Err(error) = result {
-                        eprintln!("{error}");
-                        self.ui.show_error_message(format!(
-                            "{}\n{error}",
-                            self.ui.bundle.resolve("@save.import.fail")
-                        ));
+                        crate::native_log::error!("{error}");
+                        self.ui.show_exception("@save.import.fail", &error);
                     }
                 }
                 self.ui.save_command_completed(kind, &command);
@@ -798,7 +812,7 @@ impl super::Application {
                 match result {
                     Ok(()) => self.ui.save_command_completed(kind, &command),
                     Err(error) => {
-                        eprintln!("{error}");
+                        crate::native_log::error!("{error}");
                         self.ui.save_command_failed(kind);
                         self.ui.show_error_message(error.to_string());
                     }

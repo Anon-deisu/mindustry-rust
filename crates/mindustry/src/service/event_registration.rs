@@ -1,17 +1,30 @@
 // Source: core/src/mindustry/service/GameService.java
 //! Activated service listener registration on the canonical synchronous bus.
-//! The client host calls init once after creating its real backend. The periodic
-//! timer, initial content checks and remaining build/research/UI listeners are
-//! separate integration work; this module does not activate an absent backend.
+//! The client host calls init once after creating its real backend.
 
 use crate::{
     arc::events::EventListener,
-    core::simulation_events::{self, SimulationEventBus, SimulationEvents},
+    content::{Blocks, Items, UnitTypes},
+    core::simulation_events::{self, SimulationEventBus, SimulationEventContext, SimulationEvents},
+    ctype::ContentType,
+    entities::bullet::BulletDefinition,
     game::event_type::{
-        ClientLoadEvent, LaunchItemEvent, MapMakeEvent, MapPublishEvent, SchematicCreateEvent,
-        SectorLaunchEvent, WaveEvent, WinEvent,
+        ClientChatEvent, ClientLoadEvent, ClientPreConnectEvent, GeneratorPressureExplodeEvent,
+        LaunchItemEvent, MapMakeEvent, MapPublishEvent, PayloadDropEvent, PickupEvent, PlayerJoin,
+        SchematicCreateEvent, SectorCaptureEvent, SectorLaunchEvent, TurnEvent,
+        UnitBulletDestroyEvent, UnitControlEvent, UnlockEvent, WaveEvent, WinEvent,
     },
+    service::Achievement,
+    world::blocks::defense::runtime::DefenseBlock,
 };
+
+fn complete(context: &mut SimulationEventContext<'_>, achievement: Achievement) {
+    context
+        .service
+        .as_deref_mut()
+        .unwrap()
+        .complete(achievement, &context.achievement);
+}
 
 /// The same immediate-versus-ClientLoad branch as GameService.init.
 pub fn init(events: &SimulationEventBus, client_loaded: bool) {
@@ -30,8 +43,45 @@ pub fn init(events: &SimulationEventBus, client_loaded: bool) {
 fn register_events(events: &SimulationEventBus) {
     simulation_events::register_service_triggers(events);
     simulation_events::register_service_unit_destroyed(events);
+    events.on(&EventListener::<SimulationEvents, TurnEvent>::new(
+        |_, context, _| {
+            context.service.as_deref_mut().unwrap().turn(
+                context.planets,
+                context.state,
+                context.world,
+                context.units.world,
+                context.net.client(),
+                &context.achievement,
+            );
+            Ok(())
+        },
+    ));
     simulation_events::register_service_building_bullet_destroyed(events);
     simulation_events::register_service_unit_created_types(events);
+    events.on(&EventListener::<SimulationEvents, UnitControlEvent>::new(
+        |_, context, event| {
+            if let Some(reference) = event
+                .unit
+                .as_ref()
+                .and_then(|unit| context.units.unit_block_building(unit))
+            {
+                let block = context.building(&reference).block.clone();
+                if block == context.world.block_ref(Blocks::ROUTER) {
+                    complete(context, Achievement::BecomeRouter);
+                }
+                if context
+                    .world
+                    .defense
+                    .turrets
+                    .blocks
+                    .contains_key(&block.object_id())
+                {
+                    complete(context, Achievement::ControlTurret);
+                }
+            }
+            Ok(())
+        },
+    ));
     simulation_events::register_service_block_destroyed(events);
 
     events.on(&EventListener::<SimulationEvents, MapMakeEvent>::new(
@@ -55,7 +105,83 @@ fn register_events(events: &SimulationEventBus) {
         }),
     );
 
+    events.on(&EventListener::<SimulationEvents, UnlockEvent>::new(
+        |_, context, event| {
+            let key = event.content.key();
+            if key.content_type == ContentType::Item {
+                match key.id {
+                    Items::THORIUM => complete(context, Achievement::ObtainThorium),
+                    Items::TITANIUM => complete(context, Achievement::ObtainTitanium),
+                    _ => {}
+                }
+            }
+            Ok(())
+        },
+    ));
     simulation_events::register_service_unit_drowned(events);
+    events.on(&EventListener::<
+        SimulationEvents,
+        GeneratorPressureExplodeEvent,
+    >::new(|_, context, event| {
+        if context.state.is_campaign()
+            && context.building(&event.build).block
+                == context.world.block_ref(Blocks::NEOPLASIA_REACTOR)
+        {
+            complete(context, Achievement::NeoplasiaExplosion);
+        }
+        Ok(())
+    }));
+    events.on(
+        &EventListener::<SimulationEvents, UnitBulletDestroyEvent>::new(|_, context, event| {
+            let Some(player_id) = context
+                .local_player_id
+                .filter(|_| context.state.is_campaign())
+            else {
+                return Ok(());
+            };
+            let scope = context.combat.as_ref().unwrap();
+            let bullet = scope.bullet(&event.bullet);
+            if context.players.player(player_id).team != bullet.team {
+                return Ok(());
+            }
+            let owner = bullet
+                .owner_building()
+                .map(|reference| context.building(reference));
+            let wall = owner
+                .and_then(|building| {
+                    context
+                        .world
+                        .defense
+                        .blocks
+                        .get(&building.block.object_id())
+                })
+                .is_some_and(|definition| {
+                    matches!(
+                        &*definition.borrow(),
+                        DefenseBlock::Wall(_)
+                            | DefenseBlock::ShieldWall(_)
+                            | DefenseBlock::Thruster(_)
+                    )
+                });
+            let eclipse_duo = context.unit(&event.unit).type_id == UnitTypes::ECLIPSE
+                && owner
+                    .is_some_and(|building| building.block == context.world.block_ref(Blocks::DUO));
+            let driver = matches!(
+                scope.combat.bullet_types[bullet.type_id as usize],
+                BulletDefinition::MassDriver(_)
+            );
+            if wall {
+                complete(context, Achievement::KillEnemyPhaseWall);
+            }
+            if eclipse_duo {
+                complete(context, Achievement::KillEclipseDuo);
+            }
+            if driver {
+                complete(context, Achievement::KillMassDriver);
+            }
+            Ok(())
+        }),
+    );
 
     // These are two separate LaunchItemEvent listeners in the source.
     events.on(&EventListener::<SimulationEvents, LaunchItemEvent>::new(
@@ -65,6 +191,18 @@ fn register_events(events: &SimulationEventBus) {
                 .as_deref_mut()
                 .unwrap()
                 .item_launched_achievement(context.state, &context.achievement);
+            Ok(())
+        },
+    ));
+    events.on(&EventListener::<SimulationEvents, PickupEvent>::new(
+        |_, context, event| {
+            let picked_up = event.unit.as_ref().is_some_and(|unit| {
+                crate::core::simulation_events::ActiveGameService::is_t5(context.unit(unit))
+            });
+            if context.unit(&event.carrier).is_player() && context.state.is_campaign() && picked_up
+            {
+                complete(context, Achievement::PickupT5);
+            }
             Ok(())
         },
     ));
@@ -95,9 +233,78 @@ fn register_events(events: &SimulationEventBus) {
             Ok(())
         },
     ));
+    events.on(&EventListener::<SimulationEvents, PlayerJoin>::new(
+        |_, context, _| {
+            context.service.as_deref_mut().unwrap().player_joined(
+                context.net.server(),
+                context.players.player_group.size(),
+                &context.achievement,
+            );
+            Ok(())
+        },
+    ));
     events.on(&EventListener::<SimulationEvents, WinEvent>::new(
         |_, context, _| {
             context.service.as_deref_mut().unwrap().win(context.state);
+            Ok(())
+        },
+    ));
+    events.on(
+        &EventListener::<SimulationEvents, ClientPreConnectEvent>::new(|_, context, event| {
+            context
+                .service
+                .as_deref_mut()
+                .unwrap()
+                .pre_connect(Some(&event.host), &context.achievement);
+            Ok(())
+        }),
+    );
+    events.on(&EventListener::<SimulationEvents, SectorCaptureEvent>::new(
+        |_, context, event| {
+            let planet = &context.planets[event.sector.planet as usize];
+            let sector = &planet.sectors[event.sector.id as usize];
+            context.service.as_deref_mut().unwrap().sector_captured(
+                sector,
+                planet,
+                sector.preset.map(|id| &context.presets[id as usize]),
+                context.state,
+                context.net.client(),
+                &context.achievement,
+            );
+            Ok(())
+        },
+    ));
+    events.on(&EventListener::<SimulationEvents, PayloadDropEvent>::new(
+        |_, context, event| {
+            let rules = &context.state.rules;
+            if context.state.is_campaign()
+                && let Some(reference) = &event.unit
+                && context.unit(&event.carrier).team == rules.default_team
+                && context
+                    .state
+                    .teams
+                    .cores(rules.wave_team)
+                    .iter()
+                    .any(|core| {
+                        let core = context.building(core);
+                        context.unit(reference).within(
+                            core.x,
+                            core.y,
+                            rules.enemy_core_build_radius,
+                        )
+                    })
+            {
+                complete(context, Achievement::DropUnitsCoreZone);
+            }
+            Ok(())
+        },
+    ));
+    events.on(&EventListener::<SimulationEvents, ClientChatEvent>::new(
+        |_, context, event| {
+            // Iconc.alphaaaa: the codepoint in core/assets/icons/icons.properties.
+            if event.message.contains('\u{f6aa}') {
+                complete(context, Achievement::UseAnimdustryEmoji);
+            }
             Ok(())
         },
     ));

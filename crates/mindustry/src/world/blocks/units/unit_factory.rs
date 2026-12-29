@@ -107,15 +107,8 @@ impl UnitFactory {
         };
         crate::world::consumers::ConsumptionInputs {
             items: Some(items),
-            liquids: None,
-            payloads: None,
-            fixed_payloads: Vec::new(),
-            payload_inventory: None,
-            payload_filters: Vec::new(),
-            item_multiplier: None,
-            liquid_multiplier: None,
-            payload_multiplier: None,
             multiplier: Some(rules.unit_cost(team)),
+            ..Default::default()
         }
     }
     pub fn maximum_accepted(&self, item: ContentId, team: TeamId, rules: &Rules) -> i32 {

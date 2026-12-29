@@ -1321,6 +1321,14 @@ impl InputState {
             && (key == Key::AnyKey && !self.held.is_empty()
                 || key != Key::AnyKey && self.held.contains(&key))
     }
+    /// Arc Input.ctrl() checks physical modifiers, not Binding.control.
+    pub fn ctrl(&self) -> bool {
+        if cfg!(target_os = "macos") {
+            self.pressed(Key::Sym)
+        } else {
+            self.pressed(Key::ControlLeft) || self.pressed(Key::ControlRight)
+        }
+    }
     pub fn tapped(&self, key: Key) -> bool {
         key != Key::Unset && self.tapped.contains(&key)
     }

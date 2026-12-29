@@ -1,29 +1,47 @@
 // Source: server/src/mindustry/server/ServerControl.java
+// Source: Arc/backends/backend-headless/src/arc/backend/headless/HeadlessApplication.java (post, exit)
 use crate::{
     commands::{self, COMMANDS},
     config,
     maps::ShuffleMode,
+    rule_file,
     runtime::ServerRuntime,
-    socket_input::SocketInput,
+    server_log::{self, ServerLog},
+    socket_input::{SocketEvent, SocketInput},
 };
 use mindustry::{
-    arc::events::EventListener,
-    arc::settings::SettingValue,
-    core::{State, simulation_events::SimulationEvents},
+    arc::{events::EventListener, settings::SettingValue, util::TimerTask},
+    core::{State, net_server::dispatch_administration_events, simulation_events::SimulationEvents},
+    entities::application_tasks::ApplicationTask,
     game::{Gamemode, Team, event_type::GameOverEvent},
     io::SaveOptions,
+    net::administration::Administration,
 };
 use std::{
-    cell::RefCell,
-    fs::{self, OpenOptions},
-    io::{self, Write},
+    cell::{Cell, RefCell},
+    fs, io,
     path::PathBuf,
     rc::Rc,
-    time::{Duration, Instant},
 };
 
 const DEFAULT_RULES: &str =
     "reactorExplosions: false\nlogicUnitBuild: false\nlogicUnitDeconstruct: false";
+
+fn mod_state(state: mindustry::modding::mods::ModState) -> String {
+    serde_json::to_value(state).unwrap().as_str().unwrap().into()
+}
+
+#[derive(Clone)]
+pub enum ServerTask {
+    Startup(Vec<String>),
+    Command(String),
+    Save(PathBuf, SaveOptions),
+    Load(PathBuf),
+    Reload(mindustry::maps::Map),
+    SaveSettings,
+    Exit,
+}
+
 pub struct ServerControl {
     pub runtime: ServerRuntime,
     pub handler: mindustry::arc::util::command_handler::CommandHandler<&'static str>,
@@ -32,13 +50,15 @@ pub struct ServerControl {
     pub in_game_over_wait: bool,
     game_overs: Rc<RefCell<Vec<mindustry::TeamId>>>,
     suggested: Option<String>,
-    next_game: Option<(Instant, mindustry::maps::Map)>,
-    next_settings_save: Instant,
+    next_game: Option<TimerTask>,
+    current_task: Rc<Cell<Option<ServerTask>>>,
     socket: Option<SocketInput>,
-    current_log_file: Option<PathBuf>,
+    pub logger: ServerLog,
 }
 impl ServerControl {
-    pub fn new(runtime: ServerRuntime) -> io::Result<Self> {
+    pub fn new(mut runtime: ServerRuntime) -> io::Result<Self> {
+        let debug = runtime.settings.get_bool("debug");
+        runtime.settings.put("debug", SettingValue::Bool(debug));
         let rules_file = runtime.data_directory.join("rules.hjson");
         if !rules_file.exists() && !runtime.settings.has("globalrules") {
             fs::write(&rules_file, DEFAULT_RULES)?;
@@ -66,9 +86,9 @@ impl ServerControl {
             game_overs,
             suggested: None,
             next_game: None,
-            next_settings_save: Instant::now() + Duration::from_secs(60),
+            current_task: Rc::new(Cell::new(None)),
             socket: None,
-            current_log_file: None,
+            logger: ServerLog::new(debug),
         };
         if let Some(previous) = control
             .runtime
@@ -76,74 +96,129 @@ impl ServerControl {
             .get_string("globalrules")
             .map(str::to_owned)
         {
-            let mut rules = if rules_file.exists() {
-                mindustry::io::json_reader::parse_hjson(&fs::read_to_string(&rules_file)?)
-                    .map_err(io::Error::other)?
-            } else {
-                serde_json::json!({})
-            };
-            let old =
-                mindustry::io::json_reader::parse_hjson(&previous).map_err(io::Error::other)?;
-            rules
-                .as_object_mut()
-                .ok_or_else(|| io::Error::other("Global rules must be an object"))?
-                .extend(
-                    old.as_object()
-                        .ok_or_else(|| io::Error::other("Global rules must be an object"))?
-                        .clone(),
-                );
-            fs::write(rules_file, serde_json::to_vec_pretty(&rules)?)?;
-            control.runtime.settings.remove("globalrules");
+            match rule_file::migrate(&rules_file, &previous) {
+                Ok(()) => control.runtime.settings.remove("globalrules"),
+                Err(error) => control.log(&format!("[E] Failed to load previous global rules: {error}"))?,
+            }
         }
-        control.toggle_socket()?;
+        control.runtime.logic.world.app_tasks.timer().schedule_repeating(
+            control.runnable(ServerTask::SaveSettings),
+            60.0,
+            60.0,
+            -1,
+        );
         for message in std::mem::take(&mut control.runtime.initial_messages) {
             control.log(&message)?;
         }
+        let loaded = control.runtime.mods.ordered_mods().len();
+        if loaded > 0 {
+            control.log(&format!("{loaded} mods loaded."))?;
+        }
+        let disabled: Vec<_> = control.runtime.mods.mods.iter()
+            .filter(|loaded| !loaded.enabled())
+            .map(|loaded| format!(
+                "[E] - {} ({})",
+                loaded.meta.name.as_deref().unwrap_or("null"),
+                mod_state(loaded.state)
+            ))
+            .collect();
+        if !disabled.is_empty() {
+            control.log(&format!("[E] There were errors loading {} mod(s):", disabled.len()))?;
+            for line in disabled {
+                control.log(&line)?;
+            }
+        }
+        control.toggle_socket()?;
         Ok(control)
     }
     pub fn log(&mut self, text: &str) -> io::Result<()> {
-        let date = chrono::Local::now().format("%m-%d-%Y %H:%M:%S").to_string();
-        let line = format!("[{date}] {text}");
-        println!("{line}");
-        if self.runtime.settings.get_bool("logging") {
-            let max = self.runtime.settings.get_int("maxLogLength") as u64;
-            if let Some(path) = &self.current_log_file {
-                if fs::metadata(path)?.len() > max {
-                    writeln!(
-                        OpenOptions::new().append(true).open(path)?,
-                        "[End of log file. Date: {date}]"
-                    )?;
-                    self.current_log_file = None;
-                }
-            }
-            if self.current_log_file.is_none() {
-                let mut index = 0;
-                loop {
-                    let path = self
-                        .runtime
-                        .data_directory
-                        .join(format!("logs/log-{index}.txt"));
-                    if !path.exists() || fs::metadata(&path)?.len() < max {
-                        self.current_log_file = Some(path);
-                        break;
+        server_log::message(text);
+        self.flush_logs()
+    }
+    pub fn flush_logs(&mut self) -> io::Result<()> {
+        self.logger.flush(&self.runtime.settings, &mut self.socket)
+    }
+    // The runnable shares the canonical Core.app queue with simulation tasks.
+    // Dispatch it at that exact position after releasing Logic's mutable borrow.
+    fn runnable(&self, task: ServerTask) -> ApplicationTask {
+        let current = self.current_task.clone();
+        ApplicationTask::Runnable(Rc::new(move || current.set(Some(task.clone()))))
+    }
+    pub fn post(&self, task: ServerTask) {
+        self.runtime.logic.world.app_tasks.post(self.runnable(task));
+    }
+    pub fn run_app_tasks(&mut self) -> io::Result<()> {
+        if let Some(mut socket) = self.socket.take() {
+            match socket.poll() {
+                Ok(events) => {
+                    for event in events {
+                        match event {
+                            SocketEvent::Connected(address) => self.log(&format!(
+                                "Received command socket connection: /{address}"
+                            ))?,
+                            SocketEvent::Command(command) => self.post(ServerTask::Command(command)),
+                            SocketEvent::Disconnected(address) => self.log(&format!(
+                                "Lost command socket connection: /{address}"
+                            ))?,
+                        }
                     }
-                    index += 1;
+                    self.socket = Some(socket);
+                }
+                Err(error) => self.socket_error(error)?,
+            }
+        }
+        let queue = self.runtime.logic.world.app_tasks.clone();
+        queue.try_run(|task| {
+            self.runtime
+                .with_runtime_services(|logic, services| logic.run_app_task(task, services))?;
+            if let Some(task) = self.current_task.take() {
+                self.run_task(task)?;
+            }
+            Ok(())
+        })
+    }
+    fn run_task(&mut self, task: ServerTask) -> io::Result<()> {
+        match task {
+            ServerTask::Startup(args) => self.run_startup(&args)?,
+            ServerTask::Command(command) => self.handle_command(&command)?,
+            ServerTask::Save(file, options) => {
+                self.runtime.save_game(&file, &options)?;
+                self.log(&format!("Saved to {}.", file.display()))?;
+            }
+            ServerTask::Load(file) => {
+                match self.runtime.load_save(&file) {
+                    Ok(()) => {
+                        self.runtime.logic.state.rules.sector = None;
+                        self.runtime.logic.units.rules.sector = None;
+                        self.log("Save loaded.")?;
+                        self.runtime.set_state(State::Playing)?;
+                        self.open_server()?;
+                    }
+                    Err(_) => self.log("[E] Failed to load save. Outdated or corrupt file.")?,
                 }
             }
-            writeln!(
-                OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(self.current_log_file.as_ref().unwrap())?,
-                "{line}"
-            )?;
-        }
-        if let Some(socket) = &mut self.socket {
-            socket.log(text)?;
+            ServerTask::Reload(map) => {
+                self.next_game = None;
+                match self.runtime.reload_map(map, self.last_mode) {
+                    Ok(()) => self.in_game_over_wait = false,
+                    Err(error) => {
+                        self.log(&format!("[E] {error}"))?;
+                        self.runtime.network.close_server()?;
+                    }
+                }
+            }
+            ServerTask::SaveSettings => {
+                self.runtime
+                    .net_server
+                    .admins
+                    .force_save(&mut self.runtime.settings)?;
+                self.runtime.settings.force_save()?;
+            }
+            ServerTask::Exit => self.exit = true,
         }
         Ok(())
     }
-    pub fn run_startup(&mut self, args: &[String]) -> io::Result<()> {
+    fn run_startup(&mut self, args: &[String]) -> io::Result<()> {
         use mindustry::arc::util::command_handler::ResponseType;
 
         if self.runtime.settings.get_bool("autoUpdate") {
@@ -215,18 +290,18 @@ impl ServerControl {
                 if let Some(command) = commands::closest(name) {
                     self.suggested = Some(line.replace(name, command.name));
                     self.log(&format!(
-                        "Command not found. Did you mean \"{}\"?",
+                        "[E] Command not found. Did you mean \"{}\"?",
                         command.name
                     ))?;
                 } else {
-                    self.log("Invalid command. Type 'help' for help.")?;
+                    self.log("[E] Invalid command. Type 'help' for help.")?;
                 }
                 return Ok(());
             }
             ResponseType::FewArguments | ResponseType::ManyArguments => {
                 let command = response.command.unwrap();
                 let message = format!(
-                    "Too {} command arguments. Usage: {} {}",
+                    "[E] Too {} command arguments. Usage: {} {}",
                     if response.response_type == ResponseType::FewArguments {
                         "few"
                     } else {
@@ -307,7 +382,8 @@ impl ServerControl {
                 self.runtime.version.build_string()
             )),
             "exit" => {
-                self.exit = true;
+                self.runtime.network.dispose()?;
+                self.post(ServerTask::Exit);
                 output.push("Shutting down server.".into());
             }
             "stop" => {
@@ -423,14 +499,9 @@ impl ServerControl {
                 }
             }
             "reloadassets" => {
-                self.runtime.reload_assets()?;
+                output.extend(self.runtime.reload_assets()?);
                 if self.runtime.data_assets.is_empty() {
-                    output.push("No valid asset files found.".into());
-                } else {
-                    output.push(format!(
-                        "Loaded {} data asset files.",
-                        self.runtime.data_assets.len()
-                    ));
+                    output.push("[E] No valid asset files found.".into());
                 }
             }
             "status" => {
@@ -455,7 +526,11 @@ impl ServerControl {
                         self.runtime.logic.units.units.len(),
                         state.enemies
                     ));
-                    output.push(format!("  {} FPS", self.runtime.frames_per_second));
+                    output.push(format!(
+                        "  {} FPS, {} MB used.",
+                        self.runtime.frames_per_second,
+                        crate::native_memory::megabytes()?
+                    ));
                     let players: Vec<_> = self.runtime.logic.players.iter_group().collect();
                     if players.is_empty() {
                         output.push("  No players connected.".into());
@@ -482,24 +557,26 @@ impl ServerControl {
                 }
             }
             "mods" => {
+                if self.runtime.mods.mods.is_empty() {
+                    output.push("No mods found.".into());
+                } else {
+                    output.push("Mods:".into());
+                }
                 for loaded in &self.runtime.mods.mods {
                     output.push(format!(
-                        "{} {}{}",
+                        "  {} {}{}",
                         loaded.meta.display_name.as_deref().unwrap_or("null"),
                         loaded.meta.version.as_deref().unwrap_or("null"),
                         if loaded.enabled() {
                             String::new()
                         } else {
-                            format!(" ({:?})", loaded.state)
+                            format!(" ({})", mod_state(loaded.state))
                         }
                     ));
                 }
-                if output.is_empty() {
-                    output.push("No mods found.".into());
-                }
                 output.push(format!(
                     "Mod directory: {}",
-                    self.runtime.mods.directory.display()
+                    std::path::absolute(&self.runtime.mods.directory)?.display()
                 ));
             }
             "mod" => {
@@ -534,10 +611,9 @@ impl ServerControl {
                 }
             }
             "js" => {
-                output.push(self.runtime.run_script_console(args[0]));
-                for log in self.runtime.scripts.take_logs().map_err(io::Error::other)? {
-                    output.push(format!("[{}] {}: {}", log.level, log.source, log.message));
-                }
+                let result = self.runtime.run_script_console(args[0]);
+                self.flush_script_logs()?;
+                output.push(result);
             }
             "say" => {
                 self.require_game()?;
@@ -546,7 +622,9 @@ impl ServerControl {
                 output.push(format!("Server: {}", args[0]));
             }
             "pause" => {
-                self.require_game()?;
+                if self.runtime.logic.state.is_menu() {
+                    return Err(io::Error::other("Cannot pause without a game running."));
+                }
                 self.runtime.auto_paused = false;
                 self.runtime.set_state(if args[0] == "on" {
                     State::Paused
@@ -564,28 +642,21 @@ impl ServerControl {
             }
             "rules" => {
                 let path = self.runtime.data_directory.join("rules.hjson");
-                let mut rules =
-                    mindustry::io::json_reader::parse_hjson(&fs::read_to_string(&path)?)
-                        .map_err(io::Error::other)?;
+                let mut rules = rule_file::read(&path)?;
                 if args.is_empty() {
-                    output.push(
-                        mindustry::io::json_reader::normalize_hjson(&fs::read_to_string(&path)?)
-                            .map_err(io::Error::other)?,
-                    );
+                    output.push(format!("Rules:\n{}", rule_file::render(&rules)));
                 } else {
                     if args.len() < 2 {
                         return Err(io::Error::other(
                             "Invalid usage. Specify which rule to remove or add.",
                         ));
                     }
-                    let object = rules
-                        .as_object_mut()
-                        .ok_or_else(|| io::Error::other("Global rules must be an object"))?;
                     match args[0] {
                         "remove" => {
-                            object.remove(args[1]).ok_or_else(|| {
+                            rules.shift_remove(args[1]).ok_or_else(|| {
                                 io::Error::other("Rule not defined, so not removed.")
                             })?;
+                            output.push(format!("Rule '{}' removed.", args[1]));
                         }
                         "add" => {
                             if args.len() < 3 {
@@ -593,18 +664,27 @@ impl ServerControl {
                                     "Missing last argument. Specify which value to set the rule to.",
                                 ));
                             }
-                            let value = mindustry::io::json_reader::parse(args[2])
-                                .map_err(io::Error::other)?;
-                            let mut field = serde_json::Map::new();
-                            field.insert(args[1].into(), value.clone());
-                            self.runtime
-                                .logic
-                                .state
-                                .rules
-                                .read_json_fields(&field.into(), &self.runtime.content)
-                                .map_err(io::Error::other)?;
-                            self.runtime.logic.units.rules = self.runtime.logic.state.rules.clone();
-                            object.insert(args[1].into(), value);
+                            let value = rule_file::command_value(args[2])
+                                .and_then(|(value, display)| {
+                                    self.runtime.logic.state.rules.read_named_json_field(
+                                        args[1],
+                                        &value,
+                                        &self.runtime.content,
+                                    )?;
+                                    Ok((value, display))
+                                });
+                            match value {
+                                Ok((value, display)) => {
+                                    self.runtime.logic.units.rules =
+                                        self.runtime.logic.state.rules.clone();
+                                    output.push(format!("Changed rule: {}: {display}", args[1]));
+                                    rules.shift_remove(args[1]);
+                                    rules.insert(args[1].into(), value);
+                                }
+                                Err(error) => {
+                                    output.push(format!("[E] Error parsing rule JSON: {error}"));
+                                }
+                            }
                         }
                         _ => {
                             return Err(io::Error::other(
@@ -612,21 +692,17 @@ impl ServerControl {
                             ));
                         }
                     }
-                    fs::write(path, serde_json::to_vec_pretty(&rules)?)?;
+                    fs::write(path, rule_file::render(&rules))?;
                     if self.runtime.network.server() {
                         self.runtime.send_rules()?;
                     }
-                    output.push("Global rules updated.".into());
                 }
             }
-            "dumpsettings" => output.extend(self.runtime.settings.keys().map(|key| {
-                format!(
-                    "{key}: {}",
-                    config::display(self.runtime.settings.get(key).unwrap())
-                )
-            })),
+            "dumpsettings" => output.extend(config::dump(&self.runtime.settings)?),
             "fillitems" => {
-                self.require_game()?;
+                if !self.runtime.logic.state.is_game() {
+                    return Err(io::Error::other("Not playing. Host first."));
+                }
                 let team = if args.is_empty() {
                     1
                 } else {
@@ -690,27 +766,21 @@ impl ServerControl {
             }
             "playerlimit" => {
                 if args.is_empty() {
+                    let limit = Administration::get_player_limit(&self.runtime.settings, true);
                     output.push(format!(
                         "Player limit is currently {}.",
-                        self.runtime.settings.get_int("playerlimit")
+                        if limit == 0 { "off".into() } else { limit.to_string() }
                     ));
+                } else if args[0] == "off" {
+                    Administration::set_player_limit(&mut self.runtime.settings, 0);
+                    output.push("Player limit disabled.".into());
                 } else {
-                    let limit = if args[0] == "off" {
-                        0
-                    } else {
-                        args[0].parse::<i32>().map_err(io::Error::other)?
-                    };
-                    if limit < 0 || (limit == 0 && args[0] != "off") {
+                    let limit = mindustry::arc::util::strings::parse_int(args[0], 0);
+                    if limit <= 0 {
                         return Err(io::Error::other("Limit must be a number above 0."));
                     }
-                    self.runtime
-                        .settings
-                        .put("playerlimit", SettingValue::Int(limit));
-                    output.push(if args[0] == "off" {
-                        "Player limit disabled.".into()
-                    } else {
-                        format!("Player limit is now {limit}.")
-                    });
+                    Administration::set_player_limit(&mut self.runtime.settings, limit);
+                    output.push(format!("Player limit is now {limit}."));
                 }
             }
             "config" => self.configure(args, &mut output)?,
@@ -768,11 +838,7 @@ impl ServerControl {
                 ) {
                     return Err(io::Error::other("No (valid) save data found for slot."));
                 }
-                self.runtime.load_save(&file)?;
-                self.runtime.logic.state.rules.sector = None;
-                self.runtime.set_state(State::Playing)?;
-                self.log("Save loaded.")?;
-                self.open_server()?;
+                self.post(ServerTask::Load(file));
             }
             "save" => {
                 self.require_game()?;
@@ -786,8 +852,7 @@ impl ServerControl {
                     }),
                     ..SaveOptions::default()
                 };
-                self.runtime.save_game(&file, &options)?;
-                output.push(format!("Saved to {}.", file.display()));
+                self.post(ServerTask::Save(file, options));
             }
             "saves" => {
                 output.push("Save files: ".into());
@@ -838,7 +903,9 @@ impl ServerControl {
                 }
             }
             "kick" => {
-                self.require_game()?;
+                if !self.runtime.logic.state.is_game() {
+                    return Err(io::Error::other("Not hosting a game yet. Calm down."));
+                }
                 let Some(player) = self
                     .runtime
                     .logic
@@ -902,31 +969,18 @@ impl ServerControl {
                     }
                     _ => return Err(io::Error::other("Invalid type.")),
                 }
-                let banned: Vec<_> = self
-                    .runtime
-                    .network
-                    .connections
-                    .values()
-                    .filter(|connection| {
-                        connection.player.is_some()
-                            && self
-                                .runtime
-                                .net_server
-                                .admins
-                                .get_info_optional(&connection.uuid)
-                                .is_some_and(|info| info.banned)
-                    })
-                    .map(|connection| (connection.id, connection.player.unwrap()))
-                    .collect();
-                for (connection, player) in banned {
-                    let player_name = self
-                        .runtime
-                        .logic
-                        .players
-                        .player(player)
-                        .name
-                        .as_deref()
-                        .unwrap_or("null");
+                self.runtime.with_runtime_services(dispatch_administration_events)?;
+                let mut banned = Vec::new();
+                for player in self.runtime.logic.players.iter_group() {
+                    let connection = self.runtime.network.connections.values()
+                        .find(|connection| connection.player == Some(player.id))
+                        .ok_or_else(|| io::Error::other("Server player has no NetConnection"))?;
+                    if self.runtime.net_server.admins.is_id_banned(&connection.uuid) {
+                        banned.push((connection.id, player.name.clone()));
+                    }
+                }
+                for (connection, player_name) in banned {
+                    let player_name = player_name.as_deref().unwrap_or("null");
                     self.runtime
                         .send_message(&format!("[scarlet]{player_name} has been banned."))?;
                     self.runtime.net_server.kick(
@@ -975,6 +1029,7 @@ impl ServerControl {
                 {
                     return Err(io::Error::other("That IP/ID is not banned!"));
                 }
+                self.runtime.with_runtime_services(dispatch_administration_events)?;
                 output.push(format!("Unbanned player: {}", args[0]));
             }
             "pardon" => {
@@ -990,7 +1045,14 @@ impl ServerControl {
                 output.push(format!("Pardoned player: {}", display_name.unwrap()));
             }
             "admin" => {
-                self.require_game()?;
+                if !self.runtime.logic.state.is_game() {
+                    return Err(io::Error::other("Open the server first."));
+                }
+                if !matches!(args[0], "add" | "remove") {
+                    return Err(io::Error::other(
+                        "Second parameter must be either 'add' or 'remove'.",
+                    ));
+                }
                 let name = mindustry::arc::util::strings::strip_colors(args[1]);
                 let player = self
                     .runtime
@@ -999,73 +1061,35 @@ impl ServerControl {
                     .iter_group()
                     .find(|player| player.plain_name().eq_ignore_ascii_case(&name))
                     .map(|player| player.id);
-                let session = match player {
-                    Some(player) => self
-                        .runtime
-                        .network
-                        .connections
-                        .values()
-                        .find(|connection| connection.player == Some(player))
-                        .map(|connection| {
-                            (
-                                connection.uuid.clone(),
-                                connection.player,
-                                connection.usid.clone(),
-                            )
-                        }),
-                    None => self
-                        .runtime
-                        .network
-                        .connections
-                        .values()
-                        .find(|connection| connection.uuid == args[1])
-                        .map(|connection| {
-                            (
-                                connection.uuid.clone(),
-                                connection.player,
-                                connection.usid.clone(),
-                            )
-                        }),
-                };
-                let uuid = session
-                    .as_ref()
-                    .map_or_else(|| args[1].to_owned(), |session| session.0.clone());
-                let player = session.as_ref().and_then(|session| session.1);
-                let known_usid = self
-                    .runtime
-                    .net_server
-                    .admins
-                    .get_info_optional(&uuid)
-                    .and_then(|info| info.admin_usid.clone());
-                if session.is_none() && known_usid.is_none() {
-                    return Err(io::Error::other(
-                        "Nobody with that name or ID could be found. Use the player's UUID.",
-                    ));
-                }
-                let usid = session
-                    .as_ref()
-                    .map(|session| session.2.clone())
-                    .or(known_usid);
-                match args[0] {
-                    "add" => {
-                        self.runtime
-                            .net_server
-                            .admins
-                            .admin_player(&uuid, usid.as_deref().unwrap_or(""));
+                let session = self.runtime.network.connections.values().find(|connection| {
+                    match player {
+                        Some(id) => connection.player == Some(id),
+                        None => connection.uuid == args[1] && self.runtime.logic.players.iter_group()
+                            .any(|player| connection.player == Some(player.id)),
                     }
-                    "remove" => {
-                        self.runtime.net_server.admins.unadmin_player(&uuid);
+                });
+                let uuid = session.as_ref().map_or(args[1], |connection| connection.uuid.as_str());
+                let admins = &mut self.runtime.net_server.admins;
+                let target = admins.get_info_optional(uuid).ok_or_else(|| io::Error::other(
+                    "Nobody with that name or ID could be found. If adding an admin by name, make sure they're online; otherwise, use their UUID.",
+                ))?;
+                let display_name = target.plain_last_name();
+                let add = args[0] == "add";
+                if add {
+                    if let Some(connection) = &session {
+                        admins.admin_player(uuid, &connection.usid);
+                    } else {
+                        // An offline player keeps their existing (possibly null) adminUsid.
+                        admins.get_info(uuid).admin = true;
+                        admins.save();
                     }
-                    _ => {
-                        return Err(io::Error::other(
-                            "Second parameter must be either 'add' or 'remove'.",
-                        ));
-                    }
+                } else {
+                    admins.unadmin_player(uuid);
                 }
-                if let Some(player) = player {
-                    self.runtime.logic.players.player_mut(player).admin = args[0] == "add";
+                if let Some(player) = session.and_then(|connection| connection.player) {
+                    self.runtime.logic.players.player_mut(player).admin = add;
                 }
-                output.push(format!("Changed admin status of player: {}", args[1]));
+                output.push(format!("Changed admin status of player: {display_name}"));
             }
             "admins" => {
                 let admins = self.runtime.net_server.admins.get_admins();
@@ -1100,9 +1124,9 @@ impl ServerControl {
                             info.id,
                             info.last_name
                         ));
-                        output.push(format!("  all names used: {:?}", info.names));
+                        output.push(format!("  all names used: [{}]", info.names.join(", ")));
                         output.push(format!("  IP: {}", info.last_ip));
-                        output.push(format!("  all IPs used: {:?}", info.ips));
+                        output.push(format!("  all IPs used: [{}]", info.ips.join(", ")));
                         output.push(format!("  times joined: {}", info.times_joined));
                         output.push(format!("  times kicked: {}", info.times_kicked));
                     }
@@ -1128,9 +1152,19 @@ impl ServerControl {
                 self.handle_command(&command)?;
             }
             "gc" => {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "The Rust runtime has no JVM heap or System.gc operation.",
+                let before = crate::native_memory::megabytes()?;
+                self.runtime.scripts.collect_garbage();
+                mindustry::game::map_objectives::collect_map_objectives();
+                let logic = &mut self.runtime.logic;
+                logic.players.collect_retired();
+                logic.world.fires.collect_unreferenced();
+                logic.world.puddles.collect_unreferenced();
+                logic.world.world_labels.collect_unreferenced();
+                logic.weather.collect_unreferenced();
+                let after = crate::native_memory::megabytes()?;
+                output.push(format!(
+                    "{} MB collected. Memory usage now at {after} MB.",
+                    before - after
                 ));
             }
             _ => unreachable!("All upstream registered commands are dispatched above"),
@@ -1139,13 +1173,15 @@ impl ServerControl {
     }
     fn configure(&mut self, args: &[&str], output: &mut Vec<String>) -> io::Result<()> {
         if args.is_empty() {
+            output.push("All config values:".into());
             for config in config::all() {
                 output.push(format!(
-                    "{}: {}\n  {}",
+                    "| {}: {}",
                     config.name,
-                    config::display(self.runtime.settings.get(config.key).unwrap()),
-                    config.description
+                    config::display(self.runtime.settings.get(config.key).unwrap())
                 ));
+                output.push(format!("| | {}", config.description));
+                output.push("|".into());
             }
             return Ok(());
         }
@@ -1167,17 +1203,27 @@ impl ServerControl {
                         SettingValue::Bool(args[1] == "on" || args[1] == "true")
                     }
                     SettingValue::Int(_) => {
-                        SettingValue::Int(args[1].parse().map_err(io::Error::other)?)
+                        SettingValue::Int(args[1].parse().map_err(|_| {
+                            io::Error::other(format!("Not a valid number: {}", args[1]))
+                        })?)
                     }
                     SettingValue::String(_) => SettingValue::String(args[1].replace("\\n", "\n")),
                     _ => unreachable!(),
                 }
             };
             self.runtime.settings.put(config.key, value);
-            self.runtime.settings.force_save()?;
-            if config.name.starts_with("socketInput") {
+            if config.name == "debug" {
+                server_log::set_debug(self.runtime.settings.get_bool("debug"));
+            } else if config.name.starts_with("socketInput") {
+                self.runtime.with_runtime_services(|logic, services| {
+                    logic.fire_logic_trigger(
+                        mindustry::game::event_type::Trigger::SocketConfigChanged,
+                        services,
+                    )
+                })?;
                 self.toggle_socket()?;
             }
+            self.runtime.settings.force_save()?;
         }
         output.push(if args.len() > 1 {
             format!(
@@ -1273,44 +1319,66 @@ impl ServerControl {
                 "You must provide a subnet to add or remove."
             }));
         }
+        if name == "dos-ban" {
+            match args[0].to_lowercase().as_str() {
+                "add" => {
+                    admins.blacklist_dos(args[1]);
+                    output.push(format!("Dos banned: {}", args[1]));
+                }
+                "remove" => {
+                    admins.unblacklist_dos(args[1]);
+                    output.push(format!("Removed dos ban: {}", args[1]));
+                }
+                action => return Err(io::Error::other(format!("Unrecognized action: {action}"))),
+            }
+            return Ok(());
+        }
         match (name, args[0]) {
             ("subnet-ban", "add") => {
                 if admins.subnet_bans.iter().any(|value| value == args[1]) {
                     return Err(io::Error::other("That subnet is already banned."));
                 }
                 admins.add_subnet_ban(args[1]);
+                output.push(format!("Banned {}**", args[1]));
             }
             ("subnet-ban", "remove") => {
                 if !admins.subnet_bans.iter().any(|value| value == args[1]) {
                     return Err(io::Error::other("That subnet isn't banned."));
                 }
                 admins.remove_subnet_ban(args[1]);
+                output.push(format!("Unbanned {}**", args[1]));
             }
-            ("dos-ban", "add") => admins.blacklist_dos(args[1]),
-            ("dos-ban", "remove") => admins.unblacklist_dos(args[1]),
             ("name-ban", "add") => {
                 if admins.banned_names.iter().any(|value| value == args[1]) {
                     return Err(io::Error::other("That name regex is already banned."));
                 }
-                admins.add_name_ban(args[1])?;
+                admins.add_name_ban(args[1])
+                    .map_err(|error| io::Error::other(format!("Invalid regex: {error}")))?;
+                output.push(format!("Banned names by regex: {}", args[1]));
             }
             ("name-ban", "remove") => {
-                if !admins.banned_names.iter().any(|value| value == args[1]) {
-                    return Err(io::Error::other("That name isn't banned."));
-                }
-                admins.banned_names.retain(|pattern| pattern != args[1]);
+                let index = admins.banned_names.iter().position(|pattern| pattern == args[1])
+                    .ok_or_else(|| io::Error::other("That name isn't banned."))?;
+                admins.banned_names.remove(index);
                 admins.save();
+                output.push(format!("Unbanned regex: {}", args[1]));
             }
-            ("whitelist", action @ ("add" | "remove")) => {
-                if admins.get_info_optional(args[1]).is_none() {
-                    return Err(io::Error::other(
-                        "Player ID not found. Use the ID displayed when a player joins a server.",
-                    ));
-                }
-                if action == "add" {
-                    admins.whitelist(args[1]);
-                } else {
-                    admins.unwhitelist(args[1]);
+            ("whitelist", action) => {
+                let player = admins.get_info_optional(args[1]).ok_or_else(|| {
+                    io::Error::other("Player ID not found. You must use the ID displayed when a player joins a server.")
+                })?.plain_last_name();
+                match action {
+                    "add" => {
+                        admins.whitelist(args[1]);
+                        output.push(format!("Player '{player}' has been whitelisted."));
+                    }
+                    "remove" => {
+                        admins.unwhitelist(args[1]);
+                        output.push(format!("Player '{player}' has been un-whitelisted."));
+                    }
+                    _ => return Err(io::Error::other(
+                        "Incorrect usage. Provide add/remove as the second argument.",
+                    )),
                 }
             }
             _ => {
@@ -1319,22 +1387,32 @@ impl ServerControl {
                 ));
             }
         }
-        output.push(format!("{name} {}: {}", args[0], args[1]));
         Ok(())
     }
     fn toggle_socket(&mut self) -> io::Result<()> {
         self.socket = None;
         if self.runtime.settings.get_bool("socket") {
-            self.socket = Some(SocketInput::bind((
-                self.runtime
-                    .settings
-                    .get_string("socketInputAddress")
-                    .unwrap(),
-                u16::try_from(self.runtime.settings.get_int("socketInputPort"))
-                    .map_err(io::Error::other)?,
-            ))?);
+            match SocketInput::bind(
+                self.runtime.settings.get_string("socketInputAddress").unwrap(),
+                self.runtime.settings.get_int("socketInputPort"),
+            ) {
+                Ok(socket) => self.socket = Some(socket),
+                Err(error) => self.socket_error(error)?,
+            }
         }
         Ok(())
+    }
+    fn socket_error(&mut self, error: io::Error) -> io::Result<()> {
+        match error.kind() {
+            io::ErrorKind::AddrInUse => self.log(
+                "[E] Command input socket already in use. Is another instance of the server running?",
+            ),
+            io::ErrorKind::ConnectionReset => Ok(()),
+            _ => {
+                self.log("[E] Terminating socket server.")?;
+                self.log(&format!("[E] {error}"))
+            }
+        }
     }
     fn autosaves(&self) -> io::Result<Vec<(PathBuf, std::time::SystemTime)>> {
         let mut result = Vec::new();
@@ -1352,7 +1430,9 @@ impl ServerControl {
         Ok(result)
     }
     fn cancel_play_task(&mut self) {
-        self.next_game = None;
+        if let Some(task) = self.next_game.take() {
+            task.cancel();
+        }
         self.in_game_over_wait = false;
     }
 
@@ -1373,9 +1453,9 @@ impl ServerControl {
 
     pub fn flush_script_logs(&mut self) -> io::Result<()> {
         for log in self.runtime.scripts.take_logs().map_err(io::Error::other)? {
-            self.log(&format!("[{}] {}: {}", log.level, log.source, log.message))?;
+            server_log::script(log);
         }
-        Ok(())
+        self.flush_logs()
     }
 
     fn dispatch_logic_events(&mut self) -> io::Result<()> {
@@ -1447,11 +1527,11 @@ impl ServerControl {
                     )?)?;
             }
             self.log(&format!("Selected next map to be {}.", map.plain_name()))?;
+            self.cancel_play_task();
             self.in_game_over_wait = true;
-            self.next_game = Some((
-                Instant::now()
-                    + Duration::from_secs(self.runtime.settings.get_int("roundExtraTime") as u64),
-                map,
+            self.next_game = Some(self.runtime.logic.world.app_tasks.timer().schedule(
+                self.runnable(ServerTask::Reload(map)),
+                self.runtime.settings.get_int("roundExtraTime") as f32,
             ));
         } else {
             let connections: Vec<_> = self.runtime.network.connections.keys().copied().collect();
@@ -1468,34 +1548,8 @@ impl ServerControl {
         Ok(())
     }
     pub fn update(&mut self, delta: f32) -> io::Result<()> {
-        self.runtime
-            .with_runtime_services(|logic, services| logic.run_app_tasks(services))?;
-        if let Some(socket) = &mut self.socket {
-            let commands = socket.poll()?;
-            for command in commands {
-                self.handle_command(&command)?;
-            }
-        }
-        for message in self.runtime.update_network()? {
-            self.log(&message)?;
-        }
-        let now = Instant::now();
-        if self
-            .next_game
-            .as_ref()
-            .is_some_and(|(deadline, _)| now >= *deadline)
-        {
-            let (_, map) = self.next_game.take().unwrap();
-            match self.runtime.reload_map(map, self.last_mode) {
-                Ok(()) => {
-                    self.in_game_over_wait = false;
-                }
-                Err(error) => {
-                    self.log(&format!("Map load failed: {error}"))?;
-                    self.runtime.network.close_server()?;
-                }
-            }
-        }
+        self.runtime.update_network()?;
+        self.flush_logs()?;
         if self.runtime.logic.state.is_playing()
             && self.runtime.settings.get_bool("autosave")
             && self.runtime.autosave_count.get_first(
@@ -1523,6 +1577,7 @@ impl ServerControl {
                 .to_string_lossy()
                 .replace(' ', "_");
             let stamp = chrono::Local::now().format("%m-%d-%Y_%H-%M-%S");
+            self.log("Autosaving...")?;
             let saved = self.runtime.save_game(
                 &self
                     .runtime
@@ -1560,14 +1615,6 @@ impl ServerControl {
         if let Some(error) = self.runtime.logic.player_errors.first() {
             return Err(io::Error::other(error.to_string()));
         }
-        if now >= self.next_settings_save {
-            self.runtime
-                .net_server
-                .admins
-                .force_save(&mut self.runtime.settings)?;
-            self.runtime.settings.force_save()?;
-            self.next_settings_save = now + Duration::from_secs(60);
-        }
         if self.runtime.network.server() {
             self.runtime
                 .network
@@ -1577,12 +1624,15 @@ impl ServerControl {
         Ok(())
     }
     pub fn dispose(&mut self) -> io::Result<()> {
-        self.runtime.network.dispose()?;
+        if self.runtime.network.active() {
+            self.runtime.network.dispose()?;
+        }
         self.runtime
             .net_server
             .admins
             .force_save(&mut self.runtime.settings)?;
         self.runtime.settings.force_save()?;
+        self.flush_logs()?;
         self.socket = None;
         Ok(())
     }

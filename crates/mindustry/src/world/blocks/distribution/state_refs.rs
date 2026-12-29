@@ -71,37 +71,17 @@ pub fn incinerate_effect(
     );
     let from =
         block_unit_world::resolve_building(world, access, source, detached_unit, detached_building);
-    let edge = crate::world::edges::get_facing_edge(
-        &world.tiles,
-        world.resolve_block(&from.block).size,
-        from.tile_x(),
-        from.tile_y(),
-        building.tile_x(),
-        building.tile_y(),
-    );
-    let edge2 = crate::world::edges::get_facing_edge(
-        &world.tiles,
-        world.resolve_block(&building.block).size,
-        building.tile_x(),
-        building.tile_y(),
-        from.tile_x(),
-        from.tile_y(),
-    );
-    if let (Some(edge), Some(edge2)) = (edge, edge2) {
-        if building.was_visible {
-            let (x, y) = (
-                (edge.worldx() + edge2.worldx()) / 2.0,
-                (edge.worldy() + edge2.worldy()) / 2.0,
-            );
-            frame.emit_plain_effect(
-                &world.timers,
-                "coreBurn",
-                x,
-                y,
-                0.0,
-                crate::arc::graphics::Color::WHITE,
-            );
-        }
+    let edge = crate::world::edges::get_facing_edge_building(world, from, building);
+    let edge2 = crate::world::edges::get_facing_edge_building(world, building, from);
+    if building.was_visible {
+        frame.emit_plain_effect(
+            &world.timers,
+            "coreBurn",
+            (edge.worldx() + edge2.worldx()) / 2.0,
+            (edge.worldy() + edge2.worldy()) / 2.0,
+            0.0,
+            crate::arc::graphics::Color::WHITE,
+        );
     }
 }
 pub fn handle_core_item(
@@ -130,7 +110,8 @@ pub fn handle_core_item(
     drop(definition_body);
     let team = building.team;
     if team == frame.state.rules.default_team {
-        *frame.state.stats.core_item_count.entry(item).or_insert(0) += 1;
+        let count = frame.state.stats.core_item_count.entry(item).or_default();
+        *count = count.wrapping_add(1);
     }
     let LogisticsState::Core(core) = state(
         world,

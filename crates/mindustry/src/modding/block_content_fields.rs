@@ -7,10 +7,9 @@ use super::{
 use crate::{
     content::ContentRegistry,
     core::World,
-    ctype::{ContentRef, ContentType, ContentValue},
+    ctype::{ContentRef, ContentType},
     entities::CombatWorld,
     io::json_reader::Jval,
-    type_::Category,
     world::{
         blocks::distribution::runtime::LogisticsBlock,
         meta::{BlockFlag, BlockGroup, BuildVisibility},
@@ -72,26 +71,8 @@ pub(crate) fn read_fields(
             "forceTeam" => {
                 block.force_team = Some(super::content_parser::parse_team(value)?.id);
             }
-            "cacheLayer" => assign_cache_layer(&mut block.cache_layer, value, registry)?,
-            "buildingCacheLayer" => {
-                let layer = string(value)?;
-                block.building_cache_layer = match layer.as_str() {
-                    "under" => crate::graphics::building_cache_layer::BuildingCacheLayer::Under,
-                    "normal" => crate::graphics::building_cache_layer::BuildingCacheLayer::Normal,
-                    _ => return Err(format!("Unknown BuildingCacheLayer: '{layer}'")),
-                };
-            }
             "itemFilter" => Field::BoolVec(&mut block.item_filter).assign(value, registry)?,
             "liquidFilter" => Field::BoolVec(&mut block.liquid_filter).assign(value, registry)?,
-            "category" => {
-                let text = string(value)?;
-                block.category = Category::ALL
-                    .into_iter()
-                    .find(|v| v.name() == text)
-                    .ok_or_else(|| format!("Unknown Category: '{text}'"))?;
-            }
-            "group" => block.group = group(&string(value)?)?,
-            "buildVisibility" => block.build_visibility = visibility(&string(value)?)?,
             "flags" => {
                 let Jval::Array(values) = value else {
                     return Err("Block flags require an array".into());
@@ -105,31 +86,6 @@ pub(crate) fn read_fields(
                 }
                 flags.sort_by_key(|flag| *flag as u8);
                 block.flags = flags;
-            }
-            "databaseTabs" => {
-                let add = if let Jval::Object(children) = value {
-                    children
-                        .iter()
-                        .find(|(key, _)| key == "add")
-                        .map(|(_, value)| value)
-                } else {
-                    None
-                };
-                let values = set_values(add.unwrap_or(value))?;
-                let mut read = std::collections::HashSet::new();
-                for value in values {
-                    let key = super::patch_fields::unlockable(&string(value)?, registry)?;
-                    read.insert(if key.content_type == ContentType::Block {
-                        ContentValue::Block(registry.block_reference(key.id))
-                    } else {
-                        ContentValue::Other(key)
-                    });
-                }
-                if add.is_some() {
-                    block.content.database_tabs.extend(read);
-                } else {
-                    block.content.database_tabs = read;
-                }
             }
             _ => {
                 // The typed chain starts with the concrete definition, so
@@ -327,11 +283,11 @@ pub(crate) fn assign_declared(
             }
             Field::OptionalContentVec(target, kind).assign(value, registry)
         }
-        Field::ContentSet(target, kind) => {
+        field @ (Field::ContentSet(..) | Field::UnlockableSet(_)) => {
             let add = if let Jval::Object(children) = value {
                 children
                     .iter()
-                    .find(|(name, _)| name == "add")
+                    .find(|(name, _)| name.eq_ignore_ascii_case("add"))
                     .map(|(_, value)| value)
             } else {
                 None
@@ -342,14 +298,11 @@ pub(crate) fn assign_declared(
                     .cloned()
                     .collect(),
             );
-            let mut read = std::collections::HashSet::new();
-            Field::ContentSet(&mut read, kind).assign(&values, registry)?;
             if add.is_some() {
-                target.extend(read);
+                field.append(&values, registry)
             } else {
-                *target = read;
+                field.assign(&values, registry)
             }
-            Ok(())
         }
         Field::ContentFloatMap(target, kind) => {
             if let Jval::Object(children) = value {
@@ -385,19 +338,8 @@ pub(crate) fn assign_declared(
     }
 }
 
-pub(super) fn declared_int(value: &Jval, registry: &ContentRegistry) -> Result<i32, String> {
-    let mut result = 0;
-    if let Jval::Array(values) = value {
-        for value in values {
-            let Jval::String(name) = value else {
-                return Err("Integer bitfield values must all be strings".into());
-            };
-            result |= env_bits(name)?;
-        }
-    } else {
-        Field::I32(&mut result).assign(value, registry)?;
-    }
-    Ok(result)
+pub(super) fn declared_int(value: &Jval, _: &ContentRegistry) -> Result<i32, String> {
+    super::patch_fields::integer(value)
 }
 
 // Float.valueOf and Double.valueOf accept a type suffix. Arc Json also
@@ -435,7 +377,7 @@ fn set_values(value: &Jval) -> Result<Vec<&Jval>, String> {
         _ => Err("Expected ObjectSet array or values object".into()),
     }
 }
-fn env_bits(name: &str) -> Result<i32, String> {
+pub(super) fn env_bits(name: &str) -> Result<i32, String> {
     use crate::world::meta::env;
     Ok(match name {
         "terrestrial" => env::TERRESTRIAL,
@@ -452,7 +394,7 @@ fn env_bits(name: &str) -> Result<i32, String> {
     })
 }
 
-fn assign_cache_layer(
+pub(super) fn assign_cache_layer(
     target: &mut i32,
     value: &Jval,
     registry: &ContentRegistry,
@@ -478,7 +420,7 @@ fn assign_cache_layer(
     }
 }
 
-fn group(name: &str) -> Result<BlockGroup, String> {
+pub(super) fn group(name: &str) -> Result<BlockGroup, String> {
     Ok(match name {
         "none" => BlockGroup::None,
         "walls" => BlockGroup::Walls,
@@ -495,7 +437,7 @@ fn group(name: &str) -> Result<BlockGroup, String> {
         _ => return Err(format!("Unknown BlockGroup: '{name}'")),
     })
 }
-fn visibility(name: &str) -> Result<BuildVisibility, String> {
+pub(super) fn visibility(name: &str) -> Result<BuildVisibility, String> {
     Ok(match name {
         "hidden" => BuildVisibility::Hidden,
         "shown" => BuildVisibility::Shown,
@@ -512,7 +454,7 @@ fn visibility(name: &str) -> Result<BuildVisibility, String> {
         _ => return Err(format!("Unknown BuildVisibility: '{name}'")),
     })
 }
-fn flag(name: &str) -> Result<BlockFlag, String> {
+pub(super) fn flag(name: &str) -> Result<BlockFlag, String> {
     Ok(match name {
         "core" => BlockFlag::Core,
         "storage" => BlockFlag::Storage,

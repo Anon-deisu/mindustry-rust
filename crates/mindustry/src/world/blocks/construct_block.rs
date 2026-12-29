@@ -614,15 +614,14 @@ impl ConstructRuntime {
                 detached,
             )?
             .unwrap();
-        let mut state = ConstructState::new(world.block_ref(crate::content::Blocks::AIR));
         let previous = if world.resolve_block(&previous).size == size {
             previous
         } else {
             world.block_ref(crate::content::Blocks::AIR)
         };
-        state.set_construct(previous, world.resolve_block(&target), &frame.state.rules);
+        let state = world.construction.states.get_mut(&id).unwrap();
+        state.set_construct(previous, world.blocks.resolve(&target), &frame.state.rules);
         state.prev_build = prev_build;
-        world.construction.states.insert(id, state);
         let tile = world.buildings[&id].tile_ref().clone();
         Self::update_path(world, &tile, access, frame);
         Ok(id)
@@ -655,10 +654,9 @@ impl ConstructRuntime {
                 detached,
             )?
             .unwrap();
-        let mut state = ConstructState::new(world.block_ref(crate::content::Blocks::AIR));
-        state.set_deconstruct(world.resolve_block(&previous), &frame.state.rules);
+        let state = world.construction.states.get_mut(&id).unwrap();
+        state.set_deconstruct(world.blocks.resolve(&previous), &frame.state.rules);
         state.prev_build = prev_build;
-        world.construction.states.insert(id, state);
         let build = world.buildings.get_mut(&id).unwrap();
         build.health = build.max_health * health_fraction;
         let tile = build.tile_ref().clone();
@@ -1030,10 +1028,10 @@ impl ConstructRuntime {
         let kind = world.resolve_block(&block).kind;
         match kind {
             crate::world::BlockKind::OverlayFloor | crate::world::BlockKind::OreBlock => {
-                world.set_overlay_on_tile_with_context(tile, block.clone(), access, frame)
+                world.set_overlay_on_tile_with_context(tile, block.clone(), access, frame)?
             }
             crate::world::BlockKind::Floor => {
-                world.set_floor_on_tile_with_context(tile, block.clone(), access, frame);
+                world.set_floor_on_tile_with_context(tile, block.clone(), access, frame)?;
                 let overlay = &world.resolve_tile(tile).overlay;
                 if !world.resolve_block(overlay).is_overlay()
                     && !world.floor(&block).unwrap().supports_overlay
@@ -1043,7 +1041,7 @@ impl ConstructRuntime {
                         world.block_ref(crate::content::Blocks::AIR),
                         access,
                         frame,
-                    );
+                    )?;
                 }
             }
             crate::world::BlockKind::Block => {

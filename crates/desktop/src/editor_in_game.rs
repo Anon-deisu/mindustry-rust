@@ -5,6 +5,7 @@ use mindustry::{
     entities::unit_creation::UnitCreateContext,
     game::{Gamemode, State, Teams},
     maps::Map,
+    ui::{UiAction, UiInput, fragments::hud_fragment::EditorBlockAction},
     world::{TILE_SIZE, blocks::distribution::runtime::LogisticsBlock, meta::env},
 };
 use std::{collections::HashMap, io};
@@ -22,8 +23,8 @@ impl super::Application {
             .player(self.local_player_id)
             .reference
             .clone();
+        self.hide_editor_dialog();
         self.with_editor_simulation(|editor, logic, services| {
-            editor.hide_completed();
             // The source deliberately does not call Logic.reset: the existing
             // buildings, units, payloads and editor tiles remain the originals.
             logic.state.teams = Teams::default();
@@ -176,5 +177,80 @@ impl super::Application {
         self.camera.y = position.1;
         self.map_render_dirty = true;
         Ok(())
+    }
+
+    // HudFragment.java: editorMain uses the same InputHandler.block on both backends.
+    fn editor_blocks_visible(&self) -> bool {
+        self.logic.state.is_game() && self.logic.state.is_editor() && self.ui.hud.shown()
+    }
+
+    pub(super) fn editor_blocks_scroll_focus(&self) -> bool {
+        self.editor_blocks_visible() && self.ui.hud.editor_blocks.has_scroll_focus(self.input.pointer)
+    }
+
+    pub(super) fn input_editor_blocks(&mut self, event: UiInput) -> io::Result<Option<Vec<UiAction>>> {
+        if self.ui.hud.editor_blocks.color_picker.shown {
+            self.ui.hud.editor_blocks.input_color_picker(event, &mut self.logic.world);
+            return Ok(Some(Vec::new()));
+        }
+        if !self.editor_blocks_visible() || self.ui.has_dialog() || self.ui.chat.shown {
+            return Ok(None);
+        }
+        let action = self.ui.hud.editor_blocks.input(
+            &event,
+            self.input.pointer,
+            self.ui.menu.platform.mobile,
+            &mut self.desktop_input.handler.block,
+            &mut self.logic.world,
+            &mut self.ui.settings.settings,
+            self.native.as_ref().unwrap().renderer.font_metrics(),
+        )?;
+        match action {
+            None => return Ok(None),
+            Some(EditorBlockAction::Team(team)) => self.submit_editor_team(team)?,
+            Some(EditorBlockAction::Favorite(added)) => {
+                if let Some(audio) = &mut self.audio {
+                    let (volume, pitch) = if added { (0.6, 2.0) } else { (0.35, 0.67) };
+                    audio.play_sound(
+                        audio.sound_id("uiFavorite"),
+                        volume * audio.sfx_volume,
+                        pitch, 0.0, false, true,
+                    );
+                }
+            }
+            Some(EditorBlockAction::Text(commands)) => {
+                return Ok(Some(commands.into_iter().map(UiAction::TextFieldCommand).collect()));
+            }
+        }
+        Ok(Some(Vec::new()))
+    }
+
+    pub(super) fn draw_editor_blocks(&mut self) {
+        if !self.editor_blocks_visible() {
+            return;
+        }
+        let player = self.logic.players.player(self.local_player_id);
+        let handler = &self.desktop_input.handler;
+        let mobile_controls = self.mobile_input.as_ref().map(|mobile| {
+            let input = &mobile.input;
+            (input.has_schematic(handler), input.show_cancel(
+                handler, player, &self.logic.world, &self.logic.units, self.ui.menu.console_shown,
+            ))
+        });
+        let renderer = &self.native.as_ref().unwrap().renderer;
+        self.ui.hud.draw_editor_blocks(
+            &mut self.draw_list,
+            &self.logic.world,
+            self.logic.state.rules.planet,
+            player.team,
+            handler.block.as_ref(),
+            self.input.pointer,
+            mobile_controls,
+            &self.ui.settings.settings,
+            &self.ui.bundle,
+            &self.ui.styles,
+            renderer.font_metrics(),
+            renderer,
+        );
     }
 }

@@ -10,42 +10,61 @@ use super::{
     },
 };
 use crate::{
-    EntityId,
+    EntityId, TilePosition,
     core::World,
-    entities::{Unit, UnitWorld, comp::block_unit_comp::BlockUnitComp, entity_pool::EntityHandle},
+    entities::{Unit, UnitWorld, comp::block_unit_comp::BlockUnitComp},
 };
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     hash::{Hash, Hasher},
+    rc::Rc,
 };
+
+#[derive(Debug)]
+struct BuildingIdentity {
+    id: Cell<EntityId>,
+    tile: Cell<TilePosition>,
+}
 
 #[derive(Clone, Debug)]
 pub struct BuildingRef {
     object_id: u64,
-    identity: EntityHandle,
+    identity: Rc<BuildingIdentity>,
 }
 
 impl BuildingRef {
     pub(crate) fn new(object_id: u64, id: EntityId) -> Self {
         Self {
             object_id,
-            identity: EntityHandle::new(id),
+            identity: Rc::new(BuildingIdentity {
+                id: Cell::new(id),
+                tile: Cell::new(0),
+            }),
         }
     }
     pub fn object_id(&self) -> u64 {
         self.object_id
     }
     pub fn id(&self) -> EntityId {
-        self.identity.id()
+        self.identity.id.get()
     }
     pub fn current_id(&self) -> EntityId {
-        self.identity.id()
+        self.id()
     }
     pub(crate) fn set_id(&self, id: EntityId) {
-        self.identity.set_id(id);
+        self.identity.id.set(id);
+    }
+    /// TextureHolder writes Building.pos() at save time, including a building
+    /// that has moved as a payload since a marker captured its reference.
+    pub fn pos(&self) -> TilePosition {
+        self.identity.tile.get()
+    }
+    pub(crate) fn set_pos(&self, position: TilePosition) {
+        self.identity.tile.set(position);
     }
     pub fn reference_count(&self) -> usize {
-        self.identity.reference_count()
+        Rc::strong_count(&self.identity)
     }
     /// Rust allocation identity hash, independent of the generated entity ID.
     /// Java Object does not specify a reproducible numeric identity hash.
@@ -55,7 +74,7 @@ impl BuildingRef {
 }
 impl PartialEq for BuildingRef {
     fn eq(&self, other: &Self) -> bool {
-        self.identity.ptr_eq(&other.identity)
+        Rc::ptr_eq(&self.identity, &other.identity)
     }
 }
 impl Eq for BuildingRef {}

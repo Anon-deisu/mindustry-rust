@@ -35,7 +35,7 @@ pub trait UnitRequirementSource {
 }
 
 pub struct UnitRequirements {
-    pub items: Vec<ItemStack>,
+    pub items: RequirementArray<ItemStack>,
     pub previous: Option<ContentId>,
     pub time: f32,
 }
@@ -48,24 +48,12 @@ impl UnitType {
                 requirements,
                 time,
             } => Some(UnitRequirements {
-                // Recipe transport retains the original consumer array. This
-                // existing material-calculation result owns the computed values.
-                items: requirements
-                    .borrow()
-                    .iter()
-                    .map(|stack| *stack.borrow())
-                    .collect(),
+                items: requirements,
                 previous: Some(previous),
                 time,
             }),
             UnitProductionRecipe::Factory { requirements, time } => Some(UnitRequirements {
-                // This public material-calculation API still returns owned values;
-                // recipe transport and the real consumer retain the original array.
-                items: requirements
-                    .borrow()
-                    .iter()
-                    .map(|stack| *stack.borrow())
-                    .collect(),
+                items: requirements,
                 previous: None,
                 time,
             }),
@@ -100,7 +88,7 @@ impl UnitType {
                     }
                 }
                 Some(UnitRequirements {
-                    items: items.to_array(),
+                    items: items.to_array().into(),
                     previous: None,
                     time,
                 })
@@ -117,7 +105,9 @@ impl UnitType {
             self.total_requirements.replace(Some(Vec::new()));
             if let Some(result) = result {
                 let mut total = ItemSeq::new(source.item_count());
-                total.add_stacks(&result.items);
+                for stack in result.items.borrow().iter() {
+                    total.add_stack(*stack.borrow());
+                }
                 if let Some(previous) = result.previous {
                     total.add_stacks(&source.unit_type(previous).get_total_requirements(source));
                 }
@@ -140,7 +130,7 @@ impl UnitType {
     pub fn get_first_requirements(
         &self,
         source: &dyn UnitRequirementSource,
-    ) -> Ref<'_, Option<Vec<ItemStack>>> {
+    ) -> Ref<'_, Option<RequirementArray<ItemStack>>> {
         if self.first_requirements.borrow().is_none() {
             self.first_requirements.replace(
                 self.get_requirements(source)
@@ -158,8 +148,10 @@ impl UnitType {
                 self.cached_requirements.replace(Some(
                     requirements
                         .items
-                        .into_iter()
+                        .borrow()
+                        .iter()
                         .map(|stack| {
+                            let stack = stack.borrow();
                             ItemStack::new(
                                 stack.item,
                                 crate::ui::format::round_amount(

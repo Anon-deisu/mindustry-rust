@@ -122,7 +122,7 @@ impl Floor {
                 if region.width as i32 / tile_size_pixels != self.tiling_size
                     || region.height as i32 / tile_size_pixels != self.tiling_size
                 {
-                    eprintln!(
+                    crate::arc::util::log::warn!(
                         "Block: {}: In order to prevent crashes, tiling regions must all be valid regions with the same size. Tiling has been disabled. Sprite '{name}' has a width or height inconsistent with other tiles.",
                         block.name
                     );

@@ -104,8 +104,9 @@ impl MassDriver {
         let Some(selected) = selected else {
             return;
         };
-        let distance = ((selected.x - x).powi(2) + (selected.y - y).powi(2)).sqrt();
-        if selected.block != block.reference() || !(distance <= self.range) {
+        if selected.block != block.reference()
+            || !Mathf::within(selected.x, selected.y, x, y, self.range)
+        {
             return;
         }
         let sin = Mathf::absin(time, 6.0, 1.0);
@@ -117,7 +118,7 @@ impl MassDriver {
             x - offset.x,
             y - offset.y,
         );
-        let segments = (distance / crate::world::TILE_SIZE) as i32;
+        let segments = (Mathf::dst(selected.x, selected.y, x, y) / crate::world::TILE_SIZE) as i32;
         for (stroke, color) in [(4.0, Pal::GRAY), (2.0, Pal::PLACING)] {
             draw.stroke = stroke;
             draw.color = color;
@@ -208,18 +209,11 @@ impl DriverRelease {
     pub fn run(self, world: &mut World, units: &mut UnitWorld) {
         building_ref::with_building_ref(world, units, &self.to, |target, world, _| {
             let state = match target {
-                BuildingRefTarget::Live(id) => {
-                    let position = world.buildings[&id].tile;
-                    MassDriver::state_mut(world, position).unwrap()
-                }
-                BuildingRefTarget::Payload(payload) => {
-                    let LogisticsState::MassDriver(state) =
-                        payload.logistics.as_deref_mut().unwrap()
-                    else {
-                        unreachable!()
-                    };
-                    state
-                }
+                BuildingRefTarget::Live(_) => world.logistics.states.get_ref_mut(&self.to),
+                BuildingRefTarget::Payload(payload) => payload.logistics.as_deref_mut(),
+            };
+            let Some(LogisticsState::MassDriver(state)) = state else {
+                unreachable!()
             };
             state
                 .waiting_shooters
@@ -256,6 +250,7 @@ impl MassDriverBuild {
     pub fn on_configure_build_tapped(
         &self,
         config: &MassDriver,
+        world: &World,
         building: &Building,
         other: &Building,
     ) -> DriverConfigureTap {
@@ -269,16 +264,20 @@ impl MassDriverBuild {
                 link: -1,
                 deselect: false,
             }
-        } else if other.block == building.block
-            && within(building, other, config.range)
-            && other.team == building.team
-        {
-            DriverConfigureTap::Configure {
-                link: other.tile,
-                deselect: false,
-            }
         } else {
-            DriverConfigureTap::Continue
+            let tile = world.resolve_tile(building.tile_ref());
+            let block = world.resolve_block(&tile.block);
+            if other.block == building.block
+                && Mathf::dst(other.x, other.y, tile.drawx(block), tile.drawy(block)) <= config.range
+                && other.team == building.team
+            {
+                DriverConfigureTap::Configure {
+                    link: other.tile,
+                    deselect: false,
+                }
+            } else {
+                DriverConfigureTap::Continue
+            }
         }
     }
     pub fn link_valid(&self, config: &MassDriver, world: &World, position: TilePosition) -> bool {
@@ -294,36 +293,31 @@ impl MassDriverBuild {
             return false;
         }
         world.build_at(self.link).is_some_and(|other| {
-            MassDriver::state(world, other.tile).is_some()
-                && other.block == building.block
+            matches!(
+                world.logistics.states.get_ref(&other.reference),
+                Some(LogisticsState::MassDriver(_))
+            ) && other.block == building.block
                 && other.team == building.team
-                && within(building, other, config.range)
+                && Mathf::within(building.x, building.y, other.x, other.y, config.range)
         })
     }
     pub fn shooter_valid(
         &self,
         config: &MassDriver,
         world: &World,
-        position: TilePosition,
+        units: &UnitWorld,
+        building: &Building,
         reference: &DriverBuildingRef,
     ) -> bool {
-        let building = world.build_at(position).unwrap();
-        world
-            .buildings
-            .get(&reference.current_id())
-            .filter(|other| other.reference == *reference)
-            .is_some_and(|other| {
-                // isValid() rejects detached and replaced objects before their fields
-                // are consulted. The strong reference still keeps that object alive.
-                !other.dead
-                    && world
-                        .build_at(other.tile)
-                        .is_some_and(|placed| placed.reference == *reference)
-                    && other.efficiency > 0.0
-                    && other.block == building.block
-                    && MassDriver::state(world, other.tile).is_some_and(|s| s.link == position)
-                    && within(building, other, config.range)
-            })
+        let other = world.resolve_building_ref(units, reference, None);
+        world.building_is_valid(other)
+            && other.efficiency > 0.0
+            && other.block == building.block
+            && matches!(
+                super::state_refs::state(world, units, reference, None, None),
+                Some(LogisticsState::MassDriver(state)) if state.link == building.tile
+            )
+            && Mathf::within(building.x, building.y, other.x, other.y, config.range)
     }
     pub fn accept_item(&self, config: &MassDriver, world: &World, position: TilePosition) -> bool {
         self.accept_item_building(config, world, world.build_at(position).unwrap())
@@ -492,8 +486,10 @@ impl MassDriverBuild {
         draw: &mut DrawList,
     ) {
         let size = world.resolve_block(&building.block).size;
+        let tile = world.resolve_tile(building.tile_ref());
+        let tile_size = world.resolve_block(&tile.block).size;
         let sin = Mathf::absin(time, 6.0, 1.0);
-        let radius = (size as f32 / 2.0 + 1.0) * crate::world::TILE_SIZE + sin - 2.0;
+        let radius = (tile_size as f32 / 2.0 + 1.0) * crate::world::TILE_SIZE + sin - 2.0;
         Drawf::circles(draw, building.x, building.y, radius, Pal::ACCENT);
         for reference in &self.waiting_shooters {
             let shooter = world.resolve_building_ref(units, reference, None);
@@ -509,8 +505,10 @@ impl MassDriverBuild {
                 Pal::PLACE,
             );
         }
-        if self.link_valid(config, world, building.tile) {
+        if self.link_valid_building(config, world, building) {
             let target = world.build_at(self.link).unwrap();
+            let target_size = world.resolve_block(&target.block).size;
+            let radius = (target_size as f32 / 2.0 + 1.0) * crate::world::TILE_SIZE + sin - 2.0;
             Drawf::circles(draw, target.x, target.y, radius, Pal::PLACE);
             Drawf::arrow(
                 draw,
@@ -531,8 +529,4 @@ impl crate::world::blocks::rot_block::RotBlock for MassDriverBuild {
     fn build_rotation(&self, _building: &Building) -> f32 {
         self.rotation
     }
-}
-
-fn within(a: &Building, b: &Building, range: f32) -> bool {
-    (a.x - b.x).powi(2) + (a.y - b.y).powi(2) <= range * range
 }

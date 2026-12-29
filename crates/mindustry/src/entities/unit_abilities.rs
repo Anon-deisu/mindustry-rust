@@ -105,6 +105,7 @@ fn target(unit: &Unit, definition: &crate::type_::UnitType) -> AbilityTarget {
     }
 }
 pub(crate) struct UnitAbilityContext<'a, 'frame, 'services> {
+    active_index: usize,
     pub(crate) world: &'a mut World,
     pub(crate) units: &'a mut crate::entities::UnitWorld,
     pub(crate) combat: &'a mut CombatWorld,
@@ -116,6 +117,9 @@ pub(crate) struct UnitAbilityContext<'a, 'frame, 'services> {
 }
 impl AbilityWorld for UnitAbilityContext<'_, '_, '_> {
     type Unit = Unit;
+    fn active_ability<'a>(&self, unit: &'a mut Unit) -> &'a mut Ability {
+        &mut unit.abilities[self.active_index]
+    }
     fn tile(&self, x: i32, y: i32) -> Option<TilePosition> {
         self.world.tile(x, y).map(|t| t.pos())
     }
@@ -221,6 +225,9 @@ impl AbilityWorld for UnitAbilityContext<'_, '_, '_> {
             .heal(amount);
     }
     fn sound(&mut self, name: &str, x: f32, y: f32, pitch: f32, volume: f32) {
+        if self.headless {
+            return;
+        }
         self.units.ability_events.push(AbilityEvent::Sound {
             name: name.into(),
             x,
@@ -354,14 +361,14 @@ pub(crate) fn update_abilities(
     frame: &mut UnitFrameContext<'_, '_>,
     delta: f32,
 ) -> std::io::Result<()> {
-    let mut abilities = std::mem::take(&mut unit.abilities);
-    let mut result = Ok(());
-    for ability in &mut abilities {
+    for index in 0..unit.abilities.len() {
+        let mut ability = unit.abilities[index].take_slot();
         let (headless, network_client, environment_heat) =
             (units.headless, units.network_client, units.environment_heat);
-        result = ability.update(
+        let result = ability.update(
             unit,
             &mut UnitAbilityContext {
+                active_index: index,
                 world,
                 units,
                 combat,
@@ -373,12 +380,10 @@ pub(crate) fn update_abilities(
             },
             delta,
         );
-        if result.is_err() {
-            break;
-        }
+        unit.abilities[index] = ability;
+        result?;
     }
-    unit.abilities = abilities;
-    result
+    Ok(())
 }
 pub(crate) fn death_abilities(
     unit: &mut Unit,
@@ -387,18 +392,18 @@ pub(crate) fn death_abilities(
     combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
 ) -> std::io::Result<()> {
-    let mut abilities = std::mem::take(&mut unit.abilities);
-    let mut result = Ok(());
-    for ability in &mut abilities {
+    for index in 0..unit.abilities.len() {
+        let mut ability = unit.abilities[index].take_slot();
         let (headless, network_client, environment_heat, delta) = (
             units.headless,
             units.network_client,
             units.environment_heat,
             units.last_delta,
         );
-        result = ability.death(
+        let result = ability.death(
             unit,
             &mut UnitAbilityContext {
+                active_index: index,
                 world,
                 units,
                 combat,
@@ -409,12 +414,10 @@ pub(crate) fn death_abilities(
                 environment_heat,
             },
         );
-        if result.is_err() {
-            break;
-        }
+        unit.abilities[index] = ability;
+        result?;
     }
-    unit.abilities = abilities;
-    result
+    Ok(())
 }
 impl crate::entities::abilities::move_effect_ability::MoveEffectUnit for Unit {
     fn velocity(&self) -> (f32, f32) {
@@ -612,6 +615,7 @@ mod tests {
         unit.vel.x = 1.0;
         let mut ability = MoveEffectAbility::default();
         let mut context = UnitAbilityContext {
+            active_index: 0,
             world: &mut logic.world,
             units: &mut logic.units,
             combat: &mut logic.combat,

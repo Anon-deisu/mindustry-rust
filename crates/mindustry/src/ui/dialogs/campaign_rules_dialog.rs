@@ -1,12 +1,17 @@
 // Source: core/src/mindustry/ui/dialogs/CampaignRulesDialog.java
+use super::network_widgets::{DialogFrame, DialogTooltips};
 use crate::{
     ContentId,
+    arc::scene::ui::tooltip::TooltipTarget,
     game::Difficulty,
     graphics::draw::{DrawList, FontKind, align},
     type_::Planet,
     ui::{
         Bundle, Styles, UiInput,
-        element::{Bounds, WHITE, rgba},
+        element::{Bounds, TextMetrics, WHITE},
+        fonts::icon_code,
+        icon_draw::centered,
+        menu_builder::MenuAssetSource,
     },
 };
 
@@ -75,38 +80,42 @@ enum Hit {
     Difficulty(Difficulty),
     Rule(Rule),
 }
+#[derive(Default)]
 pub struct CampaignRulesDialog {
     pub shown: bool,
     pub planet: Option<ContentId>,
-    viewport: [f32; 2],
-    scale: f32,
-    pointer: [f32; 2],
+    frame: DialogFrame,
     pressed: Option<Hit>,
+    buttons: Vec<(Hit, Bounds)>,
+    tooltips: DialogTooltips,
+    targets: Vec<TooltipTarget>,
+    pane: Bounds,
     scroll: f32,
-}
-impl Default for CampaignRulesDialog {
-    fn default() -> Self {
-        Self {
-            shown: false,
-            planet: None,
-            viewport: [0.0; 2],
-            scale: 1.0,
-            pointer: [0.0; 2],
-            pressed: None,
-            scroll: 0.0,
-        }
-    }
+    limit: f32,
+    drag: Option<(f32, f32)>,
 }
 impl CampaignRulesDialog {
     pub fn show(&mut self, planet: ContentId) {
         self.planet = Some(planet);
         self.shown = true;
-        self.scroll = 0.0;
-        self.pressed = None;
+        self.rebuild();
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
-        self.viewport = [width, height];
-        self.scale = scale;
+        if (width, height, scale) != (self.frame.width, self.frame.height, self.frame.scale) {
+            self.frame.resize(width, height, scale);
+            self.rebuild();
+        }
+    }
+    fn rebuild(&mut self) {
+        self.scroll = 0.0;
+        self.pressed = None;
+        self.drag = None;
+        self.buttons.clear();
+        self.targets.clear();
+        self.tooltips = DialogTooltips::default();
+    }
+    pub fn tooltip_targets(&self) -> Vec<TooltipTarget> {
+        self.targets.clone()
     }
     fn rules(planet: &Planet) -> Vec<Rule> {
         let mut rules = Vec::new();
@@ -127,82 +136,41 @@ impl CampaignRulesDialog {
         }
         rules
     }
-    fn columns(&self) -> usize {
-        if self.viewport[1] > self.viewport[0] {
-            2
-        } else {
-            5
-        }
-    }
-    fn pane(&self) -> Bounds {
-        let width = self.columns() as f32 * 140.0 * self.scale + 20.0 * self.scale;
-        Bounds::new(
-            (self.viewport[0] - width) / 2.0,
-            82.0 * self.scale,
-            width,
-            self.viewport[1] - 154.0 * self.scale,
-        )
-    }
-    fn difficulty(&self, index: usize) -> Bounds {
-        let p = self.pane();
-        Bounds::new(
-            p.x + 10.0 * self.scale + (index % self.columns()) as f32 * 140.0 * self.scale,
-            p.y + p.height
-                - 10.0 * self.scale
-                - (index / self.columns() + 1) as f32 * 50.0 * self.scale
-                + self.scroll,
-            140.0 * self.scale,
-            50.0 * self.scale,
-        )
-    }
-    fn row(&self, index: usize) -> Bounds {
-        let p = self.pane();
-        Bounds::new(
-            p.x + 5.0 * self.scale,
-            p.y + p.height
-                - (30.0
-                    + Difficulty::ALL.len().div_ceil(self.columns()) as f32 * 50.0
-                    + (index + 1) as f32 * 48.0)
-                    * self.scale
-                + self.scroll,
-            p.width - 10.0 * self.scale,
-            48.0 * self.scale,
-        )
-    }
-    fn back(&self) -> Bounds {
-        Bounds::new(
-            self.viewport[0] / 2.0 - 105.0 * self.scale,
-            8.0 * self.scale,
-            210.0 * self.scale,
-            64.0 * self.scale,
-        )
-    }
-    fn hit(&self, planet: &Planet) -> Option<Hit> {
-        let [x, y] = self.pointer;
-        if self.back().contains(x, y) {
+    fn hit(&self) -> Option<Hit> {
+        let [x, y] = self.frame.pointer;
+        if close_bounds(&self.frame).contains(x, y) {
             return Some(Hit::Back);
         }
-        if !self.pane().contains(x, y) {
+        if !self.pane.contains(x, y) {
             return None;
         }
-        for (i, diff) in Difficulty::ALL.iter().enumerate() {
-            if self.difficulty(i).contains(x, y) {
-                return Some(Hit::Difficulty(*diff));
-            }
-        }
-        Self::rules(planet)
+        self.buttons
             .iter()
-            .enumerate()
-            .find(|(i, _)| self.row(*i).contains(x, y))
-            .map(|(_, rule)| Hit::Rule(*rule))
+            .find(|(_, b)| b.contains(x, y))
+            .map(|(hit, _)| *hit)
     }
     /// A returned planet must be saved and applied to the live campaign rules by the owner.
     pub fn input(&mut self, event: UiInput, planet: &mut Planet) -> Option<ContentId> {
         match event {
-            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
-            UiInput::PointerDown => self.pressed = self.hit(planet),
+            UiInput::PointerMoved { x, y } => {
+                self.frame.pointer = [x, y];
+                if let Some((start, scroll)) = self.drag
+                    && (y - start).abs() > 4.0 * self.frame.scale
+                {
+                    self.pressed = None;
+                    self.scroll = (scroll + y - start).clamp(0.0, self.limit);
+                }
+            }
+            UiInput::PointerDown => {
+                self.pressed = self.hit();
+                let [x, y] = self.frame.pointer;
+                if self.limit > 0.0 && self.pane.contains(x, y) {
+                    self.drag = Some((y, self.scroll));
+                }
+            }
             UiInput::PointerUp => {
-                let hit = self.hit(planet);
+                self.drag = None;
+                let hit = self.hit();
                 if self.pressed.take() == hit {
                     match hit {
                         Some(Hit::Back) => {
@@ -220,135 +188,220 @@ impl CampaignRulesDialog {
                 return self.planet;
             }
             UiInput::Scroll { amount } => {
-                let h = (30.0
-                    + Difficulty::ALL.len().div_ceil(self.columns()) as f32 * 50.0
-                    + Self::rules(planet).len() as f32 * 48.0)
-                    * self.scale;
-                self.scroll = (self.scroll + amount * 32.0 * self.scale)
-                    .clamp(0.0, (h - self.pane().height).max(0.0));
+                self.scroll =
+                    (self.scroll + amount * 32.0 * self.frame.scale).clamp(0.0, self.limit);
             }
             _ => {}
         }
         None
     }
-    pub fn draw(&self, list: &mut DrawList, planet: &Planet, bundle: &Bundle, styles: &Styles) {
-        if !self.shown {
-            return;
+    fn register(&mut self, hit: Hit, bounds: Bounds, info: Option<&str>) {
+        self.buttons.push((hit, bounds));
+        if let Some(text) = info {
+            let y = bounds.y.max(self.pane.y);
+            let top = (bounds.y + bounds.height).min(self.pane.y + self.pane.height);
+            if top > y {
+                let clipped = Bounds {
+                    y,
+                    height: top - y,
+                    ..bounds
+                };
+                self.targets
+                    .push(self.tooltips.target(self.buttons.len(), clipped, text));
+            }
         }
-        styles.drawables["black9"].draw(
-            list,
-            Bounds::new(0.0, 0.0, self.viewport[0], self.viewport[1]),
-            self.scale,
-            1.0,
+    }
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        planet: &Planet,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        atlas: &impl MenuAssetSource,
+    ) {
+        self.frame
+            .background(list, bundle, styles, "@campaign.difficulty");
+        let s = self.frame.scale;
+        let columns = if self.frame.height > self.frame.width {
+            2
+        } else {
+            5
+        };
+        let rules = Self::rules(planet);
+        let check = atlas.region("check-off");
+        let check_width = check.width * s;
+        let row_height = (check.height * s).max(metrics.line_height(FontKind::Default, s));
+        let group_width = (columns as f32 * 140.0 + 20.0) * s;
+        let group_height = (Difficulty::ALL.len().div_ceil(columns) as f32 * 50.0 + 20.0) * s;
+        let content_width = rules.iter().fold(group_width, |width, rule| {
+            width.max(
+                check_width
+                    + 4.0 * s
+                    + metrics.width(bundle.resolve(rule.key()), FontKind::Default, s),
+            )
+        });
+        let height = group_height + 10.0 * s + (row_height + 10.0 * s) * rules.len() as f32;
+        let pane_width = content_width + 10.0 * s;
+        let pane = Bounds::new(
+            (self.frame.width - pane_width) / 2.0,
+            82.0 * s,
+            pane_width,
+            self.frame.height - 154.0 * s,
         );
+        self.pane = pane;
+        self.limit = (height - pane.height).max(0.0);
+        self.scroll = self.scroll.min(self.limit);
+        self.buttons.clear();
+        self.targets.clear();
+        let x = pane.x + 5.0 * s;
+        let group_y = pane.y + pane.height - 5.0 * s - group_height + self.scroll;
+        list.push_clip(pane.rect());
         list.color = WHITE;
-        list.text(
-            bundle.resolve("@campaign.difficulty"),
-            [self.viewport[0] / 2.0, self.viewport[1] - 36.0 * self.scale],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Default,
-        );
-        list.push_clip(self.pane().rect());
-        for (i, diff) in Difficulty::ALL.iter().enumerate() {
-            let b = self.difficulty(i);
+        list.nine_patch("button", [x, group_y, group_width, group_height], s);
+        let [px, py] = self.frame.pointer;
+        for (index, diff) in Difficulty::ALL.into_iter().enumerate() {
+            let b = Bounds::new(
+                x + (10.0 + (index % columns) as f32 * 140.0) * s,
+                group_y + group_height - (10.0 + (index / columns + 1) as f32 * 50.0) * s,
+                140.0 * s,
+                50.0 * s,
+            );
+            let state = if self.pressed == Some(Hit::Difficulty(diff)) && b.contains(px, py) {
+                "down"
+            } else if planet.campaign_rules.difficulty == diff {
+                "checked"
+            } else if b.contains(px, py) {
+                "over"
+            } else {
+                "up"
+            };
             styles
                 .get("flatTogglet")
-                .drawable(if planet.campaign_rules.difficulty == *diff {
-                    "checked"
-                } else {
-                    "up"
-                })
+                .drawable(state)
                 .unwrap()
-                .draw(list, b, self.scale, 1.0);
+                .draw(list, b, s, 1.0);
             list.color = WHITE;
             list.text(
                 bundle.resolve(&format!("@{}", diff.localized_key())),
                 [b.x + b.width / 2.0, b.y + b.height / 2.0],
-                self.scale,
+                s,
                 0.0,
                 align::CENTER,
                 FontKind::Default,
             );
+            let info = diff.info(|key, arg| match arg {
+                Some(arg) => bundle.format(key, &[arg]),
+                None => bundle.resolve(&format!("@{key}")).to_owned(),
+            });
+            self.register(Hit::Difficulty(diff), b, Some(&info));
         }
-        for (i, rule) in Self::rules(planet).iter().enumerate() {
-            let b = self.row(i);
+        for (index, rule) in rules.into_iter().enumerate() {
+            let b = Bounds::new(
+                x,
+                group_y - (index + 1) as f32 * (row_height + 10.0 * s),
+                content_width,
+                row_height,
+            );
+            let image = match (rule.checked(planet), b.contains(px, py)) {
+                (true, true) => "checkboxOnOver",
+                (true, false) => "checkboxOn",
+                (false, true) => "checkboxOver",
+                (false, false) => "checkboxOff",
+            };
+            let cy = b.y + b.height / 2.0;
+            styles.get("defaultCheck").drawable(image).unwrap().draw(
+                list,
+                Bounds::new(
+                    x,
+                    cy - check.height * s / 2.0,
+                    check_width,
+                    check.height * s,
+                ),
+                s,
+                1.0,
+            );
             list.color = WHITE;
-            styles
-                .get("defaultCheck")
-                .drawable(if rule.checked(planet) {
-                    "checkboxOn"
-                } else {
-                    "checkboxOff"
-                })
-                .unwrap()
-                .draw(
-                    list,
-                    Bounds::new(
-                        b.x + 4.0 * self.scale,
-                        b.y + b.height / 2.0 - 14.0 * self.scale,
-                        28.0 * self.scale,
-                        28.0 * self.scale,
-                    ),
-                    self.scale,
-                    1.0,
-                );
             list.text(
                 bundle.resolve(rule.key()),
-                [b.x + 44.0 * self.scale, b.y + b.height / 2.0],
-                self.scale,
+                [x + check_width + 4.0 * s, cy],
+                s,
                 0.0,
                 align::LEFT,
                 FontKind::Default,
             );
+            self.register(Hit::Rule(rule), b, bundle.get(rule.info_key()));
         }
         list.pop_clip();
-        let b = self.back();
-        styles
-            .get("defaultt")
-            .drawable("up")
-            .unwrap()
-            .draw(list, b, self.scale, 1.0);
-        list.color = WHITE;
-        list.text(
-            bundle.resolve("@back"),
-            [b.x + b.width / 2.0, b.y + b.height / 2.0],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Default,
-        );
-        match self.hit(planet) {
-            Some(Hit::Difficulty(diff)) => {
-                let text = diff.info(|key, arg| match arg {
-                    Some(arg) => bundle.format(key, &[arg]),
-                    None => bundle.resolve(&format!("@{key}")).to_owned(),
-                });
-                list.color = rgba(0xbfbfbfff);
-                list.text(
-                    text,
-                    [self.pointer[0], self.pointer[1] - 20.0 * self.scale],
-                    self.scale,
-                    0.0,
-                    align::TOP | align::LEFT,
-                    FontKind::Default,
-                );
-            }
-            Some(Hit::Rule(rule)) => {
-                if let Some(text) = bundle.get(rule.info_key()) {
-                    list.color = rgba(0xbfbfbfff);
-                    list.text(
-                        text,
-                        [self.pointer[0], self.pointer[1] - 20.0 * self.scale],
-                        self.scale,
-                        0.0,
-                        align::TOP | align::LEFT,
-                        FontKind::Default,
-                    );
-                }
-            }
-            _ => {}
+        if self.limit > 0.0 {
+            let width = atlas.region("scroll-knob-vertical-black").width * s;
+            let track = Bounds::new(pane.x + pane.width, pane.y, width, pane.height);
+            let knob_height = track.height * track.height / height;
+            let y = track.y + (1.0 - self.scroll / self.limit) * (track.height - knob_height);
+            let style = styles.get("defaultPane");
+            style.drawable("vScroll").unwrap().draw(list, track, s, 1.0);
+            style.drawable("vScrollKnob").unwrap().draw(
+                list,
+                Bounds::new(track.x, y, width, knob_height),
+                s,
+                1.0,
+            );
         }
+        draw_close(
+            &self.frame,
+            self.pressed == Some(Hit::Back),
+            list,
+            bundle,
+            styles,
+            metrics,
+        );
     }
+}
+
+pub(super) fn close_bounds(frame: &DialogFrame) -> Bounds {
+    let s = frame.scale;
+    Bounds::new(frame.width / 2.0 - 105.0 * s, 8.0 * s, 210.0 * s, 64.0 * s)
+}
+
+pub(super) fn draw_close(
+    frame: &DialogFrame,
+    pressed: bool,
+    list: &mut DrawList,
+    bundle: &Bundle,
+    styles: &Styles,
+    metrics: &impl TextMetrics,
+) {
+    let b = close_bounds(frame);
+    let s = frame.scale;
+    let over = b.contains(frame.pointer[0], frame.pointer[1]);
+    let state = if pressed && over {
+        "down"
+    } else if over {
+        "over"
+    } else {
+        "up"
+    };
+    styles
+        .get("defaultt")
+        .drawable(state)
+        .unwrap()
+        .draw(list, b, s, 1.0);
+    let label = bundle.resolve("@back");
+    let width = metrics.width(label, FontKind::Default, s);
+    let cx = b.x + b.width / 2.0;
+    let cy = b.y + b.height / 2.0;
+    list.color = WHITE;
+    centered(
+        list,
+        icon_code("left").unwrap(),
+        [cx - width / 2.0 - 2.0 * s, cy],
+    );
+    list.text(
+        label,
+        [cx + 18.0 * s, cy],
+        s,
+        0.0,
+        align::CENTER,
+        FontKind::Default,
+    );
 }

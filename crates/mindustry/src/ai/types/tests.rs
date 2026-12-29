@@ -67,12 +67,11 @@ fn builder_factory_initializes_team_period_and_preserves_fallback() {
     assert_eq!(builder.rebuild_period, 10.0);
     assert_eq!(builder.flee_range, 500.0);
     assert!(builder.always_flee);
-    assert!(BuilderAI::needs_ground_field(
-        Some(&builder),
-        &unit,
-        &definition,
-        &state
-    ));
+    assert!(BuilderAI::use_fallback(&unit, &state));
+    assert_eq!(
+        BuilderAI::fallback_kind(&unit, &definition, &state),
+        builder_ai::BuilderFallbackKind::Ground
+    );
     let Some(BuilderFallback::Ground(ground)) =
         builder.prepare_fallback(&unit, &definition, &state, 0.0, &mut rng)
     else {
@@ -241,7 +240,7 @@ fn prebuild_mines_only_within_live_wall_center_and_anchor_range() {
         .register_core(SHARDED, core.object_ref(), &logic.state.rules);
     world.buildings.insert(core.id, core);
     let mut indexer = std::mem::take(&mut world.block_indexer);
-    indexer.world_loaded(world);
+    indexer.world_loaded(world, &logic.combat.bullet_types);
     world.block_indexer = indexer;
     logic
         .state
@@ -516,6 +515,7 @@ fn defender_skips_privileged_logic_and_child_segments() {
     assert!(!selected(&logic));
     logic.units.units.get_mut(&2).unwrap().entity_kind = UnitEntityKind::Segment;
     assert!(selected(&logic));
-    logic.units.units.get_mut(&2).unwrap().parent_segment = Some(4);
+    let head = Unit::new_loaded(4, &definition, SHARDED, UnitEntityKind::Segment);
+    logic.units.units.get_mut(&2).unwrap().parent_segment = Some(head.unit_ref());
     assert!(!selected(&logic));
 }

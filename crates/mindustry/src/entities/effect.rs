@@ -363,6 +363,7 @@ pub struct EffectSoundSpawn {
 // Source: core/src/mindustry/entities/effect/MultiEffect.java
 // Source: core/src/mindustry/entities/effect/WrapEffect.java
 // Source: core/src/mindustry/entities/effect/RadialEffect.java
+// Source: core/src/mindustry/entities/effect/SoundEffect.java
 #[derive(Clone)]
 enum EffectCreation {
     Multi(Vec<i32>),
@@ -506,13 +507,11 @@ impl EffectSystem {
         color: Color,
         rotation: f32,
     ) -> i32 {
-        let child = &self.definitions[&effect];
-        let id = self.register(Effect::new(
-            name,
-            child.lifetime,
-            child.clip,
-            wrapper_renderer,
-        ));
+        let wrapped = wrapped_effect(
+            Effect::new(name, 50.0, 0.0, wrapper_renderer),
+            &self.definitions[&effect],
+        );
+        let id = self.register(wrapped);
         self.creation.insert(
             id,
             EffectCreation::Wrap {
@@ -563,76 +562,73 @@ impl EffectSystem {
     pub fn find(&self, name: &str) -> Option<&Effect> {
         self.names.get(name).map(|id| &self.definitions[id])
     }
-    /// Resolve an inline ContentParser Effect at its first typed consumer. The
-    /// field parser stores a unique symbolic name, while this system owns real
-    /// effect ids and lifetime/clip behavior.
-    pub fn find_or_register(&mut self, name: &str) -> Option<&Effect> {
-        if self.names.contains_key(name) {
-            return self.find(name);
+    /// ContentParser allocates effects at field read, independently of which
+    /// ones ever reach a visible camera. Publish them before the next content
+    /// phase can construct more effects, in both desktop and headless worlds.
+    pub fn sync_inline_effects(
+        &mut self,
+        registry: &crate::content::ContentRegistry,
+    ) -> Result<(), String> {
+        for name in registry.inline_effects.take() {
+            self.resolve_inline_child(&name)?;
         }
-        let source = crate::modding::patch_fields::inline_effect_source(name)?;
-        self.register_inline(name, &source).ok()?;
-        self.find(name)
+        Ok(())
     }
+
+    pub fn find_or_register(&mut self, name: &str) -> Option<&Effect> {
+        let id = self.resolve_inline_child(name).ok()?;
+        self.get(id)
+    }
+
     fn register_inline(
         &mut self,
         name: &str,
         source: &crate::io::json_reader::Jval,
     ) -> Result<i32, String> {
+        use crate::io::json_reader::Jval;
         use crate::modding::patch_fields::{InlineEffect, parse_inline_effect};
-        let effect = match parse_inline_effect(source)? {
-            InlineEffect::Basic(mut effect) => {
-                effect.name = name.to_owned();
-                self.register(effect)
+
+        let constructor = parse_inline_effect(source)?;
+        // new MultiEffect(parser.readValue(Effect[].class, data)) constructs
+        // the children before invoking the MultiEffect constructor.
+        if matches!(source, Jval::Array(_)) {
+            let InlineEffect::Multi { children, .. } = constructor else {
+                unreachable!()
+            };
+            let ids = self.resolve_inline_children(&children)?;
+            return Ok(self.register_multi(name, ids));
+        }
+
+        // Object fields are read *after* make(type) calls Effect's constructor.
+        // Reserve its ID before recursively resolving child constructors.
+        let id = self.next_effect;
+        self.next_effect += 1;
+        let mut definition = match constructor {
+            InlineEffect::Basic(base) => base,
+            InlineEffect::Particle(effect) => effect.into_effect(name),
+            InlineEffect::Wave(effect) => effect.into_effect(name),
+            InlineEffect::Triangle(effect) => effect.into_effect(name),
+            InlineEffect::Explosion(effect) => effect.into_effect(name),
+            InlineEffect::Noise { effect, base } => effect.into_effect(base),
+            InlineEffect::Seq { children, base } => {
+                let effects = self.resolve_inline_children(&children)?
+                    .into_iter()
+                    .map(|child| self.definitions[&child].clone())
+                    .collect();
+                SeqEffect::into_effect(base, effects)
             }
-            InlineEffect::Particle(effect) => self.register(effect.into_effect(name)),
-            InlineEffect::Wave(effect) => self.register(effect.into_effect(name)),
-            InlineEffect::Triangle(effect) => self.register(effect.into_effect(name)),
-            InlineEffect::Explosion(effect) => self.register(effect.into_effect(name)),
-            InlineEffect::Noise { effect, mut base } => {
-                base.name = name.to_owned();
-                self.register(effect.into_effect(base))
+            InlineEffect::Multi { children, base } => {
+                let ids = self.resolve_inline_children(&children)?;
+                self.creation.insert(id, EffectCreation::Multi(ids));
+                base
             }
-            InlineEffect::Seq { children, mut base } => {
-                let mut effects = Vec::with_capacity(children.len());
-                for child in children {
-                    let source = crate::modding::patch_fields::inline_effect_source(&child);
-                    let id = if let Some(source) = source {
-                        self.register_inline(&child, &source)?
-                    } else {
-                        self.find(&child)
-                            .ok_or_else(|| format!("Unknown Effect '{child}'"))?
-                            .id
-                    };
-                    effects.push(self.definitions[&id].clone());
-                }
-                base.name = name.to_owned();
-                self.register(SeqEffect::into_effect(base, effects))
-            }
-            InlineEffect::Multi(children) => {
-                let mut ids = Vec::with_capacity(children.len());
-                for child in children {
-                    let source = crate::modding::patch_fields::inline_effect_source(&child);
-                    let id = if let Some(source) = source {
-                        self.register_inline(&child, &source)?
-                    } else {
-                        self.find(&child)
-                            .ok_or_else(|| format!("Unknown Effect '{child}'"))?
-                            .id
-                    };
-                    ids.push(id);
-                }
-                self.register_multi(name, ids)
-            }
-            InlineEffect::Wrap {
-                effect,
-                color,
-                rotation,
-            } => {
-                let id = self.resolve_inline_child(&effect)?;
-                self.register_wrap(name, id, color, rotation)
+            InlineEffect::Wrap { base, effect, color, rotation } => {
+                let effect = self.resolve_inline_child(&effect)?;
+                self.creation.insert(id, EffectCreation::Wrap { effect, color, rotation });
+                wrapped_effect(base, &self.definitions[&effect])
             }
             InlineEffect::Radial {
+                base,
                 effect,
                 amount,
                 spacing,
@@ -640,16 +636,19 @@ impl EffectSystem {
                 length_offset,
                 effect_rotation_offset,
             } => {
-                let id = self.resolve_inline_child(&effect)?;
-                self.register_radial(
-                    name,
+                let effect = self.resolve_inline_child(&effect)?;
+                self.creation.insert(
                     id,
-                    amount,
-                    spacing,
-                    rotation_offset,
-                    length_offset,
-                    effect_rotation_offset,
-                )
+                    EffectCreation::Radial {
+                        effect,
+                        amount,
+                        rotation_spacing: spacing,
+                        rotation_offset,
+                        length_offset,
+                        effect_rotation_offset,
+                    },
+                );
+                base
             }
             InlineEffect::Sound {
                 sounds,
@@ -659,11 +658,9 @@ impl EffectSystem {
                 min_volume,
                 max_volume,
                 effect,
-                mut base,
+                base,
             } => {
-                let child = self.resolve_inline_child(&effect)?;
-                base.name = name.to_owned();
-                let id = self.register(base);
+                let effect = self.resolve_inline_child(&effect)?;
                 self.creation.insert(
                     id,
                     EffectCreation::Sound {
@@ -673,22 +670,27 @@ impl EffectSystem {
                         max_pitch,
                         min_volume,
                         max_volume,
-                        effect: child,
+                        effect,
                     },
                 );
-                id
+                base
             }
         };
-        Ok(effect)
+        definition.name = name.to_owned();
+        self.register_at(id, definition);
+        Ok(id)
     }
+    fn resolve_inline_children(&mut self, children: &[String]) -> Result<Vec<i32>, String> {
+        children.iter().map(|name| self.resolve_inline_child(name)).collect()
+    }
+
     fn resolve_inline_child(&mut self, name: &str) -> Result<i32, String> {
-        if let Some(source) = crate::modding::patch_fields::inline_effect_source(name) {
-            self.register_inline(name, &source)
-        } else {
-            self.find(name)
-                .map(|effect| effect.id)
-                .ok_or_else(|| format!("Unknown Effect '{name}'"))
+        if let Some(id) = self.names.get(name) {
+            return Ok(*id);
         }
+        let source = crate::modding::patch_fields::inline_effect_source(name)
+            .ok_or_else(|| format!("Unknown Effect '{name}'"))?;
+        self.register_inline(name, &source)
     }
     pub fn create(
         &mut self,
@@ -1016,6 +1018,19 @@ fn sample_effect_sound(spawn: EffectSoundSpawn) -> EffectSoundEvent {
         pitch,
         volume,
     }
+}
+
+// WrapEffect.init is called by an enclosing SeqEffect or an effect preview.
+// Until then the wrapper keeps its own constructor and field values.
+fn wrapped_effect(mut base: Effect, child: &Effect) -> Effect {
+    base.definition_data = Some(Rc::new(child.clone()));
+    base.initializer = Some(|effect| {
+        let mut child = effect.definition_data.as_ref().unwrap().downcast_ref::<Effect>().unwrap().clone();
+        child.init();
+        effect.clip = child.clip;
+        effect.lifetime = child.lifetime;
+    });
+    base
 }
 
 // Wrapped effects override create instead of rendering an entity of their own.

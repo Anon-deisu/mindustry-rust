@@ -261,7 +261,7 @@ pub fn time_destroy(
                         range,
                     );
                     if outside_core {
-                        world.set_floor_ref_with_context(x, y, floor.clone(), units, frame);
+                        world.set_floor_ref_with_context(x, y, floor.clone(), units, frame)?;
                     }
                 }
             }

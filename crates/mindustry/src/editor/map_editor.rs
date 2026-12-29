@@ -155,9 +155,9 @@ impl MapEditor {
                 continue;
             }
             if definition.is_overlay() {
-                EditorTile::set_overlay(self, world, x, y, block, false, access, frame);
+                EditorTile::set_overlay(self, world, x, y, block, false, access, frame)?;
             } else if definition.is_floor() {
-                EditorTile::set_floor(self, world, x, y, block, false, access, frame);
+                EditorTile::set_floor(self, world, x, y, block, false, access, frame)?;
             } else {
                 // Both original setBlock overloads use Team.derelict and rotation zero.
                 EditorTile::set_block(
@@ -187,7 +187,7 @@ impl MapEditor {
                     false,
                     access,
                     frame,
-                );
+                )?;
             }
         }
         self.loading = false;
@@ -520,20 +520,20 @@ impl MapEditor {
                 if is_floor {
                     if force_overlay {
                         let reference = self.draw_block.clone();
-                        EditorTile::set_overlay(self, world, wx, wy, reference, false, access, frame);
+                        EditorTile::set_overlay(self, world, wx, wy, reference, false, access, frame)?;
                         changed = true;
                     } else if !(world.floor(&self.draw_block).unwrap().wall_ore
                         && !world.resolve_block(&world.tiles.getn(wx, wy).block).solid)
                     {
                         let reference = self.draw_block.clone();
-                        EditorTile::set_floor(self, world, wx, wy, reference, false, access, frame);
+                        EditorTile::set_floor(self, world, wx, wy, reference, false, access, frame)?;
                         if !world
                             .resolve_block(&world.tiles.getn(wx, wy).overlay)
                             .is_overlay()
                             && !world.floor(&self.draw_block).unwrap().supports_overlay
                         {
                             let air = world.block_ref(crate::content::Blocks::AIR);
-                            EditorTile::set_overlay(self, world, wx, wy, air, false, access, frame);
+                            EditorTile::set_overlay(self, world, wx, wy, air, false, access, frame)?;
                         }
                         changed = true;
                     }

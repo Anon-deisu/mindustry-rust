@@ -1,20 +1,23 @@
 // Source: core/src/mindustry/editor/MapLocalesDialog.java
+mod display_names;
+mod draw;
+mod layout;
+
+use super::map_locale_icons::MapLocaleIcons;
 use super::map_locales_model::{MapLocalesModel, PropertyStatus};
 use crate::{
     arc::scene::ui::{
         text_area::TextArea,
-        text_field::{TextField, TextFieldCommand, TextFieldFilter, TextFieldStyle},
-    },
-    graphics::{
-        Pal,
-        draw::{DrawList, FontKind, align},
+        text_field::{
+            TextField, TextFieldCommand, TextFieldFilter, TextFieldFocusTarget, next_focus,
+        },
+        tooltip::TooltipTarget,
     },
     type_::MapLocales,
     ui::{
-        Bundle, Styles, UiInput,
-        dialogs::network_widgets::DialogFrame,
-        element::{Bounds, TextMetrics, WHITE, rgba},
-        menu_builder::MenuAssetSource,
+        UiInput,
+        dialogs::{network_widgets::DialogFrame, settings_menu_dialog::SettingsScroll},
+        element::{Bounds, TextMetrics},
     },
 };
 use std::{collections::HashMap, io, rc::Rc};
@@ -54,7 +57,8 @@ enum Hit {
     DeleteLocale(String),
     AddLocale,
     ChooseLocale(String),
-    Toggle(usize),
+    SearchByValue(bool),
+    Toggle(PropertyStatus),
     Remove(String),
     More(String),
     Expand(String),
@@ -66,7 +70,7 @@ enum Hit {
     Icon,
     RevertProperty,
     Missing(String, String),
-    PickIcon(String),
+    PickIcon(usize),
     Confirm,
     Cancel,
 }
@@ -78,9 +82,10 @@ struct Card {
     expanded: bool,
     duplicate: bool,
 }
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Field {
     Search,
+    IconSearch,
     NewName,
     NewValue,
     Name(usize),
@@ -98,13 +103,13 @@ pub struct MapLocalesDialog {
     search: TextField,
     new_name: TextField,
     new_value: TextArea,
-    icons: Vec<(String, String)>,
-    icon_search: String,
-    icon_regions: HashMap<String, crate::graphics::draw::TextureRegion>,
+    pub icons: MapLocaleIcons,
+    icon_search: TextField,
+    pub mobile: bool,
     focused: Option<Field>,
     pressed: Option<Hit>,
-    scroll: f32,
-    lang_scroll: f32,
+    scroll: SettingsScroll,
+    lang_scroll: SettingsScroll,
     rebuild: bool,
     init_fields: bool,
     initialized_selection: bool,
@@ -128,13 +133,13 @@ impl Default for MapLocalesDialog {
             search: TextField::default(),
             new_name: TextField::default(),
             new_value: TextArea::default(),
-            icons: Vec::new(),
-            icon_search: String::new(),
-            icon_regions: HashMap::new(),
+            icons: MapLocaleIcons::default(),
+            icon_search: TextField::default(),
+            mobile: false,
             focused: None,
             pressed: None,
-            scroll: 0.,
-            lang_scroll: 0.,
+            scroll: SettingsScroll::default(),
+            lang_scroll: SettingsScroll::default(),
             rebuild: true,
             init_fields: true,
             initialized_selection: false,
@@ -147,23 +152,29 @@ impl Default for MapLocalesDialog {
     }
 }
 impl MapLocalesDialog {
+    pub(crate) fn child_dialog_depth(&self) -> usize {
+        if !self.shown {
+            return 0;
+        }
+        match self.page {
+            Page::Main | Page::ConfirmClose => 0,
+            Page::Filter if self.filter_return != Page::Main => 2,
+            Page::Icons(..) => 2,
+            _ => 1,
+        }
+    }
+
     pub fn active(&self) -> bool {
         self.shown || self.page == Page::ConfirmClose
     }
     fn clip_for_hit(&self, hit: &Hit) -> Option<Bounds> {
-        let s = self.frame.scale;
         match hit {
             Hit::Remove(_)
             | Hit::More(_)
             | Hit::Expand(_)
             | Hit::Missing(..)
             | Hit::PickIcon(_) => Some(self.pane()),
-            Hit::Locale(_) | Hit::LocaleEdit(_) | Hit::DeleteLocale(_) => Some(Bounds::new(
-                0.,
-                140. * s,
-                300. * s,
-                self.frame.height - 210. * s,
-            )),
+            Hit::Locale(_) | Hit::LocaleEdit(_) | Hit::DeleteLocale(_) => Some(self.lang_pane()),
             Hit::ChooseLocale(_) => Some(self.pane()),
             _ => None,
         }
@@ -181,8 +192,14 @@ impl MapLocalesDialog {
     }
     pub fn resize(&mut self, w: f32, h: f32, s: f32) {
         self.frame.resize(w, h, s);
+        self.scroll.release();
+        self.lang_scroll.release();
         self.rebuild = true;
     }
+    pub fn display_names(locale: &str, names: &[String]) -> Vec<(String, String)> {
+        display_names::localized(locale, names)
+    }
+
     pub fn show(&mut self, locales: MapLocales, selected: String, names: Vec<(String, String)>) {
         if !self.initialized_selection {
             self.model.selected_locale = selected.clone();
@@ -198,21 +215,23 @@ impl MapLocalesDialog {
         self.displaced = None;
         self.rebuild = true;
         self.init_fields = true;
-        self.scroll = 0.;
-        self.focused = None;
+        self.scroll = SettingsScroll::default();
+        self.lang_scroll = SettingsScroll::default();
+        self.focus(None);
+        self.pressed = None;
     }
     pub fn set_configured_locale(&mut self, locale: String) {
         self.configured_locale = locale;
     }
-    pub fn set_icon_regions(
-        &mut self,
-        regions: HashMap<String, crate::graphics::draw::TextureRegion>,
-    ) {
-        self.icon_regions = regions;
+    pub fn choosing_icon(&self) -> bool {
+        self.shown && matches!(self.page, Page::Icons(..))
     }
-    pub fn set_icons(&mut self, icons: Vec<(String, String)>) {
-        self.icons = icons;
+
+    pub fn icon_tooltip_targets(&self) -> Vec<TooltipTarget> {
+        self.icons
+            .tooltip_targets(self.pane(), &self.scroll, self.frame.scale)
     }
+
     // The dialog and GameState alias the applied Java MapLocales. Move its unique
     // Rust owner into the editing scope and return it without copying its contents.
     pub fn with_applied_state<R>(
@@ -254,7 +273,10 @@ impl MapLocalesDialog {
         } else {
             &self.model.locales
         };
-        tags.insert("locales".into(), serde_json::to_string(data)?);
+        tags.insert(
+            "locales".into(),
+            crate::io::json_io::write_value(&serde_json::to_value(data)?),
+        );
         if self.commit_apply {
             self.model.last_saved = data.copy();
             self.model.saved = true;
@@ -281,6 +303,7 @@ impl MapLocalesDialog {
     fn field(&self, f: &Field) -> &TextField {
         match f {
             Field::Search => &self.search,
+            Field::IconSearch => &self.icon_search,
             Field::NewName => &self.new_name,
             Field::NewValue => &self.new_value,
             Field::Name(i) => &self.cards[*i].name,
@@ -290,6 +313,7 @@ impl MapLocalesDialog {
     fn field_mut(&mut self, f: &Field) -> &mut TextField {
         match f {
             Field::Search => &mut self.search,
+            Field::IconSearch => &mut self.icon_search,
             Field::NewName => &mut self.new_name,
             Field::NewValue => &mut self.new_value,
             Field::Name(i) => &mut self.cards[*i].name,
@@ -307,6 +331,7 @@ impl MapLocalesDialog {
     }
     pub fn cancel_native_repeat(&mut self, id: u64) {
         self.search.cancel_native_repeat(id);
+        self.icon_search.cancel_native_repeat(id);
         self.new_name.cancel_native_repeat(id);
         self.new_value.cancel_native_repeat(id);
         for c in &mut self.cards {
@@ -323,76 +348,22 @@ impl MapLocalesDialog {
         }
         self.focused = next;
     }
-    fn pane(&self) -> Bounds {
-        let s = self.frame.scale;
-        match self.page {
-            Page::Main => Bounds::new(
-                310. * s,
-                90. * s,
-                self.frame.width - 730. * s,
-                self.frame.height - 235. * s,
-            ),
-            _ => Bounds::new(
-                35. * s,
-                90. * s,
-                self.frame.width - 70. * s,
-                self.frame.height - 200. * s,
-            ),
-        }
-    }
-    fn search_bounds(&self) -> Bounds {
-        let s = self.frame.scale;
-        Bounds::new(
-            if self.page == Page::Main {
-                400. * s
-            } else {
-                self.frame.width / 2. - 125. * s
-            },
-            self.frame.height - 110. * s,
-            250. * s,
-            40. * s,
-        )
-    }
-    fn cols(&self) -> usize {
-        let width = self.frame.width / self.frame.scale;
-        match self.page {
-            Page::Main => (((width - 410.) / 400.) as i32 - 1).max(1) as usize,
-            _ => ((width - 100.) / 400.) as usize,
-        }
-        .max(1)
-    }
-    fn card_bounds(&self, i: usize) -> Bounds {
-        let p = self.pane();
-        let cols = self.cols();
-        let s = self.frame.scale;
-        let height = |index: usize| {
-            if matches!(self.page, Page::Main) && !self.cards[index].expanded {
-                55.
-            } else {
-                205.
-            }
-        };
-        let above: f32 = (i % cols..i)
-            .step_by(cols)
-            .map(|index| height(index) + 10.)
-            .sum();
-        let h = height(i);
-        Bounds::new(
-            p.x + (i % cols) as f32 * 410. * s,
-            p.y + p.height + self.scroll - (above + h + 10.) * s,
-            400. * s,
-            h * s,
-        )
-    }
-
     fn rebuild_cards(&mut self, metrics: &impl TextMetrics) {
         if !matches!(
             self.focused,
-            Some(Field::Search | Field::NewName | Field::NewValue)
+            Some(Field::Search | Field::IconSearch | Field::NewName | Field::NewValue)
         ) {
             self.focus(None);
         }
         self.cards.clear();
+        self.scroll = SettingsScroll::default();
+        if self.choosing_icon() {
+            self.icons.rebuild(
+                &self.icon_search.text().unwrap(),
+                self.frame.width,
+                self.frame.scale,
+            );
+        }
         let specs: Vec<(String, String)> = match &self.page {
             Page::Main => self
                 .model
@@ -433,298 +404,6 @@ impl MapLocalesDialog {
         }
         self.rebuild = false;
     }
-    fn fields(&self) -> Vec<(Field, Bounds)> {
-        let mut out = Vec::new();
-        let s = self.frame.scale;
-        if matches!(self.page, Page::Main | Page::View(_) | Page::Icons(..)) {
-            out.push((Field::Search, self.search_bounds()));
-        }
-        if self.page == Page::Main {
-            out.push((
-                Field::NewName,
-                Bounds::new(
-                    self.frame.width - 405. * s,
-                    self.frame.height - 130. * s,
-                    395. * s,
-                    40. * s,
-                ),
-            ));
-            out.push((
-                Field::NewValue,
-                Bounds::new(
-                    self.frame.width - 405. * s,
-                    self.frame.height - 280. * s,
-                    395. * s,
-                    140. * s,
-                ),
-            ));
-        }
-        for (i, c) in self
-            .cards
-            .iter()
-            .enumerate()
-            .filter(|_| matches!(self.page, Page::Main | Page::View(_)))
-        {
-            let b = self.card_bounds(i);
-            if self.page == Page::Main {
-                out.push((
-                    Field::Name(i),
-                    Bounds::new(b.x + 35. * s, b.y + b.height - 45. * s, 275. * s, 40. * s),
-                ));
-            }
-            if c.expanded && self.model.locales[&c.locale].contains_key(&c.key) {
-                out.push((
-                    Field::Value(i),
-                    Bounds::new(b.x + 5. * s, b.y + 5. * s, b.width - 10. * s, 140. * s),
-                ));
-            }
-        }
-        out
-    }
-    fn buttons(&self) -> Vec<(Hit, Bounds, String, bool)> {
-        let s = self.frame.scale;
-        let mut b = Vec::new();
-        let mut push = |h, r, t: &str, e| b.push((h, r, t.to_owned(), e));
-        let center = |i: usize| {
-            Bounds::new(
-                self.frame.width / 2. - 225. * s,
-                self.frame.height / 2. + 150. * s - i as f32 * 65. * s,
-                450. * s,
-                60. * s,
-            )
-        };
-        match &self.page {
-            Page::Main => {
-                push(Hit::Back, self.frame.footer(0, 4), "@back", true);
-                push(
-                    Hit::Apply,
-                    self.frame.footer(1, 4),
-                    "@editor.apply",
-                    !self.model.saved,
-                );
-                push(Hit::Edit, self.frame.footer(2, 4), "@edit", true);
-                push(Hit::Help, self.frame.footer(3, 4), "?", true);
-                push(
-                    Hit::Collapse,
-                    Bounds::new(310. * s, self.frame.height - 110. * s, 35. * s, 35. * s),
-                    if self.model.collapsed { "+" } else { "-" },
-                    true,
-                );
-                push(
-                    Hit::Filter,
-                    Bounds::new(355. * s, self.frame.height - 110. * s, 35. * s, 35. * s),
-                    "≡",
-                    true,
-                );
-                push(
-                    Hit::Clear,
-                    Bounds::new(660. * s, self.frame.height - 110. * s, 35. * s, 35. * s),
-                    "×",
-                    true,
-                );
-                push(
-                    Hit::ApplyAll,
-                    Bounds::new(310. * s, self.frame.height - 155. * s, 390. * s, 40. * s),
-                    if self.model.apply_to_all {
-                        "[x] @locales.applytoall"
-                    } else {
-                        "[ ] @locales.applytoall"
-                    },
-                    true,
-                );
-                push(
-                    Hit::Add,
-                    Bounds::new(
-                        self.frame.width - 405. * s,
-                        self.frame.height - 340. * s,
-                        395. * s,
-                        50. * s,
-                    ),
-                    "@add",
-                    true,
-                );
-                let mut i = 0;
-                for (code, name) in &self.locale_names {
-                    if self.model.locales.contains_key(code) {
-                        let y =
-                            self.frame.height - 125. * s - i as f32 * 55. * s + self.lang_scroll;
-                        push(
-                            Hit::Locale(code.clone()),
-                            Bounds::new(5. * s, y, 200. * s, 50. * s),
-                            name,
-                            true,
-                        );
-                        push(
-                            Hit::LocaleEdit(code.clone()),
-                            Bounds::new(205. * s, y, 45. * s, 50. * s),
-                            "…",
-                            true,
-                        );
-                        push(
-                            Hit::DeleteLocale(code.clone()),
-                            Bounds::new(250. * s, y, 45. * s, 50. * s),
-                            "×",
-                            true,
-                        );
-                        i += 1;
-                    }
-                }
-                push(
-                    Hit::AddLocale,
-                    Bounds::new(10. * s, 85. * s, 280. * s, 50. * s),
-                    "@add",
-                    true,
-                );
-                for (i, c) in self.cards.iter().enumerate() {
-                    let r = self.card_bounds(i);
-                    push(
-                        Hit::Expand(c.key.clone()),
-                        Bounds::new(r.x, r.y + r.height - 45. * s, 35. * s, 40. * s),
-                        if c.expanded { "-" } else { "+" },
-                        true,
-                    );
-                    push(
-                        Hit::Remove(c.key.clone()),
-                        Bounds::new(r.x + 310. * s, r.y + r.height - 45. * s, 40. * s, 40. * s),
-                        "×",
-                        true,
-                    );
-                    push(
-                        Hit::More(c.key.clone()),
-                        Bounds::new(r.x + 350. * s, r.y + r.height - 45. * s, 45. * s, 40. * s),
-                        "…",
-                        true,
-                    );
-                }
-            }
-            Page::AddLocale => {
-                for (i, (code, name)) in self
-                    .locale_names
-                    .iter()
-                    .filter(|(c, _)| !self.model.locales.contains_key(c))
-                    .enumerate()
-                {
-                    let mut r = center(i);
-                    r.y += self.scroll;
-                    push(Hit::ChooseLocale(code.clone()), r, name, true);
-                }
-            }
-            Page::Filter => {
-                for (i, (label, value)) in [
-                    ("@locales.byvalue", self.model.search_by_value),
-                    ("@locales.showcorrect", self.model.show_correct),
-                    ("@locales.showmissing", self.model.show_missing),
-                    ("@locales.showsame", self.model.show_same),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    push(
-                        Hit::Toggle(i),
-                        center(i),
-                        &format!("{} {}", if value { "[x]" } else { "[ ]" }, label),
-                        true,
-                    );
-                }
-            }
-            Page::Edit | Page::Locale(_) => {
-                push(Hit::Copy, center(0), "@copy.clipboard", true);
-                push(
-                    Hit::Paste,
-                    center(1),
-                    "@load.clipboard",
-                    self.clipboard_available,
-                );
-                if self.page == Page::Edit {
-                    push(
-                        Hit::Revert,
-                        center(2),
-                        "@locales.rollback",
-                        !self.model.saved,
-                    );
-                }
-            }
-            Page::Property(key, _) => {
-                push(Hit::Other, center(0), "@locales.addtoother", true);
-                push(Hit::View, center(1), "@locales.viewproperty", true);
-                push(Hit::Icon, center(2), "@locales.addicon", true);
-                push(
-                    Hit::RevertProperty,
-                    center(3),
-                    "@locales.rollback",
-                    self.model.can_rollback_property(key),
-                );
-            }
-            Page::View(_) => {
-                push(
-                    Hit::Filter,
-                    Bounds::new(
-                        self.search_bounds().x - 45. * s,
-                        self.search_bounds().y,
-                        35. * s,
-                        35. * s,
-                    ),
-                    "≡",
-                    true,
-                );
-                push(
-                    Hit::Clear,
-                    Bounds::new(
-                        self.search_bounds().x + 260. * s,
-                        self.search_bounds().y,
-                        35. * s,
-                        35. * s,
-                    ),
-                    "×",
-                    true,
-                );
-                for (i, c) in self.cards.iter().enumerate() {
-                    if !self.model.locales[&c.locale].contains_key(&c.key) {
-                        let r = self.card_bounds(i);
-                        push(
-                            Hit::Missing(c.locale.clone(), c.key.clone()),
-                            Bounds::new(r.x + 100. * s, r.y + 40. * s, 160. * s, 50. * s),
-                            "@add",
-                            true,
-                        );
-                    }
-                }
-            }
-            Page::Icons(..) => {
-                let p = self.pane();
-                let cols = ((self.frame.width / (52. * s)).min(20.)) as usize;
-                let q = self.icon_search.replace(' ', "").to_lowercase();
-                for (i, (_, value)) in self
-                    .icons
-                    .iter()
-                    .filter(|(n, _)| n.replace(' ', "").to_lowercase().contains(&q))
-                    .enumerate()
-                {
-                    push(
-                        Hit::PickIcon(value.clone()),
-                        Bounds::new(
-                            p.x + (i % cols) as f32 * 52. * s,
-                            p.y + p.height + self.scroll - (i / cols + 1) as f32 * 52. * s,
-                            48. * s,
-                            48. * s,
-                        ),
-                        value,
-                        true,
-                    );
-                }
-            }
-            Page::ConfirmDelete(_) | Page::ConfirmClose => {
-                push(Hit::Confirm, center(1), "@ok", true);
-                push(Hit::Cancel, center(2), "@cancel", true);
-            }
-        }
-        if self.page != Page::Main
-            && !matches!(self.page, Page::ConfirmClose | Page::ConfirmDelete(_))
-        {
-            push(Hit::Back, self.frame.footer(0, 1), "@back", true);
-        }
-        b
-    }
     fn back(&mut self) {
         if self.page == Page::Main {
             if self.model.saved {
@@ -743,8 +422,50 @@ impl MapLocalesDialog {
         }
         self.focus(None);
         self.rebuild = true;
-        self.scroll = 0.;
+        self.scroll = SettingsScroll::default();
     }
+    fn scroll_input(&mut self, event: &UiInput) -> bool {
+        let s = self.frame.scale;
+        let pane = self.pane();
+        let content = self.content_height();
+        let language = self.lang_pane();
+        let lang_height = if self.page == Page::Main {
+            self.lang_height()
+        } else {
+            0.0
+        };
+        let [x, y] = self.frame.pointer;
+        match event {
+            UiInput::Scroll { amount } => {
+                if self.page == Page::Main && language.contains(x, y) {
+                    self.lang_scroll.wheel(*amount, language, lang_height);
+                } else if pane.contains(x, y) {
+                    self.scroll.wheel(*amount, pane, content);
+                }
+                true
+            }
+            UiInput::PointerDown => {
+                (self.page == Page::Main
+                    && self.lang_scroll.press([x, y], language, lang_height, s))
+                    || self.scroll.press([x, y], pane, content, s)
+            }
+            UiInput::PointerMoved { x: px, y: py } => {
+                self.frame.pointer = [*px, *py];
+                self.lang_scroll
+                    .drag([x, y], self.frame.pointer, language, lang_height, s)
+                    || self
+                        .scroll
+                        .drag([x, y], self.frame.pointer, pane, content, s)
+            }
+            UiInput::PointerUp => {
+                self.lang_scroll.release();
+                self.scroll.release();
+                false
+            }
+            _ => false,
+        }
+    }
+
     pub fn input(
         &mut self,
         event: UiInput,
@@ -753,15 +474,16 @@ impl MapLocalesDialog {
         if self.rebuild {
             self.rebuild_cards(metrics)
         }
+        if self.scroll_input(&event) {
+            self.pressed = None;
+            if matches!(event, UiInput::PointerMoved { .. }) {
+                self.focus(None);
+            }
+            return Ok(Vec::new());
+        }
         let fields = self.fields();
         for (f, b) in &fields {
             self.field_mut(f).set_bounds(*b, metrics);
-        }
-        if let UiInput::PointerMoved { x, y } = &event {
-            self.frame.pointer = [*x, *y];
-            for (field, _) in &fields {
-                self.field_mut(field).input(&event, metrics);
-            }
         }
         if matches!(event, UiInput::PointerDown) {
             let next = fields
@@ -775,6 +497,11 @@ impl MapLocalesDialog {
                 })
                 .map(|(f, _)| f.clone());
             self.focus(next);
+            if let Some(field) = next {
+                let [x, y] = self.frame.pointer;
+                self.field_mut(&field)
+                    .input(&UiInput::PointerMoved { x, y }, metrics);
+            }
         }
         let mut commands = Vec::new();
         if let Some(f) = self.focused.clone() {
@@ -782,9 +509,30 @@ impl MapLocalesDialog {
             for c in response.commands {
                 match c {
                     TextFieldCommand::Typed(_) => {}
-                    TextFieldCommand::TraverseFocus { .. } => commands.push(
-                        MapLocalesCommand::Text(TextFieldCommand::OnscreenKeyboard(false)),
-                    ),
+                    TextFieldCommand::TraverseFocus { backwards } => {
+                        let targets: Vec<_> = fields
+                            .iter()
+                            .map(|(id, b)| {
+                                let field = self.field(id);
+                                TextFieldFocusTarget {
+                                    id: *id,
+                                    position: [b.x, b.y],
+                                    visible: true,
+                                    disabled: field.disabled,
+                                    focus_traversal: field.focus_traversal,
+                                }
+                            })
+                            .collect();
+                        let b = self.field(&f).bounds;
+                        if let Some(next) = next_focus(f, [b.x, b.y], &targets, backwards) {
+                            self.focus(Some(next));
+                            self.field_mut(&next).select_all();
+                        } else {
+                            commands.push(MapLocalesCommand::Text(
+                                TextFieldCommand::OnscreenKeyboard(false),
+                            ));
+                        }
+                    }
                     c => commands.push(MapLocalesCommand::Text(c)),
                 }
             }
@@ -792,13 +540,10 @@ impl MapLocalesDialog {
                 let text = self.field(&f).text().map_err(io::Error::other)?;
                 match f {
                     Field::Search => {
-                        if matches!(self.page, Page::Icons(..)) {
-                            self.icon_search = text;
-                        } else {
-                            self.model.search = text;
-                            self.rebuild = true;
-                        }
+                        self.model.search = text;
+                        self.rebuild = true;
                     }
+                    Field::IconSearch => self.rebuild = true,
                     Field::Name(i) => {
                         let c = &self.cards[i];
                         let old = c.key.clone();
@@ -819,13 +564,6 @@ impl MapLocalesDialog {
         }
         match event {
             UiInput::KeyEscape => self.back(),
-            UiInput::Scroll { amount } => {
-                if self.frame.pointer[0] < 300. * self.frame.scale && self.page == Page::Main {
-                    self.lang_scroll = (self.lang_scroll + amount * 40. * self.frame.scale).max(0.);
-                } else {
-                    self.scroll = (self.scroll + amount * 40. * self.frame.scale).max(0.);
-                }
-            }
             UiInput::PointerDown => {
                 self.pressed = self.hit_at_pointer();
             }
@@ -866,8 +604,12 @@ impl MapLocalesDialog {
                 self.page = Page::Filter;
             }
             Hit::Clear => {
-                self.search.set_text("", metrics);
-                self.model.search.clear();
+                if self.choosing_icon() {
+                    self.icon_search.set_text("", metrics);
+                } else {
+                    self.search.set_text("", metrics);
+                    self.model.search.clear();
+                }
                 self.rebuild = true;
             }
             Hit::ApplyAll => self.model.apply_to_all = !self.model.apply_to_all,
@@ -884,19 +626,18 @@ impl MapLocalesDialog {
             Hit::DeleteLocale(l) => self.page = Page::ConfirmDelete(l),
             Hit::AddLocale => {
                 self.page = Page::AddLocale;
-                self.scroll = 0.;
+                self.scroll = SettingsScroll::default();
             }
             Hit::ChooseLocale(l) => {
                 self.model.add_locale(&l);
                 self.page = Page::Main;
                 self.rebuild = true;
             }
-            Hit::Toggle(i) => match i {
-                0 => self.model.search_by_value = !self.model.search_by_value,
-                1 => self.model.show_correct = !self.model.show_correct,
-                2 => self.model.show_missing = !self.model.show_missing,
-                3 => self.model.show_same = !self.model.show_same,
-                _ => unreachable!(),
+            Hit::SearchByValue(by_value) => self.model.search_by_value = by_value,
+            Hit::Toggle(status) => match status {
+                PropertyStatus::Correct => self.model.show_correct = !self.model.show_correct,
+                PropertyStatus::Missing => self.model.show_missing = !self.model.show_missing,
+                PropertyStatus::Same => self.model.show_same = !self.model.show_same,
             },
             Hit::Remove(k) => {
                 self.model.remove_property(&k);
@@ -947,9 +688,8 @@ impl MapLocalesDialog {
                     unreachable!()
                 };
                 self.page = Page::Icons(k.clone(), v.clone());
-                self.search.set_text("", metrics);
-                self.icon_search.clear();
-                self.cards.clear();
+                self.icon_search.set_text("", metrics);
+                self.rebuild = true;
             }
             Hit::RevertProperty => {
                 let Page::Property(k, _) = &self.page else {
@@ -961,13 +701,14 @@ impl MapLocalesDialog {
             }
             Hit::Missing(l, k) => {
                 self.model.add_missing_view_property(&l, &k);
-                self.rebuild = true;
+                let card = self.cards.iter_mut().find(|card| card.locale == l).unwrap();
+                card.value.set_text(&self.model.locales[&l][&k], metrics);
             }
-            Hit::PickIcon(value) => {
+            Hit::PickIcon(index) => {
                 let Page::Icons(k, v) = &self.page else {
                     unreachable!()
                 };
-                self.model.append_icon(k, v, &value);
+                self.model.append_icon(k, v, self.icons.value(index));
                 self.page = Page::Main;
                 self.rebuild = true;
             }
@@ -985,167 +726,14 @@ impl MapLocalesDialog {
                 }
                 _ => unreachable!(),
             },
-            Hit::Cancel => {
-                if self.page == Page::ConfirmClose {
-                    self.shown = false
-                } else {
-                    self.page = Page::Main;
-                    self.rebuild = true;
-                }
-            }
+            Hit::Cancel => self.back(),
         }
         if self.page != previous_page {
-            if matches!(previous_page, Page::Icons(..)) {
-                self.search.set_text(&self.model.search, metrics);
-            }
             self.focus(None);
             if matches!(self.page, Page::Main | Page::View(_)) {
                 self.rebuild = true;
             }
         }
         Ok(())
-    }
-    pub fn draw(
-        &mut self,
-        list: &mut DrawList,
-        bundle: &Bundle,
-        styles: &Styles,
-        metrics: &impl TextMetrics,
-        assets: &impl MenuAssetSource,
-    ) {
-        if self.init_fields {
-            self.new_name
-                .set_text(bundle.resolve("@locales.property.name"), metrics);
-            self.new_value
-                .set_text(bundle.resolve("@locales.property.text"), metrics);
-            self.new_name.max_length = 64;
-            self.new_value.max_length = 1000;
-            self.search.max_length = 64;
-            self.search.set_text(&self.model.search, metrics);
-            self.init_fields = false;
-        }
-        if self.rebuild {
-            self.rebuild_cards(metrics)
-        }
-        self.frame
-            .background(list, bundle, styles, "@editor.locales");
-        let s = self.frame.scale;
-        list.push_clip(self.pane().rect());
-        for (i, c) in self
-            .cards
-            .iter()
-            .enumerate()
-            .filter(|_| matches!(self.page, Page::Main | Page::View(_)))
-        {
-            let b = self.card_bounds(i);
-            let status = self.model.property_status(
-                &c.key,
-                self.model.locales[&c.locale]
-                    .get(&c.key)
-                    .map(String::as_str),
-                &c.locale,
-                matches!(self.page, Page::View(_)),
-            );
-            list.color = if c.duplicate {
-                rgba(0xf25555ff)
-            } else {
-                match status {
-                    PropertyStatus::Missing => Pal::ACCENT,
-                    PropertyStatus::Same => Pal::TECH_BLUE,
-                    PropertyStatus::Correct => Pal::GRAY,
-                }
-            };
-            list.rect(b.x, b.y, b.width, b.height);
-            if matches!(self.page, Page::View(_)) {
-                list.color = WHITE;
-                let title = self
-                    .locale_names
-                    .iter()
-                    .find(|(l, _)| l == &c.locale)
-                    .unwrap()
-                    .1
-                    .clone();
-                list.text(
-                    title,
-                    [b.x + 10. * s, b.y + b.height - 25. * s],
-                    s,
-                    0.,
-                    align::LEFT,
-                    FontKind::Default,
-                );
-            }
-        }
-        list.pop_clip();
-        if matches!(self.page, Page::ConfirmClose | Page::ConfirmDelete(_)) {
-            list.color = WHITE;
-            list.text(
-                bundle.resolve(if self.page == Page::ConfirmClose {
-                    "@editor.savechanges"
-                } else {
-                    "@locales.deletelocale"
-                }),
-                [self.frame.width / 2., self.frame.height / 2. + 200. * s],
-                s,
-                0.,
-                align::CENTER,
-                FontKind::Default,
-            );
-        }
-        let fields = self.fields();
-        for (f, b) in fields {
-            let clipped = matches!(f, Field::Name(_) | Field::Value(_));
-            if clipped {
-                list.push_clip(self.pane().rect());
-            }
-            let field = self.field_mut(&f);
-            field.scale = s;
-            field.style = TextFieldStyle::from_style(styles.get("defaultField"), assets, s);
-            field.set_bounds(b, metrics);
-            field.prepare(metrics);
-            field.draw(list, metrics, 1.);
-            if clipped {
-                list.pop_clip();
-            }
-        }
-        for (i, (hit, r, label, enabled)) in self.buttons().into_iter().enumerate() {
-            let label = if let Some(k) = label.strip_prefix("[x] ") {
-                format!("[x] {}", bundle.resolve(k))
-            } else if let Some(k) = label.strip_prefix("[ ] ") {
-                format!("[ ] {}", bundle.resolve(k))
-            } else {
-                label
-            };
-            let clip = self.clip_for_hit(&hit);
-            if let Some(clip) = clip {
-                list.push_clip(clip.rect());
-            }
-            if let Hit::PickIcon(ref value) = hit {
-                self.frame.button(list, bundle, styles, i, r, "", enabled);
-                list.color = WHITE;
-                if let Some(region) = self.icon_regions.get(value) {
-                    let fit = (32. * s / region.width).min(32. * s / region.height);
-                    list.sprite(
-                        &region.name,
-                        r.x + r.width / 2.,
-                        r.y + r.height / 2.,
-                        region.width * fit,
-                        region.height * fit,
-                        0.,
-                    );
-                } else {
-                    crate::ui::icon_draw::centered(
-                        list,
-                        value.chars().next().unwrap(),
-                        [r.x + r.width / 2., r.y + r.height / 2.],
-                    );
-                }
-            } else {
-                self.frame
-                    .button(list, bundle, styles, i, r, &label, enabled);
-            }
-            if clip.is_some() {
-                list.pop_clip();
-            }
-        }
     }
 }

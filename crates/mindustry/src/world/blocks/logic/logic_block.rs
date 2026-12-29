@@ -46,7 +46,7 @@ impl LogicBlock {
         block.env_enabled = env::ANY;
     }
     pub fn accessible(block: &Block, rules: &Rules) -> bool {
-        !block.privileged || rules.editor || rules.allow_edit_world_processors
+        !block.privileged || rules.editor || rules.playtesting || rules.allow_edit_world_processors
     }
     /// LogicBlock.checkForceDark. Privileged processors are darkened while
     /// their editing/configuration path is inaccessible.
@@ -100,6 +100,16 @@ impl LogicBlock {
         Ok(Some((name, input.read_i16()?, input.read_i16()?)))
     }
     pub fn decompress(data: &[u8]) -> io::Result<(String, Vec<LogicLink>)> {
+        let mut links = None;
+        let code = Self::read_program(data, &mut links)?;
+        Ok((code, links.unwrap()))
+    }
+    /// readCompressed clears links only after the complete code body. If a
+    /// later link is truncated, the Java building keeps the earlier records.
+    pub(super) fn read_program(
+        data: &[u8],
+        links: &mut Option<Vec<LogicLink>>,
+    ) -> io::Result<String> {
         use crate::io::data::Reads;
         let mut input = Reads::new(flate2::read::ZlibDecoder::new(data));
         let version = input.read_u8()?;
@@ -112,8 +122,8 @@ impl LogicBlock {
             ));
         }
         let code = String::from_utf8_lossy(&input.read_bytes(amount)?).into_owned();
+        let links = links.insert(Vec::new());
         let total = input.read_i32()?.min(Self::MAX_LINKS);
-        let mut links = Vec::new();
         for _ in 0..total {
             if version == 0 {
                 input.read_i32()?;
@@ -121,7 +131,7 @@ impl LogicBlock {
                 links.push(LogicLink::new(x as i32, y as i32, name, false));
             }
         }
-        Ok((code, links))
+        Ok(code)
     }
     pub fn valid_link(
         &self,
@@ -195,8 +205,8 @@ pub struct LogicBuild {
 }
 pub(super) struct PreparedLogicCode {
     assembler: LAssembler,
-    connections: Vec<Option<BuildingRef>>,
-    links_var: VarRef,
+    links: Option<(Vec<Option<BuildingRef>>, VarRef)>,
+    processor: BuildingRef,
     old_unit: Option<LogicObject>,
     code: String,
     team: crate::TeamId,
@@ -276,12 +286,28 @@ impl LogicBuild {
         previous: &LExecutor,
         links: &mut [LogicLink],
     ) -> Result<PreparedLogicCode, AssembleError> {
-        let mut assembler = LAssembler::assemble_with_logic_data(
+        let privileged = world.resolve_block(&base.block).privileged;
+        let mut assembler = match LAssembler::assemble_with_logic_data(
             code,
-            world.resolve_block(&base.block).privileged,
+            privileged,
             globals,
             rules.allow_logic_data,
-        )?;
+        ) {
+            Ok(assembler) => assembler,
+            // LogicBuild.updateCode replaces a syntax error with an empty
+            // program before binding links. LExecutor.load keeps the old links.
+            Err(AssembleError::Parse(_)) => {
+                return Ok(PreparedLogicCode {
+                    assembler: LAssembler::new(privileged, globals),
+                    links: None,
+                    processor: base.object_ref(),
+                    old_unit: None,
+                    code: String::new(),
+                    team: base.team,
+                });
+            }
+            Err(error) => return Err(error),
+        };
         let mut connections = Vec::new();
         for link in links {
             let target = world.build(link.x, link.y);
@@ -321,8 +347,8 @@ impl LogicBuild {
         assembler.put_number("@thisy", World::conv(base.y) as f64);
         Ok(PreparedLogicCode {
             assembler,
-            connections,
-            links_var,
+            links: Some((connections, links_var)),
+            processor: base.object_ref(),
             old_unit,
             code: code.to_owned(),
             team: base.team,
@@ -331,23 +357,27 @@ impl LogicBuild {
     pub(super) fn apply_code(&mut self, prepared: PreparedLogicCode) {
         let PreparedLogicCode {
             assembler,
-            connections,
-            links_var,
+            links,
+            processor,
             old_unit,
             code,
             team,
         } = prepared;
         let binds = std::mem::take(&mut self.executor.binds);
         let yielded = self.executor.yield_now;
-        let processor = assembler.get_var("@this").unwrap().borrow().building();
+        let connections = if let Some((connections, links_var)) = links {
+            self.links_var = Some(links_var);
+            connections
+        } else {
+            std::mem::take(&mut self.executor.links)
+        };
         self.executor = LExecutor::load(assembler, self.ipt);
         self.executor.binds = binds;
         self.executor.yield_now = yielded;
         self.executor.links = connections;
-        self.executor.processor = processor;
+        self.executor.processor = Some(processor);
         self.executor.team = team;
         self.executor.unit.borrow_mut().setconst(old_unit);
-        self.links_var = Some(links_var);
         self.code = code;
     }
     pub fn refresh_links(
@@ -521,7 +551,13 @@ impl LogicBuild {
         if revision >= 1 {
             let length = type_io::array_length(input.read_i32()?)?;
             let bytes = input.read_bytes(length)?;
-            (self.code, self.links) = LogicBlock::decompress(&bytes)?;
+            let mut links = None;
+            if let Ok(code) = LogicBlock::read_program(&bytes, &mut links) {
+                self.code = code;
+            }
+            if let Some(links) = links {
+                self.links = links;
+            }
         } else {
             self.code = input.read_utf()?;
             self.links.clear();
@@ -625,6 +661,22 @@ impl LogicBuild {
         }
         output.write_f32(self.accumulator)
     }
+    pub(super) fn resolve_links(world: &World, links: &mut Vec<LogicLink>) {
+        let mut used = HashSet::new();
+        links.retain(|link| {
+            world
+                .build(link.x, link.y)
+                .is_none_or(|building| used.insert(building.id))
+        });
+        for index in 0..links.len() {
+            if let Some(building) = world.build(links[index].x, links[index].y) {
+                let block = world.resolve_block(&building.block);
+                if !links[index].name.starts_with(LogicBlock::link_name(block)) {
+                    links[index].name = Self::find_link_name_in(&links[..index], block);
+                }
+            }
+        }
+    }
     pub fn finish_read(
         &mut self,
         definition: &LogicBlock,
@@ -638,39 +690,24 @@ impl LogicBuild {
         let Some(pending) = self.pending_load.take() else {
             return Ok(());
         };
-        let mut used = HashSet::new();
-        self.links.retain(|link| {
-            world
-                .build(link.x, link.y)
-                .is_none_or(|building| used.insert(building.id))
-        });
-        for index in 0..self.links.len() {
-            if let Some(building) = world.build(self.links[index].x, self.links[index].y) {
-                let block = world.resolve_block(&building.block);
-                if !self.links[index]
-                    .name
-                    .starts_with(LogicBlock::link_name(block))
-                {
-                    self.links[index].name = Self::find_link_name_in(&self.links[..index], block);
-                }
-            }
-        }
-        self.update_code(
-            &self.code.clone(),
+        Self::resolve_links(world, &mut self.links);
+        let mut prepared = Self::prepare_code(
+            &self.code,
             false,
             definition,
             base,
             world,
             rules,
             globals,
+            &self.executor,
+            &mut self.links,
         )?;
+        if prepared.links.is_none() {
+            self.apply_code(prepared);
+            return Ok(());
+        }
         for (name, value) in pending.variables {
-            let var = if name == "@unit" {
-                Some(self.executor.unit.clone())
-            } else {
-                self.executor.optional_var_named(&name)
-            };
-            if let Some(var) = var {
+            if let Some(var) = prepared.assembler.get_var(&name) {
                 let mut var = var.borrow_mut();
                 if !var.constant || name == "@unit" {
                     value
@@ -687,13 +724,18 @@ impl LogicBuild {
                 }
             }
         }
+        let unit = prepared.assembler.get_var("@unit").unwrap();
+        if let Some(LogicObject::Unit(reference)) = unit.borrow().obj() {
+            prepared.old_unit = Some(LogicObject::Unit(reference.clone()));
+        }
         for (index, time) in pending.waits {
             if let Some(crate::logic::LInstruction::Wait { cur_time, .. }) =
-                self.executor.instructions.get(index)
+                prepared.assembler.instructions.get(index)
             {
                 cur_time.set(time);
             }
         }
+        self.apply_code(prepared);
         Ok(())
     }
 }

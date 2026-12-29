@@ -100,7 +100,7 @@ impl AsteroidGenerator {
         radius: i32,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) {
+    ) -> io::Result<()> {
         let random = self
             .rand
             .as_mut()
@@ -131,10 +131,11 @@ impl AsteroidGenerator {
                         ) * self.mag
                         < self.thresh
                 {
-                    world.set_floor_ref_with_context(x, y, floor.clone(), access, frame);
+                    world.set_floor_ref_with_context(x, y, floor.clone(), access, frame)?;
                 }
             }
         }
+        Ok(())
     }
 
     pub fn generate(
@@ -173,12 +174,13 @@ impl AsteroidGenerator {
         self.rand = Some(Rand::new(self.seed as i64));
         let (width, height) = (world.width(), world.height());
         let (sx, sy) = (width / 2, height / 2);
+        let background = world.block_ref(Blocks::EMPTY);
         for index in 0..world.tiles.array.len() {
-            let tile = world.tiles.geti(index);
-            world.set_floor(tile.x as i32, tile.y as i32, Blocks::EMPTY);
+            let tile = world.tiles.geti(index).object_ref();
+            world.set_floor_on_tile_with_context(&tile, background.clone(), access, frame)?;
         }
         let radius = self.rand.as_mut().unwrap().random_int(30, 50);
-        self.asteroid(world, sx, sy, radius, access, frame);
+        self.asteroid(world, sx, sy, radius, access, frame)?;
 
         let amount = self.rand.as_mut().unwrap().random_int(self.min, self.max);
         for _ in 0..amount {
@@ -186,7 +188,7 @@ impl AsteroidGenerator {
             let radius = random.random(self.rad_min, self.rad_max);
             let ax = random.random(radius, width as f32 - radius);
             let ay = random.random(radius, height as f32 - radius);
-            self.asteroid(world, ax as i32, ay as i32, radius as i32, access, frame);
+            self.asteroid(world, ax as i32, ay as i32, radius as i32, access, frame)?;
         }
         let smalls = self
             .rand
@@ -200,7 +202,7 @@ impl AsteroidGenerator {
             let radius = random.random_int(1, 8) as f32;
             let ax = random.random(radius, width as f32 - radius);
             let ay = random.random(radius, height as f32 - radius);
-            self.asteroid(world, ax as i32, ay as i32, radius as i32, access, frame);
+            self.asteroid(world, ax as i32, ay as i32, radius as i32, access, frame)?;
         }
 
         let (seed, floor_octaves, floor_persistence, floor_scale, floor_magnitude) =
@@ -310,37 +312,48 @@ impl AsteroidGenerator {
         let wall_ore_beryllium = world.block_ref(Blocks::WALL_ORE_BERYLLIUM);
         BasicGenerator::ore_around(
             world,
+            access,
+            frame,
             &ore_lead,
             &stone_wall,
             3,
             70.0,
             0.6 * self.lead_scale,
             &noise,
-        );
+        )?;
         BasicGenerator::ore(
             world,
+            combat,
+            access,
+            frame,
             &ore_copper,
             &ferric_stone,
             5.0,
             0.8 * self.copper_scale,
             &noise,
-        );
+        )?;
         BasicGenerator::ore(
             world,
+            combat,
+            access,
+            frame,
             &ore_thorium,
             &beryllic_stone,
             4.0,
             0.9 * self.thorium_scl,
             &noise,
-        );
+        )?;
         BasicGenerator::ore(
             world,
+            combat,
+            access,
+            frame,
             &ore_thorium,
             &carbon_stone,
             4.0,
             0.9 * self.thorium_scl,
             &noise,
-        );
+        )?;
         BasicGenerator::wall_ore(
             world,
             combat,
@@ -393,11 +406,13 @@ impl AsteroidGenerator {
         let spawn_side = self.rand.as_mut().unwrap().random_int_max(3) as usize;
         let size_offset = width / 2 - 1;
         let edge = Geometry::D8_EDGE[spawn_side];
-        world.set_overlay(
+        world.set_overlay_ref_with_context(
             size_offset * edge.x + width / 2,
             size_offset * edge.y + height / 2,
-            Blocks::SPAWN,
-        );
+            world.block_ref(Blocks::SPAWN),
+            access,
+            frame,
+        )?;
         place_launch_loadout(sx, sy, world, combat, access, frame)?;
 
         frame.state.rules.planet_background = Some(PlanetParams {

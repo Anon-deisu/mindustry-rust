@@ -23,7 +23,6 @@ use crate::{
     arc::{
         events::EventListener,
         math::{Mathf, Vec2},
-        util::Interval,
     },
     core::{
         World,
@@ -156,7 +155,6 @@ pub struct MobileInput {
     pub unit_tapped: Option<UnitRef>,
     pub building_tapped: Option<BuildingRef>,
     movement_scratch: Vec2,
-    control_interval: Interval,
     destroy_watch: Option<DestroyWatch>,
 }
 
@@ -194,7 +192,6 @@ impl Default for MobileInput {
             unit_tapped: None,
             building_tapped: None,
             movement_scratch: Vec2::ZERO,
-            control_interval: Interval::default(),
             destroy_watch: None,
         }
     }
@@ -374,45 +371,9 @@ impl MobileInput {
         player.selected_block = handler.block.clone();
         player.selected_rotation = handler.rotation;
         handler.was_shooting = player.shooting;
-        handler.update_controlled_type(player, ctx.world, ctx.units, delta);
-        if dead
-            && let Some(unit_type) = handler.controlled_type
-            && ctx.units.unit_type(unit_type).player_controllable
-        {
-            let mut closest = None;
-            let mut best = f32::INFINITY;
-            for i in 0..ctx.units.unit_group.size() {
-                let reference = ctx.units.unit_group.index(i);
-                let unit = ctx.units.resolve_ref(ctx.world, &reference, None);
-                if unit.team == player.team
-                    && unit.type_id == unit_type
-                    && !unit.dead
-                    && !unit.is_player()
-                    && super::remote_control::player_controllable(ctx.world, ctx.units, &reference)
-                {
-                    let distance = (unit.x - player.x).powi(2) + (unit.y - player.y).powi(2);
-                    if distance < best {
-                        best = distance;
-                        closest = Some(reference);
-                    }
-                }
-            }
-            if let Some(unit) = closest
-                && (!ctx.frame.services.net.client()
-                    || self.control_interval.get_first(70.0, ctx.world.time))
-            {
-                handler.recent_respawn_timer = 1.0;
-                super::remote_control::call_unit_control(
-                    ctx.frame,
-                    ctx.world,
-                    ctx.units,
-                    ctx.combat,
-                    Some(ctx.player.id()),
-                    Some(&unit),
-                )?;
-            }
-        }
-        Ok(())
+        handler.update_controlled_unit(
+            ctx.player, ctx.world, ctx.units, ctx.combat, ctx.frame, delta,
+        )
     }
 
     pub fn update(

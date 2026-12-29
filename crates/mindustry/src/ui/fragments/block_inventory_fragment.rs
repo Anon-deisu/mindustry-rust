@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/ui/fragments/BlockInventoryFragment.java
-//! The live building inventory; withdrawal uses the canonical InputHandler/Player/UnitWorld chain.
+//! The live building inventory; withdrawal uses the same request as network input.
 //! Arc table scale and pointer coordinates share the same transform; snapshot transport is external.
 use crate::ui::{
     Bundle, UiInput,
@@ -8,10 +8,10 @@ use crate::ui::{
 use crate::{
     ContentId, EntityId, TilePosition,
     core::{World, runtime_context::UnitFrameContext},
-    entities::{UnitWorld, comp::Player, entity_pool::EntityHandle},
-    game::GameState,
+    entities::{CombatWorld, UnitWorld, comp::Player, entity_pool::EntityHandle},
+    game::{GameState, event_type::WithdrawEvent},
     graphics::draw::{DrawList, FontKind, align},
-    input::InputHandler,
+    net::payload_calls::call_request_item,
     world::TILE_SIZE,
 };
 use std::collections::BTreeSet;
@@ -190,9 +190,9 @@ impl BlockInventoryFragment {
         &mut self,
         requested: i32,
         can_withdraw: bool,
-        handler: &mut InputHandler,
         world: &mut World,
         units: &mut UnitWorld,
+        combat: &mut CombatWorld,
         player_handle: &EntityHandle,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
@@ -204,18 +204,25 @@ impl BlockInventoryFragment {
         let unit = player.unit(world, units).unwrap();
         let amount = requested.min(unit.max_accepted(item, units.unit_type(unit.type_id)));
         if amount > 0 {
-            handler.request_item_ref(
-                world,
-                units,
-                player_handle,
-                self.target_ref.as_ref().unwrap(),
-                item,
-                amount,
-                frame,
-            )?;
+            let build = self.target_ref.as_ref().unwrap();
+            call_request_item(frame, world, units, combat, player_handle, build, item, amount)?;
             self.holding = false;
             self.hold_time = 0.0;
             self.held = true;
+            if frame.services.net.client() {
+                frame.fire_event(
+                    world,
+                    units,
+                    &mut WithdrawEvent {
+                        tile: build.clone(),
+                        player: player_handle.clone(),
+                        item,
+                        amount,
+                    },
+                    None,
+                    None,
+                )?;
+            }
         }
         Ok(())
     }
@@ -260,9 +267,9 @@ impl BlockInventoryFragment {
         delta_ticks: f32,
         frame: &mut UnitFrameContext<'_, '_>,
         player_handle: &EntityHandle,
-        handler: &mut InputHandler,
         world: &mut World,
         units: &mut UnitWorld,
+        combat: &mut CombatWorld,
         accessible: bool,
         can_withdraw: bool,
         scale: f32,
@@ -311,7 +318,7 @@ impl BlockInventoryFragment {
             self.hold_time += delta_ticks;
             if self.hold_time >= Self::HOLD_WITHDRAW {
                 self.hold_time = 0.0;
-                self.take_item(1, can_withdraw, handler, world, units, player_handle, frame)?;
+                self.take_item(1, can_withdraw, world, units, combat, player_handle, frame)?;
             }
         }
         self.update_position(world, units, scale, margins, &world_to_screen);
@@ -387,9 +394,9 @@ impl BlockInventoryFragment {
         event: UiInput,
         frame: &mut UnitFrameContext<'_, '_>,
         player_handle: &EntityHandle,
-        handler: &mut InputHandler,
         world: &mut World,
         units: &mut UnitWorld,
+        combat: &mut CombatWorld,
         can_withdraw: bool,
     ) -> std::io::Result<bool> {
         if !self.visible || !self.touchable {
@@ -439,9 +446,9 @@ impl BlockInventoryFragment {
                             self.take_item(
                                 requested,
                                 can_withdraw,
-                                handler,
                                 world,
                                 units,
+                                combat,
                                 player_handle,
                                 frame,
                             )?;

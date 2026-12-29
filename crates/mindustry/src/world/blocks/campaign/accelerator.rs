@@ -16,9 +16,11 @@ use crate::{
     game::{GameState, Universe},
     graphics::{
         DrawList, Drawf, Layer, Pal,
+        block_placement::BlockPlacement,
         draw::{BlendMode, Primitive, RegionSource, TextureRegion},
     },
     type_::{ItemSeq, ItemStack, Planet, SectorId},
+    ui::Bundle,
     world::{
         Block, Building, BuildingRef, Definition, TILE_SIZE,
         blocks::{
@@ -396,6 +398,39 @@ impl AcceleratorDust {
             }
         }
     }
+}
+
+pub fn draw_select(
+    world: &World,
+    building: &Building,
+    bundle: &Bundle,
+    pixelate: bool,
+    measure: &dyn Fn(&str) -> [f32; 2],
+    draw: &mut DrawList,
+) -> bool {
+    let Some(LogisticsState::Accelerator(state)) =
+        world.logistics.states.get_ref(&building.reference)
+    else {
+        return false;
+    };
+    let config = super::accelerator_runtime::borrow_definition(
+        &world.logistics.definitions[&building.block.object_id()],
+    );
+    if state.needs_battery_power(&config, world, building) {
+        BlockPlacement {
+            world,
+            block: world.resolve_block(&building.block),
+            x: building.tile_x(),
+            y: building.tile_y(),
+            rotation: building.rotation,
+            valid: false,
+            bundle,
+            pixelate,
+            measure,
+        }
+        .text(draw, bundle.get("bar.nobatterypower").unwrap(), false);
+    }
+    true
 }
 
 impl AcceleratorBuild {

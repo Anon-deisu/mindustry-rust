@@ -186,7 +186,7 @@ impl super::Application {
                     &self.logic.units,
                 ) {
                     // The original LogicDialog logs malformed code while opening its actual target.
-                    eprintln!("[Logic] {error}");
+                    crate::native_log::error!("[Logic] {error}");
                 }
                 self.ui.logic_dialog.force_editor_submission = true;
                 self.sync_native_modal_pause()?;

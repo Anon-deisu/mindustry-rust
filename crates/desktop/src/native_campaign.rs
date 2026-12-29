@@ -85,6 +85,7 @@ struct RetainedSector {
 
 impl super::Application {
     pub(super) fn initialize_native_campaign(&mut self) -> io::Result<()> {
+        self.register_pvp_autohost();
         self.register_campaign_progress();
         let high_score = Rc::clone(&self.native_campaign.high_score);
         self.simulation_events
@@ -110,30 +111,29 @@ impl super::Application {
                 }
                 Ok(())
             }));
+        let assigner = self.net_server.assigner.clone();
         self.simulation_events
             .on(&mindustry::arc::events::EventListener::<
                 mindustry::core::simulation_events::SimulationEvents,
                 PlayEvent,
-            >::new(|events, context, _| {
+            >::new(move |events, context, _| {
                 let local = context.local_player_id.unwrap();
-                let players: Vec<_> = context
-                    .players
-                    .iter_group()
-                    .map(|player| player.id)
-                    .collect();
-                let team = mindustry::core::net_server::NetServer::assign_team_parts(
+                let current = context.players.player(local).reference.clone();
+                let players = context.players.player_group.handles();
+                let assign = assigner.borrow().clone();
+                let team = assign(
                     context.world,
                     context.state,
                     context.players,
-                    Some(local),
+                    &current,
                     &players,
                 )?;
-                context.players.player_mut(local).set_team(
+                context.players.resolve_handle_mut(&current).set_team(
                     team,
                     context.world,
                     context.units.world,
                 );
-                context.players.add(local);
+                context.players.add_handle(&current);
                 context.set_state(events, State::Playing)
             }));
         self.logic
@@ -390,11 +390,30 @@ impl super::Application {
             .planet_dialog
             .prepare_loadouts(&view, &self.content, &mut self.waves)
             .map_err(io::Error::other)?;
+        if let Some(sector) = self.logic.state.rules.sector {
+            self.ui.settings.settings.put(
+                "lastplanet",
+                SettingValue::String(self.planets.all[sector.planet as usize].name.clone()),
+            );
+        }
         let announced = self
             .ui
             .planet_dialog
-            .show(&view, &self.ui.settings.settings)
+            .show(
+                &view,
+                &self.ui.settings.settings,
+                self.universe.secondsf(self.logic.network_client),
+            )
             .map_err(io::Error::other)?;
+        if !self.ui.planet_dialog.campaign_choice
+            && self.ui.planet_dialog.had_serpulo_remaps
+            && self.ui.settings.settings.get_bool_once("serpulo-remaps-notice")
+        {
+            self.post_native(|app| {
+                app.ui.error_message.show_serpulo_rework();
+                Ok(())
+            });
+        }
         self.native_campaign.listener = None;
         for key in announced {
             let planet = &mut self.planets.all[key.planet as usize];
@@ -411,18 +430,17 @@ impl super::Application {
     }
 
     fn save_before_campaign_selection(&mut self) {
-        if self.saves.get_current().is_some() && self.logic.state.is_game() {
-            if let Err(error) = self.save_current_game() {
-                eprintln!("{error}");
-                self.ui.show_error_message(format!(
-                    "[accent]{}\n{error}",
-                    self.ui.bundle.resolve("@savefail")
-                ));
-            }
+        if let Some(slot) = self.saves.get_current().map(|slot| slot.id)
+            && self.logic.state.is_game()
+            && let Err(error) = self.save_game_slot(slot)
+        {
+            crate::native_log::error!("{error}");
+            let message = format!("[accent]{}", self.ui.bundle.resolve("@savefail"));
+            self.ui.show_exception(&message, &error);
         }
     }
 
-    fn handle_planet_command(&mut self, command: PlanetCommand) -> io::Result<()> {
+    pub(super) fn handle_planet_command(&mut self, command: PlanetCommand) -> io::Result<()> {
         match command {
             PlanetCommand::Closed => {
                 self.native_campaign.listener = None;
@@ -472,48 +490,36 @@ impl super::Application {
                     .settings
                     .put("campaignselect", SettingValue::Bool(true));
             }
-            PlanetCommand::ConfigureLaunch { from, to, core } => {
+            PlanetCommand::PlaySector(key) => {
                 self.save_before_campaign_selection();
-                let core = if self
-                    .logic
-                    .world
-                    .logistics
-                    .definitions
-                    .get(&core.object_id())
-                    .is_some_and(|definition| {
-                        matches!(&*definition.borrow(), LogisticsBlock::Core(_))
-                    }) {
-                    core
-                } else {
-                    self.planets.all[from.planet as usize].default_core.clone()
-                };
-                let context = LaunchUiContext {
+                let view = CampaignView {
                     logic: &self.logic,
                     planets: &self.planets,
                     presets: &self.sector_presets,
                     tree: &self.tech_tree,
-                    registry: &self.content,
-                    schematics: &self.schematics,
-                    loadouts: &self.loadouts,
+                    bundle: &self.ui.bundle,
                 };
-                self.ui
-                    .show_launch_loadout(core, from, to, &context, &mut self.universe)?;
-            }
-            PlanetCommand::PlaySector { sector, from } => {
-                self.save_before_campaign_selection();
-                let has_base = self.planets.all[sector.planet as usize].sectors[sector.id as usize]
-                    .has_base(&self.logic.state);
-                if !has_base && from.is_none() {
-                    // Only PlanetDialog's genuine no-launcher/start-sector branch clears the loadout.
-                    // A configured launch always enters launch_campaign_loadout and pays both costs.
+                let sector = view.sector(key);
+                if sector.has_base(&self.logic.state) {
+                    self.play_campaign_sector(Some(key), key)?;
+                    self.ui.planet_dialog.play_completed();
+                } else if let Some((from, core)) = self.ui.planet_dialog.launch_setup(sector, &view) {
+                    let context = LaunchUiContext {
+                        logic: &self.logic,
+                        planets: &self.planets,
+                        presets: &self.sector_presets,
+                        tree: &self.tech_tree,
+                        registry: &self.content,
+                        schematics: &self.schematics,
+                        loadouts: &self.loadouts,
+                    };
+                    self.ui.show_launch_loadout(core, from, key, &context, &mut self.universe)?;
+                } else {
                     self.universe.clear_loadout_info(
                         &mut self.ui.settings.settings,
                         self.logic.world.items.len(),
                     );
-                }
-                self.play_campaign_sector(from.or(Some(sector)), sector)?;
-                if has_base {
-                    self.ui.planet_dialog.play_completed();
+                    self.play_campaign_sector(Some(key), key)?;
                 }
             }
             PlanetCommand::SectorSelected(sector) => {
@@ -533,6 +539,9 @@ impl super::Application {
                     }
                 }
                 self.ui.planet_dialog.play_completed();
+            }
+            PlanetCommand::ViewSubmission(link) => {
+                super::open_url(&link).map_err(|error| io::Error::other(error.to_string()))?;
             }
             PlanetCommand::RenameSector { sector, name } => {
                 let planet = &mut self.planets.all[sector.planet as usize];
@@ -561,6 +570,7 @@ impl super::Application {
                 )?;
             }
             PlanetCommand::AbandonSector(key) => {
+                self.ui.planet_dialog.stats_sector = None;
                 let planet = &mut self.planets.all[key.planet as usize];
                 let sector = &mut planet.sectors[key.id as usize];
                 if sector.is_being_played(&self.logic.state, self.logic.network_client) {
@@ -615,6 +625,7 @@ impl super::Application {
             CampaignBuildConfigCommand::ChooseLaunchDestination { source } => {
                 self.ui.planet_dialog.show_select(
                     source,
+                    self.universe.secondsf(self.logic.network_client),
                     &CampaignView {
                         logic: &self.logic,
                         planets: &self.planets,
@@ -960,8 +971,10 @@ impl super::Application {
         origin: Option<SectorId>,
         key: SectorId,
     ) -> io::Result<()> {
-        if self.saves.get_current().is_some() && self.logic.state.is_game() {
-            self.save_current_game()?;
+        if let Some(slot) = self.saves.get_current().map(|slot| slot.id)
+            && self.logic.state.is_game()
+        {
+            self.save_game_slot(slot)?;
             self.saves.reset_save();
         }
         let planet = &self.planets.all[key.planet as usize];
@@ -992,7 +1005,7 @@ impl super::Application {
             let meta = match loaded {
                 Ok(meta) => meta,
                 Err(error) => {
-                    eprintln!("{error}");
+                    crate::native_log::error!("{error}");
                     self.planets.all[key.planet as usize].sectors[key.id as usize].save = None;
                     self.schedule_campaign(10.0, CampaignTask::CorruptedSave);
                     self.delete_game_save(slot)?;

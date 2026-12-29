@@ -19,7 +19,7 @@ fn camera(
     let UnitControllerKind::Player(player) = controller else {
         return 0.0;
     };
-    let view = match connections.values().find(|c| c.player == Some(*player)) {
+    let view = match connections.values().find(|c| c.player == Some(player.id())) {
         Some(connection) => Viewport {
             x: connection.view_x,
             y: connection.view_y,
@@ -117,10 +117,7 @@ pub fn sense(
         }
         LAccess::Name => {
             let name = match &unit.controller {
-                UnitControllerKind::Player(id) => players
-                    .players
-                    .get(id)
-                    .and_then(|player| player.name.clone()),
+                UnitControllerKind::Player(owner) => players.resolve_handle(owner).name.clone(),
                 _ => None,
             };
             output.setobj(name.map(|name| LogicObject::string(&name)));
@@ -128,10 +125,9 @@ pub fn sense(
         }
         LAccess::SelectedBlock => {
             let block = match &unit.controller {
-                UnitControllerKind::Player(id) => players
-                    .players
-                    .get(id)
-                    .and_then(|player| player.selected_block.clone()),
+                UnitControllerKind::Player(owner) => {
+                    players.resolve_handle(owner).selected_block.clone()
+                }
                 _ => None,
             };
             output.setobj(block.map(LogicObject::Block));
@@ -139,11 +135,10 @@ pub fn sense(
         }
         LAccess::PingText => {
             let text = match &unit.controller {
-                UnitControllerKind::Player(id) => players.players.get(id).and_then(|player| {
-                    (player.ping_time > 0.0)
-                        .then(|| player.ping_text.clone())
-                        .flatten()
-                }),
+                UnitControllerKind::Player(owner) => {
+                    let player = players.resolve_handle(owner);
+                    if player.ping_time > 0.0 { player.ping_text.clone() } else { None }
+                }
                 _ => None,
             };
             output.setobj(text.map(|text| LogicObject::string(&text)));
@@ -188,26 +183,20 @@ pub fn sense(
             )
         }
         LAccess::SelectedRotation => match &unit.controller {
-            UnitControllerKind::Player(id) => players
-                .players
-                .get(id)
-                .map_or(0.0, |player| player.selected_rotation as f64),
+            UnitControllerKind::Player(owner) => players.resolve_handle(owner).selected_rotation as f64,
             _ => 0.0,
         },
-        LAccess::PingX => match &unit.controller {
-            UnitControllerKind::Player(id) => players
-                .players
-                .get(id)
-                .filter(|player| player.ping_time > 0.0)
-                .map_or(f64::NAN, |player| World::conv(player.ping_x) as f64),
-            _ => f64::NAN,
-        },
-        LAccess::PingY => match &unit.controller {
-            UnitControllerKind::Player(id) => players
-                .players
-                .get(id)
-                .filter(|player| player.ping_time > 0.0)
-                .map_or(f64::NAN, |player| World::conv(player.ping_y) as f64),
+        LAccess::PingX | LAccess::PingY => match &unit.controller {
+            UnitControllerKind::Player(owner) => {
+                let player = players.resolve_handle(owner);
+                if player.ping_time <= 0.0 {
+                    f64::NAN
+                } else if *access == LAccess::PingX {
+                    World::conv(player.ping_x) as f64
+                } else {
+                    World::conv(player.ping_y) as f64
+                }
+            }
             _ => f64::NAN,
         },
         LAccess::Armor => {
@@ -277,6 +266,9 @@ mod tests {
 
     #[test]
     fn camera_reads_the_controlling_players_view_in_tile_units() {
+        use crate::entities::entity_pool::EntityHandle;
+        let remote_owner = UnitControllerKind::Player(EntityHandle::new(7));
+        let local_owner = UnitControllerKind::Player(EntityHandle::new(8));
         let mut sessions = ConnectionStore::default();
         let mut remote = NetConnection::new(1, "127.0.0.1".into(), 0);
         remote.player = Some(7);
@@ -298,11 +290,11 @@ mod tests {
             (LAccess::CameraHeight, 12.0, 18.0),
         ] {
             assert_eq!(
-                camera(&UnitControllerKind::Player(7), sensor, &sessions, None),
+                camera(&remote_owner, sensor, &sessions, None),
                 remote_value
             );
             assert_eq!(
-                camera(&UnitControllerKind::Player(8), sensor, &sessions, local),
+                camera(&local_owner, sensor, &sessions, local),
                 local_value
             );
             assert_eq!(

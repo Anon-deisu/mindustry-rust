@@ -152,67 +152,97 @@ impl StatusEffects {
         all[22].show = false;
         all[22].dynamic = true;
         all[22].permanent = true;
+        all[Self::BURNING as usize].init_block = Some(|all, id| {
+            Self::link_opposites(all, id, Self::WET);
+            Self::link_opposites(all, id, Self::FREEZING);
+            Self::link_affinity(
+                all,
+                id,
+                Self::TARRED,
+                StatusTransition::Burning {
+                    amount: StatusDamage::Transition,
+                    duration_cap: 300.0,
+                },
+            );
+        });
+        all[Self::FREEZING as usize].init_block = Some(|all, id| {
+            Self::link_opposites(all, id, Self::MELTING);
+            Self::link_opposites(all, id, Self::BURNING);
+            Self::link_affinity(
+                all,
+                id,
+                Self::BLASTED,
+                StatusTransition::Damage {
+                    amount: StatusDamage::Transition,
+                    piercing: true,
+                    wave_trigger: Some(crate::game::event_type::Trigger::BlastFreeze),
+                },
+            );
+        });
+        all[Self::SLOW as usize].init_block =
+            Some(|all, id| Self::link_opposites(all, id, Self::FAST));
+        all[Self::FAST as usize].init_block =
+            Some(|all, id| Self::link_opposites(all, id, Self::SLOW));
+        all[Self::WET as usize].init_block = Some(|all, id| {
+            Self::link_affinity(
+                all,
+                id,
+                Self::SHOCKED,
+                StatusTransition::Damage {
+                    amount: StatusDamage::Transition,
+                    piercing: false,
+                    wave_trigger: Some(crate::game::event_type::Trigger::Shock),
+                },
+            );
+            Self::link_opposites(all, id, Self::BURNING);
+            Self::link_opposites(all, id, Self::MELTING);
+        });
+        all[Self::MELTING as usize].init_block = Some(|all, id| {
+            Self::link_opposites(all, id, Self::WET);
+            Self::link_opposites(all, id, Self::FREEZING);
+            Self::link_affinity(
+                all,
+                id,
+                Self::TARRED,
+                StatusTransition::Burning {
+                    amount: StatusDamage::Fixed(8.0),
+                    duration_cap: 200.0,
+                },
+            );
+        });
+        all[Self::TARRED as usize].init_block = Some(|all, id| {
+            Self::link_affinity(all, id, Self::MELTING, StatusTransition::ChangeExtend);
+            Self::link_affinity(all, id, Self::BURNING, StatusTransition::ChangeExtend);
+        });
         Ok(Self { all })
     }
     /// Deferred source init blocks; call after the complete status list exists.
     pub fn init(&mut self) {
-        self.opposite(Self::BURNING, Self::WET);
-        self.opposite(Self::BURNING, Self::FREEZING);
-        self.affinity(
-            Self::BURNING,
-            Self::TARRED,
-            StatusTransition::Burning {
-                amount: StatusDamage::Transition,
-                duration_cap: 300.0,
-            },
-        );
-        self.opposite(Self::FREEZING, Self::MELTING);
-        self.opposite(Self::FREEZING, Self::BURNING);
-        self.affinity(
-            Self::FREEZING,
-            Self::BLASTED,
-            StatusTransition::Damage {
-                amount: StatusDamage::Transition,
-                piercing: true,
-                wave_trigger: Some("blastFreeze"),
-            },
-        );
-        self.opposite(Self::SLOW, Self::FAST);
-        self.opposite(Self::FAST, Self::SLOW);
-        self.affinity(
-            Self::WET,
-            Self::SHOCKED,
-            StatusTransition::Damage {
-                amount: StatusDamage::Transition,
-                piercing: false,
-                wave_trigger: Some("shock"),
-            },
-        );
-        self.opposite(Self::WET, Self::BURNING);
-        self.opposite(Self::WET, Self::MELTING);
-        self.opposite(Self::MELTING, Self::WET);
-        self.opposite(Self::MELTING, Self::FREEZING);
-        self.affinity(
-            Self::MELTING,
-            Self::TARRED,
-            StatusTransition::Burning {
-                amount: StatusDamage::Fixed(8.0),
-                duration_cap: 200.0,
-            },
-        );
-        self.affinity(Self::TARRED, Self::MELTING, StatusTransition::ChangeExtend);
-        self.affinity(Self::TARRED, Self::BURNING, StatusTransition::ChangeExtend);
+        for id in 0..self.all.len() {
+            StatusEffect::init(&mut self.all, id as ContentId);
+        }
     }
     pub fn opposite(&mut self, first: ContentId, second: ContentId) {
-        self.all[first as usize].opposites.insert(second);
-        self.all[second as usize].opposites.insert(first);
-        self.all[first as usize].trans(second, StatusTransition::Opposite);
-        self.all[second as usize].trans(first, StatusTransition::Opposite);
+        Self::link_opposites(&mut self.all, first, second);
+    }
+    pub(crate) fn link_opposites(all: &mut [StatusEffect], first: ContentId, second: ContentId) {
+        all[first as usize].opposites.insert(second);
+        all[second as usize].opposites.insert(first);
+        all[first as usize].trans(second, StatusTransition::Opposite);
+        all[second as usize].trans(first, StatusTransition::Opposite);
     }
     pub fn affinity(&mut self, from: ContentId, to: ContentId, handler: StatusTransition) {
-        self.all[from as usize].affinities.insert(to);
-        self.all[to as usize].affinities.insert(from);
-        self.all[from as usize].trans(to, handler);
+        Self::link_affinity(&mut self.all, from, to, handler);
+    }
+    pub(crate) fn link_affinity(
+        all: &mut [StatusEffect],
+        from: ContentId,
+        to: ContentId,
+        handler: StatusTransition,
+    ) {
+        all[from as usize].affinities.insert(to);
+        all[to as usize].affinities.insert(from);
+        all[from as usize].trans(to, handler);
     }
     pub fn get(&self, id: ContentId) -> &StatusEffect {
         &self.all[id as usize]

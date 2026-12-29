@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/comp/TeamComp.java
+// Source: core/src/mindustry/entities/comp/UnitComp.java
 
 use crate::{
     TeamId,
@@ -66,7 +67,7 @@ impl Unit {
         cheating(self.team, state)
     }
 
-    /// Returns whether this unit's center is hidden from `viewer` by fog.
+    /// UnitComp overrides TeamComp: large units test the eight points around the hull.
     pub fn in_fog_to(
         &self,
         viewer: TeamId,
@@ -74,7 +75,15 @@ impl Unit {
         state: &GameState,
         campaign: bool,
     ) -> bool {
-        in_fog_to(self.team, self.x, self.y, viewer, fog, state, campaign)
+        crate::input::command_selection_queries::unit_in_fog(self, viewer, fog, &state.rules, campaign)
+    }
+
+    pub(crate) fn in_fog_to_player(
+        &self,
+        frame: &crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) -> bool {
+        let player = frame.players.player(frame.services.local_player_id.unwrap());
+        self.in_fog_to(player.team, frame.fog, frame.state, frame.state.is_campaign())
     }
 
     /// Returns this unit's team's first core, if one exists.

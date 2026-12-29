@@ -808,7 +808,7 @@ fn update_assembler_ref(
                 payload.unit.tether_building = Some(receiver.clone());
             }
             payload.set(x, y, 90.0);
-            let drone = payload.unit.id;
+            let reference = payload.unit.unit_ref();
             let added = units.add(
                 *payload.unit,
                 payload.controller_state.take(),
@@ -818,7 +818,7 @@ fn update_assembler_ref(
                 block: definition.content_ref().id(),
                 error: error.to_string(),
             })?;
-            let reference = units.unit_ref(drone).unwrap();
+            let drone = reference.current_id();
             let tile = with_assembler(
                 world,
                 units,

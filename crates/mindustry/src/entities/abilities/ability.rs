@@ -101,6 +101,7 @@ pub enum ShieldEffectData {
 }
 pub trait AbilityWorld {
     type Unit: AbilityUnit;
+    fn active_ability<'a>(&self, unit: &'a mut Self::Unit) -> &'a mut Ability;
     fn random_range(&mut self, min: f32, max: f32) -> f32;
     fn random_max(&mut self, max: f32) -> f32;
     fn random_signed(&mut self, amount: f32) -> f32;
@@ -178,6 +179,23 @@ pub enum Ability {
 }
 impl Ability {
     pub const DESCRIPTION_WIDTH: f32 = 350.0;
+    /// Borrow one ability independently of its owner. The array remains
+    /// available to nested UnitComp.destroy and TypeIO while update runs.
+    pub(crate) fn take_slot(&mut self) -> Self {
+        let base = AbilityData { ..*self.data() };
+        let slot = match self {
+            // ForceField is both an update and a death handler. Its active
+            // state is exchanged back into this slot during bullet removal.
+            Self::ForceField(field) => Self::ForceField(ForceFieldAbility {
+                base,
+                break_sound: String::new(),
+                hit_sound: String::new(),
+                ..*field
+            }),
+            _ => Self::EmptyData(EmptyDataAbility { base }),
+        };
+        std::mem::replace(self, slot)
+    }
     pub fn data(&self) -> &AbilityData {
         match self {
             Self::EmptyData(a) => &a.base,
@@ -306,6 +324,7 @@ impl Ability {
         time: f32,
         regions: &impl crate::graphics::draw::RegionSource,
         shield_color: Color,
+        random: &mut Rand,
     ) {
         match self {
             Self::ForceField(ability) => ability.draw(unit, draw, animate_shields, shield_color),
@@ -316,12 +335,7 @@ impl Ability {
             Self::ShieldArc(ability) => {
                 ability.draw(unit, draw, animate_shields, regions, shield_color)
             }
-            Self::MoveLightning(ability) => {
-                // MoveLightningAbility.draw jitters its heat sprite each frame,
-                // matching Mathf.range() in the Java renderer.
-                let mut random = Rand::new((unit.id() as i64) ^ i64::from(time.to_bits()));
-                ability.draw(unit, &mut random, draw, regions);
-            }
+            Self::MoveLightning(ability) => ability.draw(unit, random, draw, regions),
             _ => {}
         }
     }

@@ -102,8 +102,6 @@ pub struct UnitWorld {
     pub unit_counts: crate::game::team_unit_count::TeamUnitCounts,
     pub content_unit_count: usize,
     pub unit_index: UnitSpatialIndex,
-    pub builder_events: Vec<super::comp::builder_comp::BuilderEvent>,
-    pub mining: super::comp::miner_comp::MiningRuntime,
     pub unit_types: BTreeMap<ContentId, std::sync::Arc<UnitType>>,
     pub status_effects: Vec<StatusEffect>,
     pub boss_status: ContentId,
@@ -138,8 +136,6 @@ impl UnitWorld {
             unit_counts,
             content_unit_count,
             unit_index: UnitSpatialIndex::default(),
-            builder_events: Vec::new(),
-            mining: super::comp::miner_comp::MiningRuntime::default(),
             unit_types: BTreeMap::new(),
             status_effects: Vec::new(),
             boss_status: crate::content::StatusEffects::BOSS,
@@ -296,12 +292,12 @@ impl UnitWorld {
         world: &mut World,
         reference: &super::unit_ref::UnitRef,
         team: TeamId,
-    ) -> Option<EntityId> {
+    ) -> Option<super::entity_pool::EntityHandle> {
         let (old_team, type_id, player, added) = {
             let unit = self.resolve_ref_mut(world, reference, None);
             let player = match &unit.controller {
                 crate::entities::units::unit_controller::UnitControllerKind::Player(player) => {
-                    Some(*player)
+                    Some(player.clone())
                 }
                 _ => None,
             };
@@ -528,62 +524,6 @@ impl UnitWorld {
         });
     }
 
-    /// SegmentComp.updateSegment: keep every child of a segmented unit behind
-    /// its parent using the child's rotation limits and spacing. Segment units
-    /// are regular Unit objects in the group, but their movement is owned by
-    /// the head's update and must not be left to their zero velocity.
-    fn update_segment_chain(&mut self, head: &mut Unit, world: &World, delta: f32) {
-        let head_delta = head.hitbox.delta_len();
-        let mut parent_x = head.x;
-        let mut parent_y = head.y;
-        let mut parent_rotation = head.rotation;
-        let mut child_id = head.child_segment;
-        let mut index = 1;
-
-        while let Some(id) = child_id {
-            let (type_id, next_id, valid) = match self.units.get(&id) {
-                Some(child) => (child.type_id, child.child_segment, child.is_valid()),
-                None => break,
-            };
-            if !valid {
-                head.child_segment = None;
-                break;
-            }
-            let definition = self.unit_type_ref(type_id);
-            let child = self.units.get_mut(&id).unwrap();
-
-            child.segment_index = index;
-            child.head_segment = Some(head.id);
-            child.rotation = crate::arc::math::Angles::clamp_range(
-                child.rotation,
-                parent_rotation,
-                definition.segment_rotation_range,
-            );
-            if head_delta > 0.001 && delta > 0.0 && definition.speed > 0.0 {
-                let ratio = (head_delta / definition.speed / delta).clamp(0.0, 1.0);
-                child.rotation = Mathf::slerp_delta(
-                    child.rotation,
-                    parent_rotation,
-                    definition.base_rotate_speed * ratio,
-                    delta,
-                );
-            }
-
-            let mut move_vec = Vec2::new(
-                crate::arc::math::Angles::trnsx(child.rotation + 180.0, definition.segment_spacing),
-                crate::arc::math::Angles::trnsy(child.rotation + 180.0, definition.segment_spacing),
-            );
-            move_vec.add_xy(parent_x - child.x, parent_y - child.y);
-            move_vec.limit(definition.speed * delta * 9999.0);
-            child.move_by(&definition, world, move_vec.x, move_vec.y);
-
-            parent_x = child.x;
-            parent_y = child.y;
-            parent_rotation = child.rotation;
-            child_id = next_id;
-            index += 1;
-        }
-    }
     pub fn units_in_rect(
         &self,
         world: &World,
@@ -787,16 +727,6 @@ impl UnitWorld {
             .remove(&super::draw_group::DrawEntity::Unit(unit.unit_ref()));
         unit.added = false;
         self.update_count(unit.team, unit.type_id, -1);
-        if let Some(parent) = unit.parent_segment {
-            if let Some(other) = self.units.get_mut(&parent) {
-                other.child_segment = None;
-            }
-        }
-        if let Some(child) = unit.child_segment {
-            if let Some(other) = self.units.get_mut(&child) {
-                other.parent_segment = None;
-            }
-        }
         self.events.append(&mut unit.events);
         self.events.push(UnitEvent::Removed(unit.id));
         unit
@@ -816,16 +746,6 @@ impl UnitWorld {
         unit.added = false;
         self.remove_carried_payloads(world, unit);
         self.update_count(unit.team, unit.type_id, -1);
-        if let Some(parent) = unit.parent_segment {
-            if let Some(other) = self.units.get_mut(&parent) {
-                other.child_segment = None;
-            }
-        }
-        if let Some(child) = unit.child_segment {
-            if let Some(other) = self.units.get_mut(&child) {
-                other.parent_segment = None;
-            }
-        }
         if let Some(controller) = self.retired_controllers.get_mut(&unit.object_id) {
             controller.removed();
         } else if let Some(controller) = self
@@ -863,7 +783,7 @@ impl UnitWorld {
             if definition.weapons[mount.weapon_index].continuous {
                 if let Some(handle) = &mount.bullet {
                     let bullet = combat.captured_bullet_mut(handle);
-                    if bullet.owner_unit.as_ref() == Some(&owner) {
+                    if bullet.owner_unit() == Some(&owner) {
                         bullet.time = bullet.lifetime - 10.0;
                         mount.bullet = None;
                     }
@@ -1024,7 +944,7 @@ impl UnitWorld {
         let floor_ref = tile.map_or_else(|| air.clone(), |tile| tile.floor.clone());
         let liquid = world.floor(&floor_ref).unwrap().is_liquid
             && tile.is_some_and(|tile| tile.block == air);
-        if !self.headless && !unit.hidden_in_fog {
+        if !self.headless && !unit.in_fog_to_player(frame) {
             let color = tile.map_or(Color::CLEAR, |tile| {
                 crate::graphics::minimap_renderer::block_color(world, tile, &tile.floor)
             });
@@ -1211,19 +1131,18 @@ impl UnitWorld {
             }
             let def_ref = self.unit_type_ref(unit.type_id);
             let def = &*def_ref;
-            unit.local = matches!(unit.controller, UnitControllerKind::Player(player)
-                if frame.services.local_player_id == Some(player));
+            unit.local = matches!(&unit.controller, UnitControllerKind::Player(player)
+                if frame.services.local_player_id.is_some_and(|id| {
+                    frame.players.player(id).reference.ptr_eq(player)
+                }));
             unit.rule_health_multiplier = frame.state.rules.unit_health(unit.team);
-            // SegmentComp owns child movement; a child has no independent
-            // velocity update in the source implementation.
-            if (unit.parent_segment.is_none()) && (!self.network_client || unit.local) {
+            if !self.network_client || unit.local {
                 unit.update_velocity(def, world, delta);
             }
             if let Err(error) = builder_hook(&mut unit, self, world, combat, frame, delta) {
                 self.restore_updated_unit(unit, occupied_lookup);
                 return Err(error);
             }
-            self.builder_events.append(&mut unit.builder_events);
             if unit.entity_kind == UnitEntityKind::BuildingTetherPayload {
                 let result = unit.update_building_tether(world, self, combat, frame);
                 if let Err(error) = result {
@@ -1234,10 +1153,6 @@ impl UnitWorld {
             if !unit.added {
                 self.retain_removed(unit);
                 continue;
-            }
-            if unit.child_segment.is_some() && unit.parent_segment.is_none() {
-                unit.head_segment = Some(unit.id);
-                self.update_segment_chain(&mut unit, world, delta);
             }
             if unit.crawl.is_some() {
                 if let Err(error) = super::comp::crawl_comp::CrawlComp::update(
@@ -1267,7 +1182,6 @@ impl UnitWorld {
                     return Err(error);
                 }
             }
-            let mut mining = std::mem::take(&mut self.mining);
             if unit.entity_kind == UnitEntityKind::Mech {
                 self.weapon_events.extend(unit.update_mech(
                     def,
@@ -1278,8 +1192,7 @@ impl UnitWorld {
                     frame,
                 ));
             }
-            let mining_result = mining.update_unit(
-                &mut unit,
+            let mining_result = unit.update_mining(
                 world,
                 def,
                 combat,
@@ -1287,7 +1200,6 @@ impl UnitWorld {
                 frame,
                 delta,
             );
-            self.mining = mining;
             if let Err(error) = mining_result {
                 self.restore_updated_unit(unit, occupied_lookup);
                 return Err(error);
@@ -1302,6 +1214,9 @@ impl UnitWorld {
                     self.restore_updated_unit(unit, occupied_lookup);
                     return Err(io::Error::other(error));
                 }
+            }
+            if unit.entity_kind == UnitEntityKind::Segment {
+                super::comp::segment_comp::update(&mut unit, self, world, delta);
             }
             unit.shield_comp.update(delta);
             let air = world.block_ref(crate::content::Blocks::AIR);
@@ -1711,12 +1626,8 @@ impl UnitWorld {
                 }
             }
             // PlayerComp is the only controller whose validity depends on group membership.
-            if let UnitControllerKind::Player(player) = unit.controller
-                && frame
-                    .players
-                    .players
-                    .get(&player)
-                    .is_none_or(|player| !player.is_valid_controller())
+            if let UnitControllerKind::Player(player) = &unit.controller
+                && !frame.players.resolve_handle(player).is_valid_controller()
             {
                 self.restore_updated_unit(unit, occupied_lookup);
                 self.reset_controller_ref(world, &reference, &frame.state.rules)
@@ -2010,7 +1921,13 @@ impl UnitWorld {
             type_id: unit.type_id,
         });
         if explosiveness > 7.0 && (unit.local || unit.was_player) {
-            self.events.push(UnitEvent::Trigger("suicideBomb".into()));
+            frame.fire_trigger_with_detached(
+                world,
+                self,
+                crate::game::event_type::Trigger::SuicideBomb,
+                Some(unit),
+                None,
+            )?;
         }
         for index in 0..def.weapons.len() {
             let weapon = &def.weapons[index];
@@ -2206,7 +2123,7 @@ mod tests {
             let mut unit = Unit::new(id, units.unit_type(0), SHARDED);
             unit.x = 8.0;
             unit.added = true;
-            unit.controller = UnitControllerKind::Player(owner);
+            unit.controller = UnitControllerKind::Player(logic.players.player(owner).reference.clone());
             unit.spawned_by_core = core;
             units.unit_group.add(unit.unit_ref());
             units.update_count(SHARDED, 0, 1);
@@ -2275,7 +2192,7 @@ mod tests {
         assert!(!units.resolve_ref(world, &abandoned, None).added);
         assert_eq!(
             units.units[&5].controller,
-            UnitControllerKind::Player(player)
+            UnitControllerKind::Player(frame.players.player(player).reference.clone())
         );
         assert_eq!(units.count_type(SHARDED, 0), 2);
         Ok(())

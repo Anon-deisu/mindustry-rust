@@ -12,7 +12,7 @@
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/LogicBlock.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/CanvasBlock.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/MessageBlock.java
-// Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/SwitchBlock.java
+// Source: core/src/mindustry/world/blocks/logic/SwitchBlock.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/distribution/Sorter.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/distribution/ItemBridge.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/distribution/MassDriver.java
@@ -50,7 +50,7 @@ use crate::{
                 runtime::{LogisticsBlock, LogisticsState},
                 state_refs,
             },
-            logic::{LogicBlock, MessageBlock, SwitchBlock},
+            logic::{LogicBlock, MessageBlock},
             payloads::{PayloadDefinition, PayloadExtraState, PayloadState},
             units::{CargoDefinition, CargoState, UnitDefinition, UnitState},
         },
@@ -379,7 +379,7 @@ impl BlockConfigFragment {
             else {
                 unreachable!()
             };
-            Some(state.on_configure_build_tapped(config, building, other))
+            Some(state.on_configure_build_tapped(config, world, building, other))
         } else if let Some(config) = world.payloads.mass_driver(&building.block) {
             let PayloadState::Extra(PayloadExtraState::MassDriver(state)) =
                 crate::ui::dialogs::building_view::payload_state(
@@ -536,14 +536,12 @@ impl BlockConfigFragment {
             return false;
         }
         if let Some(switch) = &block.switch {
-            if SwitchBlock::accessible(block, &context.game.rules) {
-                self.actions
-                    .push(BuildingConfigCommand::ConfigureWithSound {
-                        building: build.reference.clone(),
-                        value: BuildingConfigValue::Boolean(!build.enabled),
-                        sound: switch.click_sound.clone(),
-                    });
-            }
+            self.actions
+                .push(BuildingConfigCommand::ConfigureWithSound {
+                    building: build.reference.clone(),
+                    value: BuildingConfigValue::Boolean(!build.enabled),
+                    sound: switch.click_sound.clone(),
+                });
             return false;
         }
         let panel = match block.subclass.as_deref() {

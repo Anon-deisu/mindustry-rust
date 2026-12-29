@@ -435,9 +435,9 @@ impl LoadRendererGpu {
                 stroke,
                 closed,
             } => {
-                for quad in line_quads(points, *stroke, *closed) {
+                crate::renderer::render_lines::polyline(points, *stroke, *closed, |quad| {
                     self.quad(gl, quad, [c.color; 4], self.white)
-                }
+                });
             }
             Primitive::Text {
                 text,
@@ -770,111 +770,6 @@ fn rect(b: [f32; 4]) -> [[f32; 2]; 4] {
         [b[0] + b[2], b[1] + b[3]],
         [b[0], b[1] + b[3]],
     ]
-}
-fn length(v: [f32; 2], n: f32) -> [f32; 2] {
-    let len = (v[0] * v[0] + v[1] * v[1]).sqrt();
-    if len == 0. {
-        v
-    } else {
-        [v[0] * n / len, v[1] * n / len]
-    }
-}
-fn join(
-    a: [f32; 2],
-    b: [f32; 2],
-    c: [f32; 2],
-    h: f32,
-    out: &mut Vec<[[f32; 2]; 4]>,
-) -> [[f32; 2]; 4] {
-    let ab = [b[0] - a[0], b[1] - a[1]];
-    let bc = [c[0] - b[0], c[1] - b[1]];
-    let angle = (bc[0] * ab[1] - bc[1] * ab[0]).atan2(ab[0] * bc[0] + ab[1] * bc[1]);
-    if angle.abs() <= 0.000001 || (angle - std::f32::consts::TAU).abs() <= 0.000001 {
-        let v = length(ab, h);
-        let d = [b[0] - v[1], b[1] + v[0]];
-        let e = [b[0] + v[1], b[1] - v[0]];
-        return [d, e, d, e];
-    }
-    let sin = angle.sin();
-    let left = angle < 0.;
-    if 1. / sin.abs() <= 4. {
-        let a = length(ab, h / sin);
-        let c = length(bc, h / sin);
-        let inside = [b[0] - a[0] + c[0], b[1] - a[1] + c[1]];
-        let outside = [b[0] + a[0] - c[0], b[1] + a[1] - c[1]];
-        let (d, e) = if left {
-            (inside, outside)
-        } else {
-            (outside, inside)
-        };
-        [d, e, d, e]
-    } else {
-        let a = length(ab, h);
-        let c = length(bc, h);
-        let d = [b[0] - a[1], b[1] + a[0]];
-        let e = [b[0] + a[1], b[1] - a[0]];
-        let d2 = [b[0] - c[1], b[1] + c[0]];
-        let e2 = [b[0] + c[1], b[1] - c[0]];
-        let (p, q) = if left { (e, e2) } else { (d, d2) };
-        out.push([p, b, b, q]);
-        [d, e, d2, e2]
-    }
-}
-fn endpoint(path: [f32; 2], end: [f32; 2], half: f32) -> [[f32; 2]; 2] {
-    let v = length([end[0] - path[0], end[1] - path[1]], half);
-    [
-        [end[0] + v[1], end[1] - v[0]],
-        [end[0] - v[1], end[1] + v[0]],
-    ]
-}
-fn line_quads(points: &[[f32; 2]], stroke: f32, closed: bool) -> Vec<[[f32; 2]; 4]> {
-    let mut out = Vec::new();
-    let half = stroke / 2.0;
-    let n = points.len();
-    if n == 2 {
-        // LoadRenderer's two-point primitives are Lines.line(...), whose
-        // source default cap=true extends both endpoints by half the stroke.
-        let d = length(
-            [points[1][0] - points[0][0], points[1][1] - points[0][1]],
-            half,
-        );
-        let a = [points[0][0] - d[0], points[0][1] - d[1]];
-        let b = [points[1][0] + d[0], points[1][1] + d[1]];
-        out.push([
-            [a[0] - d[1], a[1] + d[0]],
-            [a[0] + d[1], a[1] - d[0]],
-            [b[0] + d[1], b[1] - d[0]],
-            [b[0] - d[1], b[1] + d[0]],
-        ]);
-        return out;
-    }
-    // Arc Lines.polyline: bevel fills are emitted at preparePointyJoin,
-    // before that iteration's connecting quad (not batched ahead of all links).
-    let mut start = [[0.; 2]; 2];
-    let mut first = [[0.; 2]; 4];
-    for i in 1..n - 1 {
-        let j = join(points[i - 1], points[i], points[i + 1], half, &mut out);
-        if i == 1 {
-            if closed {
-                first = join(points[n - 1], points[0], points[1], half, &mut out);
-                start = [first[3], first[2]];
-            } else {
-                let ends = endpoint(points[1], points[0], half);
-                start = [ends[1], ends[0]];
-            }
-        }
-        out.push([start[0], start[1], j[0], j[1]]);
-        start = [j[3], j[2]];
-    }
-    if closed {
-        let j = join(points[n - 2], points[n - 1], points[0], half, &mut out);
-        out.push([start[0], start[1], j[0], j[1]]);
-        out.push([j[2], j[3], first[1], first[0]]);
-    } else {
-        let ends = endpoint(points[n - 2], points[n - 1], half);
-        out.push([start[0], start[1], ends[1], ends[0]]);
-    }
-    out
 }
 const DRAW_VERTEX: &str = r#"
 layout(location=0) in vec2 a_position;

@@ -126,7 +126,7 @@ pub fn read_world_entity_sync(
         PUDDLE_CLASS => {
             let mut entity = Puddle::new(
                 entity_group::next_id(),
-                -1,
+                None,
                 -1,
                 0.0,
                 0.0,
@@ -380,7 +380,7 @@ fn read_fire(
 ) -> io::Result<()> {
     fire_position(entity).begin_sync(now_millis);
     entity.lifetime = input.read_f32()?;
-    entity.tile = tiles.getp(input.read_i32()?).map(|tile| tile.pos());
+    entity.tile = type_io::read_tile(input, tiles)?;
     entity.time = input.read_f32()?;
     fire_position(entity).read_targets(input)
 }
@@ -395,9 +395,9 @@ fn read_puddle(
     puddle_position(entity).begin_sync(now_millis);
     entity.amount = input.read_f32()?;
     entity.liquid = read_content(input, registry, ContentType::Liquid)?;
-    entity.tile = tiles.getp(input.read_i32()?).map_or(-1, |tile| tile.pos());
+    entity.tile = type_io::read_tile(input, tiles)?;
     puddle_position(entity).read_targets(input)?;
-    if entity.liquid >= 0 && entity.tile == -1 {
+    if entity.liquid >= 0 && entity.tile.is_none() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Puddle.afterSync cannot register a null tile",

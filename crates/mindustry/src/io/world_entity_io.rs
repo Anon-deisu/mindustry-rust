@@ -8,13 +8,12 @@
 //! no parallel entity store and does not retain a decoded region after installation.
 use super::{
     data::{Reads, Writes},
-    entity_save::{EntityReader, EntityWriter, unit_class},
+    entity_save::{EntityWriter, unit_class, with_entity_reader},
     save_version::{self, ContentHeader},
     world_entity_save::{self, DecodedWorldEntity},
 };
 use crate::{
     EntityId,
-    arc::math::Rand,
     content::ContentRegistry,
     core::{
         Logic,
@@ -155,7 +154,7 @@ pub fn install_entities(
                         .build_at(position)
                         .map(crate::world::Building::object_ref)
                 },
-                &|id| logic.units.units.contains_key(&id),
+                &|id| logic.units.unit_ref(id).is_some(),
             );
             target.push_back(
                 crate::game::BlockPlan::new(
@@ -220,24 +219,10 @@ pub fn install_entities(
             } else {
                 fresh_id
             };
-            let mut random = std::mem::replace(&mut logic.world.rng, Rand::new(0));
-            let mut power_graphs = Vec::new();
-            let result = EntityReader {
-                world: &logic.world,
-                power_graphs: &mut power_graphs,
-                units: &mut logic.units,
-                registry: registry,
-                header,
-
-                random: &mut random,
-                time: logic.time.time,
-            }
-            .read_unit(&mut chunk, class, id);
-            logic.world.rng = random;
-            for graph in power_graphs {
-                logic.world.logistics.graphs.insert(graph.id(), graph);
-            }
-            let (unit, controller) = result?;
+            let (unit, controller) =
+                with_entity_reader(logic, registry, header, services, |reader| {
+                    reader.read_unit(&mut chunk, class, id)
+                })?;
             DecodedEntity::Unit(unit, controller)
         };
         if chunk.position() as usize != bytes.len() {

@@ -18,6 +18,10 @@ use crate::{
     type_::SectorId,
     world::{
         Block, TILE_SIZE,
+        blocks::{
+            defense::runtime::DefenseBlock, distribution::runtime::LogisticsBlockKind,
+            production::runtime::ProductionBlock,
+        },
         meta::{Attribute, BuildVisibility, VisibilityContext},
     },
 };
@@ -113,12 +117,11 @@ impl BaseGenerator {
             .blocks
             .iter()
             .filter(|block| {
-                is_wall(block)
+                is_wall(world, &block.reference(), false)
                     && block.is_vanilla()
                     && block.size == size
                     && !block.insulated
                     && matches!(block.build_visibility, BuildVisibility::Shown)
-                    && block.subclass.as_deref() != Some("Door")
                     && block.is_on_planet(Some(environment.planet_id), environment.sun_id)
             })
             .collect();
@@ -167,7 +170,13 @@ impl BaseGenerator {
         let wall_large = Self::get_difficulty_wall(world, 2, difficulty, environment);
 
         for &(x, y) in cores {
-            world.set_overlay(x, y, Blocks::AIR);
+            world.set_overlay_ref_with_context(
+                x,
+                y,
+                world.block_ref(Blocks::AIR),
+                access,
+                frame,
+            )?;
             let fraction = (difficulty + world.rng.range(0.4)) / 1.4;
             let part = get_frac(&bases.cores, fraction).unwrap();
             Schematics::place_loadout(
@@ -287,10 +296,12 @@ impl BaseGenerator {
                 continue;
             }
             for offset in Geometry::D4 {
-                if world
-                    .tile(x + offset.x, y + offset.y)
-                    .is_some_and(|tile| is_payload_block(world.resolve_block(&tile.block)))
-                {
+                if world.tile(x + offset.x, y + offset.y).is_some_and(|tile| {
+                    world
+                        .payloads
+                        .definitions
+                        .contains_key(&tile.block.object_id())
+                }) {
                     continue 'small_walls;
                 }
             }
@@ -302,10 +313,15 @@ impl BaseGenerator {
                     continue;
                 }
                 if let Some(other) = world.tile(x + offset.x, y + offset.y) {
-                    let block = world.resolve_block(&other.block);
                     if tile_team(world, other.x as i32, other.y as i32) == team
-                        && !is_wall(block)
-                        && block.subclass.as_deref() != Some("ShockMine")
+                        && !is_wall(world, &other.block, true)
+                        && !world
+                            .defense
+                            .blocks
+                            .get(&other.block.object_id())
+                            .is_some_and(|block| {
+                                matches!(&*block.borrow(), DefenseBlock::ShockMine(_))
+                            })
                     {
                         world.set_block_ref(x, y, wall.clone(), team, 0, combat, access, frame)?;
                         break;
@@ -419,13 +435,22 @@ impl BaseGenerator {
                 continue;
             };
             let building = &world.buildings[&id];
-            if building.tile != tile.pos() || building.team != frame.state.rules.wave_team {
+            if building.tile_ref() != &tile.object_ref()
+                || building.team != frame.state.rules.wave_team
+            {
                 continue;
             }
-            let block = world.resolve_block(&tile.block);
+            let block = world
+                .logistics
+                .definition(&tile.block)
+                .map(|block| block.kind());
             if matches!(
-                block.subclass.as_deref(),
-                Some("PowerNode" | "LongPowerNode" | "PowerSource")
+                block,
+                Some(
+                    LogisticsBlockKind::PowerNode
+                        | LogisticsBlockKind::LongPowerNode
+                        | LogisticsBlockKind::PowerSource
+                )
             ) {
                 (callbacks.configure)(
                     world,
@@ -436,7 +461,7 @@ impl BaseGenerator {
                     &Object::Point2Array(Vec::new()),
                 )?;
                 (callbacks.placed)(world, combat, access, frame, id)?;
-            } else if block.subclass.as_deref() == Some("Battery") {
+            } else if block == Some(LogisticsBlockKind::Battery) {
                 world
                     .buildings
                     .get_mut(&id)
@@ -527,7 +552,7 @@ impl BaseGenerator {
         {
             for tile in &result.tiles {
                 let block = world.resolve_block(&tile.block);
-                if is_drill(block) {
+                if is_drill(world, &tile.block) {
                     let size = block.size;
                     let offset = -(size - 1) / 2;
                     for dx in 0..size {
@@ -544,7 +569,7 @@ impl BaseGenerator {
                                 .unwrap()
                                 .has_surface(world.resolve_block(&placed.floor))
                             {
-                                set_resource(world, bases, ex, ey, item, access, frame);
+                                set_resource(world, bases, ex, ey, item, access, frame)?;
                             }
                             let rx = ex + random.with(world, |random| random.range_int(1));
                             let ry = ey + random.with(world, |random| random.range_int(1));
@@ -556,7 +581,7 @@ impl BaseGenerator {
                                 .unwrap()
                                 .has_surface(world.resolve_block(&floor))
                             {
-                                set_resource(world, bases, rx, ry, item, access, frame);
+                                set_resource(world, bases, rx, ry, item, access, frame)?;
                             }
                         }
                     }
@@ -583,7 +608,7 @@ impl BaseGenerator {
         }) = part.required
         {
             for tile in &result.tiles {
-                if is_drill(world.resolve_block(&tile.block)) {
+                if is_drill(world, &tile.block) {
                     let capacity = world.resolve_block(&tile.block).item_capacity;
                     if let Some(building) = world.build_mut(tile.x as i32 + cx, tile.y as i32 + cy)
                     {
@@ -697,14 +722,15 @@ fn set_resource(
     item: ContentId,
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
-) {
+) -> std::io::Result<()> {
     if let Some(ore) = bases.ores.get(&item) {
         let tile = world.tiles.getn(x, y).object_ref();
-        world.set_overlay_on_tile_with_context(&tile, ore.clone(), access, frame);
+        world.set_overlay_on_tile_with_context(&tile, ore.clone(), access, frame)?;
     } else if let Some(floor) = bases.ore_floors.get(&item) {
         let tile = world.tiles.getn(x, y).object_ref();
-        world.set_floor_on_tile_with_context(&tile, floor.clone(), access, frame);
+        world.set_floor_on_tile_with_context(&tile, floor.clone(), access, frame)?;
     }
+    Ok(())
 }
 fn sum_oil(world: &World, block: &Block, x: i32, y: i32) -> f32 {
     if world.tile(x, y).is_none() {
@@ -727,36 +753,29 @@ fn sum_oil(world: &World, block: &Block, x: i32, y: i32) -> f32 {
     }
     sum
 }
-fn is_drill(block: &Block) -> bool {
-    matches!(block.subclass.as_deref(), Some("Drill" | "BurstDrill"))
+fn is_drill(world: &World, block: &ContentRef) -> bool {
+    world
+        .production
+        .blocks
+        .get(&block.object_id())
+        .is_some_and(|definition| {
+            matches!(
+                &*definition.borrow(),
+                ProductionBlock::Drill(_) | ProductionBlock::BurstDrill(_)
+            )
+        })
 }
-fn is_wall(block: &Block) -> bool {
-    matches!(
-        block.subclass.as_deref(),
-        Some("Wall" | "AutoDoor" | "Door" | "ShieldWall" | "Thruster")
-    )
-}
-fn is_payload_block(block: &Block) -> bool {
-    matches!(
-        block.subclass.as_deref(),
-        Some(
-            "PayloadConveyor"
-                | "PayloadRouter"
-                | "PayloadBlock"
-                | "BlockProducer"
-                | "Constructor"
-                | "SingleBlockProducer"
-                | "PayloadDeconstructor"
-                | "PayloadLoader"
-                | "PayloadUnloader"
-                | "PayloadMassDriver"
-                | "PayloadSource"
-                | "PayloadVoid"
-                | "UnitBlock"
-                | "UnitFactory"
-                | "Reconstructor"
-                | "UnitAssembler"
-                | "UnitAssemblerModule"
-        )
-    )
+fn is_wall(world: &World, block: &ContentRef, include_doors: bool) -> bool {
+    world
+        .defense
+        .blocks
+        .get(&block.object_id())
+        .is_some_and(|definition| match &*definition.borrow() {
+            DefenseBlock::Wall(_)
+            | DefenseBlock::AutoDoor(_)
+            | DefenseBlock::ShieldWall(_)
+            | DefenseBlock::Thruster(_) => true,
+            DefenseBlock::Door(_) => include_doors,
+            _ => false,
+        })
 }

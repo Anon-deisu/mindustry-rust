@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/world/consumers/ConsumePower.java
 // Source: core/src/mindustry/world/consumers/ConsumePowerCondition.java
+// Source: core/src/mindustry/world/consumers/ConsumePowerDynamic.java
 use super::Consume;
 use crate::world::{Block, Building, blocks::units::repair_turret::RepairPointBuild};
 
@@ -17,7 +18,7 @@ pub struct ConsumePower {
     condition: Option<ConsumePowerCondition>,
 }
 
-/// Source: ConsumePowerDynamic.java. Its requested amount is evaluated by the
+/// Its requested amount is evaluated by the
 /// concrete owner (the only stock owner is PayloadLoader); the consumer object
 /// still participates in normal block initialization and power accounting.
 #[derive(Clone, Debug)]

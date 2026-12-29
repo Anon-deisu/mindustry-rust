@@ -84,14 +84,14 @@ impl EditorOperationTarget for WorldOperationTarget<'_, '_, '_, '_> {
             OperationType::Floor => {
                 let floor = self.world.block_ref(value as i16);
                 if self.world.resolve_block(&floor).is_floor() {
-                    self.world.set_floor_ref_with_context(x, y, floor, self.access, self.frame);
+                    self.world.set_floor_ref_with_context(x, y, floor, self.access, self.frame)?;
                 }
             }
             OperationType::Overlay => {
                 let overlay = self.world.block_ref(value as i16);
                 if self.world.resolve_block(&overlay).is_floor() {
                     self.world
-                        .set_overlay_ref_with_context(x, y, overlay, self.access, self.frame);
+                        .set_overlay_ref_with_context(x, y, overlay, self.access, self.frame)?;
                 }
             }
             OperationType::Block => {

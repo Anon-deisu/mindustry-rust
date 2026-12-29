@@ -501,8 +501,7 @@ fn update_driver(
             && other.efficiency > 0.0
             && other.block == block_id
             && driver(world, units, &current, detached.as_deref()).link == position
-            && (other.x - x).powi(2) + (other.y - y).powi(2)
-                <= driver_config(definition).range * driver_config(definition).range;
+            && Mathf::dst2(other.x, other.y, x, y) < driver_config(definition).range.powi(2);
         if !valid {
             with_driver(
                 world,

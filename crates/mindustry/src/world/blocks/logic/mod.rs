@@ -14,6 +14,7 @@ pub mod message_block;
 pub mod runtime;
 pub mod selection;
 pub mod state_io;
+mod stats;
 pub mod switch_block;
 pub use logic_block::{LogicBlock, LogicBuild, LogicLink};
 pub use logic_display::{LogicDisplay, LogicDisplayBuild};

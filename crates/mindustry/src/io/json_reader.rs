@@ -85,6 +85,16 @@ impl Jval {
 pub fn parse(text: &str) -> Result<SerdeValue, ParseError> {
     parse_document(text).map(Jval::into_serde)
 }
+/// Json.readValue(String.class, ...) uses JsonValue.asString, which retains
+/// the original spelling of bare numbers, including leading zeros and exponents.
+/// Used for String[] and maps whose leaf values are declared as String.
+pub fn parse_string_values(text: &str) -> Result<SerdeValue, ParseError> {
+    let mut parser = Parser::new(text, false);
+    parser.string_values = true;
+    parser.space();
+    let value = parser.value()?;
+    parser.end(value).map(Jval::into_serde)
+}
 pub fn parse_hjson(text: &str) -> Result<SerdeValue, ParseError> {
     parse_hjson_document(text).map(Jval::into_serde)
 }
@@ -221,6 +231,7 @@ struct Parser {
     index: usize,
     hjson: bool,
     is_array: bool,
+    string_values: bool,
 }
 impl Parser {
     fn new(text: &str, hjson: bool) -> Self {
@@ -229,6 +240,7 @@ impl Parser {
             index: 0,
             hjson,
             is_array: false,
+            string_values: false,
         }
     }
     fn current(&self) -> Option<char> {
@@ -419,6 +431,9 @@ impl Parser {
                 self.advance();
             }
             let text = self.unescape(text.trim_end())?;
+            if self.string_values && text != "null" {
+                return Ok(Jval::String(text));
+            }
             return Ok(minimal_scalar(&text).unwrap_or(Jval::String(text)));
         }
         text.push(first);

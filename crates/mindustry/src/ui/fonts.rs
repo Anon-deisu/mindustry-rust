@@ -4,6 +4,33 @@
 use crate::graphics::draw::{FontKind, TextureRegion};
 use std::collections::BTreeMap;
 
+/// Fonts.cursorScale() is independent of Scl and the platform's DPI factor.
+pub const CURSOR_SCALE: u32 = 1;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Cursor {
+    #[default]
+    Arrow,
+    Hand,
+    Ibeam,
+    Drill,
+    Unload,
+    Target,
+    Repair,
+}
+
+impl Cursor {
+    pub const ASSETS: [(Self, &'static str); 7] = [
+        (Self::Arrow, "cursor"),
+        (Self::Hand, "hand"),
+        (Self::Ibeam, "ibeam"),
+        (Self::Drill, "drill"),
+        (Self::Unload, "unload"),
+        (Self::Target, "target"),
+        (Self::Repair, "repair"),
+    ];
+}
+
 #[derive(Clone, Debug)]
 pub struct ContentIcon {
     pub name: String,
@@ -121,7 +148,10 @@ impl ContentIcons {
         self.string_icons.contains_key(name)
     }
     pub fn unicode_to_name(&self, character: char) -> Option<&str> {
-        self.unicode_to_name.get(&character).map(String::as_str)
+        self.unicode_to_name
+            .get(&character)
+            .map(String::as_str)
+            .or_else(|| icon_name(character))
     }
     pub fn entries(&self) -> &BTreeMap<char, ContentIcon> {
         &self.entries
@@ -162,9 +192,16 @@ pub fn icon_font(name: &str) -> FontKind {
 // All 138 codes in the pinned fontgen/config.json are distinct.
 macro_rules! icon_glyphs {
     ($($name:literal => $code:literal),+ $(,)?) => {
+        /// Iconc.codes insertion order generated from fontgen/config.json.
+        pub const ICON_CODES: &[(&str, char)] = &[$(($name, $code)),+];
+
         /// The generated Icon glyph code, including the corresponding Small drawable.
         pub fn icon_code(name: &str) -> Option<char> {
-            let name = name.strip_suffix("Small").unwrap_or(name);
+            iconc_code(name.strip_suffix("Small").unwrap_or(name))
+        }
+
+        /// AssetsProcess registers Small variants in Icon.icons, never in Iconc.codes.
+        pub fn iconc_code(name: &str) -> Option<char> {
             match name {
                 $($name => Some($code),)+
                 _ => None,

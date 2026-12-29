@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/editor/MapLoadDialog.java
-// Source: core/src/mindustry/editor/MapEditorDialog.java (createDialog/import choices)
+// Source: core/src/mindustry/editor/MapEditorDialog.java (createDialog/import and export)
 use crate::{
     graphics::draw::{DrawList, FontKind, TextureRegion, align},
     maps::{Map, map::MapRef},
@@ -13,24 +13,48 @@ use crate::{
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MapImportChoice {
-    Map,
-    File,
-    Image,
+pub enum MapFileChoice {
+    ImportMap,
+    ImportFile,
+    ImportImage,
+    ExportMap,
+    ExportImage,
+}
+impl MapFileChoice {
+    fn labels(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::ImportMap => ("@editor.importmap", "@editor.importmap.description", "download"),
+            Self::ImportFile => ("@editor.importfile", "@editor.importfile.description", "file"),
+            Self::ImportImage => ("@editor.importimage", "@editor.importimage.description", "fileImage"),
+            Self::ExportMap => ("@editor.exportfile", "@editor.exportfile.description", "file"),
+            Self::ExportImage => ("@editor.exportimage", "@editor.exportimage.description", "fileImage"),
+        }
+    }
 }
 
 #[derive(Default)]
 pub struct MapLoadDialog {
     pub shown: bool,
-    pub import_shown: bool,
+    pub chooser_shown: bool,
+    exporting: bool,
     frame: DialogFrame,
     selected: Option<MapRef>,
     scroll: f32,
 }
 impl MapLoadDialog {
     pub fn show_import(&mut self) {
-        self.import_shown = true;
+        self.chooser_shown = true;
+        self.exporting = false;
         self.frame.pressed = None;
+    }
+    pub fn show_export(&mut self) {
+        self.chooser_shown = true;
+        self.exporting = true;
+        self.frame.pressed = None;
+    }
+    fn choices(&self) -> &'static [MapFileChoice] {
+        use MapFileChoice::*;
+        if self.exporting { &[ExportMap, ExportImage] } else { &[ImportMap, ImportFile, ImportImage] }
     }
     pub fn show(&mut self) {
         self.shown = true;
@@ -96,7 +120,7 @@ impl MapLoadDialog {
         let s = self.frame.scale;
         Bounds::new(
             (self.frame.width - 360. * s) / 2.,
-            self.frame.height / 2. + (47.5 - index as f32 * 95.) * s,
+            self.frame.height / 2. + (self.choices().len() as f32 * 47.5 - 95.0 - index as f32 * 95.) * s,
             360. * s,
             90. * s,
         )
@@ -118,15 +142,16 @@ impl MapLoadDialog {
         }
         None
     }
-    pub fn input_import(&mut self, event: UiInput) -> Option<MapImportChoice> {
+    pub fn input_chooser(&mut self, event: UiInput) -> Option<MapFileChoice> {
+        let choices = self.choices();
         match event {
             UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
             UiInput::KeyEscape => {
-                self.import_shown = false;
+                self.chooser_shown = false;
                 self.frame.pressed = None;
             }
             UiInput::PointerDown => {
-                self.frame.pressed = (0..3).find(|&i| {
+                self.frame.pressed = (0..choices.len()).find(|&i| {
                     self.choice(i)
                         .contains(self.frame.pointer[0], self.frame.pointer[1])
                 });
@@ -135,30 +160,25 @@ impl MapLoadDialog {
                     .footer(0, 1)
                     .contains(self.frame.pointer[0], self.frame.pointer[1])
                 {
-                    self.frame.pressed = Some(3);
+                    self.frame.pressed = Some(choices.len());
                 }
             }
             UiInput::PointerUp => {
                 if let Some(i) = self.frame.pressed.take() {
-                    if i == 3
+                    if i == choices.len()
                         && self
                             .frame
                             .footer(0, 1)
                             .contains(self.frame.pointer[0], self.frame.pointer[1])
                     {
-                        self.import_shown = false;
-                    } else if i < 3
+                        self.chooser_shown = false;
+                    } else if i < choices.len()
                         && self
                             .choice(i)
                             .contains(self.frame.pointer[0], self.frame.pointer[1])
                     {
-                        return Some(
-                            [
-                                MapImportChoice::Map,
-                                MapImportChoice::File,
-                                MapImportChoice::Image,
-                            ][i],
-                        );
+                        self.chooser_shown = false;
+                        return Some(choices[i]);
                     }
                 }
             }
@@ -205,29 +225,11 @@ impl MapLoadDialog {
         styles: &Styles,
     ) {
         let s = self.frame.scale;
-        if self.import_shown {
-            self.frame
-                .background(list, bundle, styles, "@editor.import");
-            for (i, (name, description, icon)) in [
-                (
-                    "@editor.importmap",
-                    "@editor.importmap.description",
-                    "download",
-                ),
-                (
-                    "@editor.importfile",
-                    "@editor.importfile.description",
-                    "file",
-                ),
-                (
-                    "@editor.importimage",
-                    "@editor.importimage.description",
-                    "fileImage",
-                ),
-            ]
-            .into_iter()
-            .enumerate()
-            {
+        if self.chooser_shown {
+            self.frame.background(list, bundle, styles,
+                if self.exporting { "@editor.export" } else { "@editor.import" });
+            for (i, choice) in self.choices().iter().enumerate() {
+                let (name, description, icon) = choice.labels();
                 let b = self.choice(i);
                 let state = if self.frame.pressed == Some(i) {
                     "down"
@@ -269,7 +271,7 @@ impl MapLoadDialog {
                 list,
                 bundle,
                 styles,
-                3,
+                self.choices().len(),
                 self.frame.footer(0, 1),
                 "@back",
                 true,

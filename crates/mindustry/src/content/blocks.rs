@@ -8568,8 +8568,7 @@ impl Blocks {
                 Liquids::NITROGEN,
                 3.0 / 60.0,
             )));
-            config.base.init(&mut b);
-            initialize(&mut b, items, liquids);
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:1999:22"),
@@ -13038,7 +13037,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "duo")?;
             let mut b = Block::new(id, "duo");
-            let config = ItemTurret::new(&mut b);
+            let mut config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -13065,6 +13064,9 @@ impl Blocks {
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::COPPER, 35)];
+            let coolant = b.add_consumer(Consumer::Coolant(ConsumeCoolant::new(0.1)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:3276:15"),
@@ -13079,7 +13081,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "scatter")?;
             let mut b = Block::new(id, "scatter");
-            let config = ItemTurret::new(&mut b);
+            let mut config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -13110,6 +13112,9 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 85),
                 ItemStack::new(Items::LEAD, 45),
             ];
+            let coolant = b.add_consumer(Consumer::Coolant(ConsumeCoolant::new(0.2)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:3351:19"),
@@ -13124,7 +13129,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "scorch")?;
             let mut b = Block::new(id, "scorch");
-            let config = ItemTurret::new(&mut b);
+            let mut config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -13153,6 +13158,9 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 25),
                 ItemStack::new(Items::GRAPHITE, 22),
             ];
+            let coolant = b.add_consumer(Consumer::Coolant(ConsumeCoolant::new(0.1)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:3437:18"),
@@ -13167,7 +13175,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "hail")?;
             let mut b = Block::new(id, "hail");
-            let config = ItemTurret::new(&mut b);
+            let mut config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -13196,6 +13204,9 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 40),
                 ItemStack::new(Items::GRAPHITE, 17),
             ];
+            let coolant = b.add_consumer(Consumer::Coolant(ConsumeCoolant::new(0.1)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:3481:16"),
@@ -13242,6 +13253,7 @@ impl Blocks {
                 ItemStack::new(Items::LEAD, 75),
                 ItemStack::new(Items::COPPER, 25),
             ];
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:3547:16"),
@@ -13256,7 +13268,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "lancer")?;
             let mut b = Block::new(id, "lancer");
-            let config = PowerTurret::new(&mut b);
+            let mut config = PowerTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -13287,7 +13299,10 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 60),
                 ItemStack::new(Items::TITANIUM, 30),
             ];
+            let coolant = b.add_consumer(Consumer::Coolant(ConsumeCoolant::new(0.2)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
             b.add_consumer(Consumer::Power(ConsumePower::new(6.0, 0.0, false)));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:3579:18"),
@@ -13302,7 +13317,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "arc")?;
             let mut b = Block::new(id, "arc");
-            let config = PowerTurret::new(&mut b);
+            let mut config = PowerTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -13333,6 +13348,9 @@ impl Blocks {
                 ItemStack::new(Items::LEAD, 50),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(3.3, 0.0, false)));
+            let coolant = b.add_consumer(Consumer::Coolant(ConsumeCoolant::new(0.1)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:3620:15"),
@@ -13372,7 +13390,7 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 50),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(3.3, 0.0, false)));
-            config.init(&mut b, |block| initialize(block, items, liquids));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:3662:20"),
@@ -13385,7 +13403,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "swarmer")?;
             let mut b = Block::new(id, "swarmer");
-            let config = ItemTurret::new(&mut b);
+            let mut config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -13418,6 +13436,9 @@ impl Blocks {
                 ItemStack::new(Items::PLASTANIUM, 45),
                 ItemStack::new(Items::SILICON, 30),
             ];
+            let coolant = b.add_consumer(Consumer::Coolant(ConsumeCoolant::new(0.3)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:3677:19"),
@@ -13432,7 +13453,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "salvo")?;
             let mut b = Block::new(id, "salvo");
-            let config = ItemTurret::new(&mut b);
+            let mut config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -13463,6 +13484,9 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 80),
                 ItemStack::new(Items::TITANIUM, 50),
             ];
+            let coolant = b.add_consumer(Consumer::Coolant(ConsumeCoolant::new(0.2)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:3753:17"),
@@ -13502,8 +13526,7 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 40),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(8.0, 0.0, false)));
-            config.init(&mut b);
-            initialize(&mut b, items, liquids);
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:3858:19"),
@@ -13549,6 +13572,7 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 250),
                 ItemStack::new(Items::THORIUM, 100),
             ];
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:3872:19"),
@@ -13563,7 +13587,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "fuse")?;
             let mut b = Block::new(id, "fuse");
-            let config = ItemTurret::new(&mut b);
+            let mut config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -13595,6 +13619,9 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 225),
                 ItemStack::new(Items::THORIUM, 100),
             ];
+            let coolant = b.add_consumer(Consumer::Coolant(ConsumeCoolant::new(0.3)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:3937:16"),
@@ -13609,7 +13636,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "ripple")?;
             let mut b = Block::new(id, "ripple");
-            let config = ItemTurret::new(&mut b);
+            let mut config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -13640,6 +13667,9 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 135),
                 ItemStack::new(Items::TITANIUM, 60),
             ];
+            let coolant = b.add_consumer(Consumer::Coolant(ConsumeCoolant::new(0.3)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:3977:18"),
@@ -13654,7 +13684,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "cyclone")?;
             let mut b = Block::new(id, "cyclone");
-            let config = ItemTurret::new(&mut b);
+            let mut config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -13685,6 +13715,9 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 125),
                 ItemStack::new(Items::PLASTANIUM, 80),
             ];
+            let coolant = b.add_consumer(Consumer::Coolant(ConsumeCoolant::new(0.3)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:4110:19"),
@@ -13699,7 +13732,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "foreshadow")?;
             let mut b = Block::new(id, "foreshadow");
-            let config = ItemTurret::new(&mut b);
+            let mut config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -13734,7 +13767,10 @@ impl Blocks {
                 ItemStack::new(Items::PLASTANIUM, 200),
                 ItemStack::new(Items::SILICON, 600),
             ];
+            let coolant = b.add_consumer(Consumer::Coolant(ConsumeCoolant::new(1.0)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
             b.add_consumer(Consumer::Power(ConsumePower::new(10.0, 0.0, false)));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:4228:22"),
@@ -13749,7 +13785,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "spectre")?;
             let mut b = Block::new(id, "spectre");
-            let config = ItemTurret::new(&mut b);
+            let mut config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -13783,6 +13819,9 @@ impl Blocks {
                 ItemStack::new(Items::PLASTANIUM, 175),
                 ItemStack::new(Items::THORIUM, 250),
             ];
+            let coolant = b.add_consumer(Consumer::Coolant(ConsumeCoolant::new(1.0)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:4273:19"),
@@ -13797,7 +13836,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "meltdown")?;
             let mut b = Block::new(id, "meltdown");
-            let config = LaserTurret::new(&mut b);
+            let mut config = LaserTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -13831,7 +13870,10 @@ impl Blocks {
                 ItemStack::new(Items::SURGE_ALLOY, 325),
                 ItemStack::new(Items::SILICON, 325),
             ];
+            let coolant = b.add_consumer(Consumer::Coolant(ConsumeCoolant::new(0.5)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
             b.add_consumer(Consumer::Power(ConsumePower::new(17.0, 0.0, false)));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:4341:20"),
@@ -13846,7 +13888,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "breach")?;
             let mut b = Block::new(id, "breach");
-            let config = ItemTurret::new(&mut b);
+            let mut config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -13880,6 +13922,10 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 150),
                 ItemStack::new(Items::GRAPHITE, 125),
             ];
+            let coolant =
+                b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::WATER, 15.0 / 60.0)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:4378:18"),
@@ -13894,7 +13940,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "diffuse")?;
             let mut b = Block::new(id, "diffuse");
-            let config = ItemTurret::new(&mut b);
+            let mut config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -13927,6 +13973,10 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 200),
                 ItemStack::new(Items::TUNGSTEN, 50),
             ];
+            let coolant =
+                b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::WATER, 15.0 / 60.0)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:4490:19"),
@@ -13981,6 +14031,7 @@ impl Blocks {
                 ItemStack::new(Items::OXIDE, 40),
                 ItemStack::new(Items::BERYLLIUM, 400),
             ];
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:4580:21"),
@@ -13995,7 +14046,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "titan")?;
             let mut b = Block::new(id, "titan");
-            let config = ItemTurret::new(&mut b);
+            let mut config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -14026,10 +14077,14 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 300),
                 ItemStack::new(Items::THORIUM, 400),
             ];
+            let coolant =
+                b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::WATER, 30.0 / 60.0)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
                 Liquids::HYDROGEN,
                 5.0 / 60.0,
             )));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:4666:17"),
@@ -14044,7 +14099,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "disperse")?;
             let mut b = Block::new(id, "disperse");
-            let config = ItemTurret::new(&mut b);
+            let mut config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -14076,6 +14131,10 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 200),
                 ItemStack::new(Items::BERYLLIUM, 350),
             ];
+            let coolant =
+                b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::WATER, 20.0 / 60.0)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:4873:20"),
@@ -14127,6 +14186,7 @@ impl Blocks {
                 ItemStack::new(Items::OXIDE, 40),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(5.0, 0.0, false)));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:5057:19"),
@@ -14179,6 +14239,7 @@ impl Blocks {
                 6.0 / 60.0,
             )));
             b.add_consumer(Consumer::Power(ConsumePower::new(200.0 / 60.0, 0.0, false)));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:5180:18"),
@@ -14193,7 +14254,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "scathe")?;
             let mut b = Block::new(id, "scathe");
-            let config = ItemTurret::new(&mut b);
+            let mut config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -14227,6 +14288,10 @@ impl Blocks {
                 ItemStack::new(Items::OXIDE, 100),
                 ItemStack::new(Items::CARBIDE, 200),
             ];
+            let coolant =
+                b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::WATER, 15.0 / 60.0)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:5245:18"),
@@ -14241,7 +14306,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "smite")?;
             let mut b = Block::new(id, "smite");
-            let config = ItemTurret::new(&mut b);
+            let mut config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -14275,6 +14340,10 @@ impl Blocks {
                 ItemStack::new(Items::CARBIDE, 500),
                 ItemStack::new(Items::PHASE_FABRIC, 300),
             ];
+            let coolant =
+                b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::WATER, 15.0 / 60.0)));
+            config.coolant = Some(TurretCoolant::from_consumer(coolant));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:5689:17"),
@@ -14324,6 +14393,7 @@ impl Blocks {
                 ItemStack::new(Items::PHASE_FABRIC, 200),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(40.0, 0.0, false)));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:5959:18"),
@@ -17309,16 +17379,17 @@ impl Blocks {
         registry: &mut ContentRegistry,
     ) -> Result<(), DuplicateContentName> {
         let missile_ids = crate::content::block_missiles::register_names(registry)?;
-        for definition in world.defense.blocks.values() {
-            let mut config = definition.borrow_mut();
-            if let DefenseBlock::BuildTurret(config) = &mut *config {
-                let block = world.blocks.resolve(definition.content_ref());
-                let id =
-                    registry.register(ContentType::Unit, &format!("turret-unit-{}", block.name))?;
-                let unit = config.init_after_block(block, id);
-                units.unit_types.insert(id, std::sync::Arc::new(unit));
-            }
-        }
+        // BuildTurret.init creates its hidden unit after all mod units have IDs.
+        world
+            .logistics
+            .pending_content_initialization
+            .push(world.blocks.current_ref(Self::BUILD_TOWER));
+        // Turret.init derives firing geometry, timings and ammo filters from the
+        // final declarations. Keep only constructor-time limitRange calls here.
+        world
+            .logistics
+            .pending_content_initialization
+            .extend((Self::DUO..=Self::MALIGN).map(|id| world.blocks.current_ref(id)));
         let mass_driver = world.blocks.current_ref(Self::MASS_DRIVER);
         crate::world::blocks::distribution::mass_driver_runtime::register(
             world,
@@ -17333,7 +17404,6 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::COPPER, {
                     let bullet_id =
@@ -17711,19 +17781,8 @@ impl Blocks {
             config.ammo_use_effect = "casing1".into();
             config.inaccuracy = 2.0;
             config.rotate_speed = 10.0;
-            {
-                let mut coolant = ConsumeCoolant::new(0.1);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Coolant(coolant)),
-                ));
-            }
             config.coolant_multiplier = 10.0;
             config.limit_range(&mut combat.bullet_types, 5.0);
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::SCATTER;
@@ -17733,7 +17792,6 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::SCRAP, {
                     let bullet_id =
@@ -18200,18 +18258,7 @@ impl Blocks {
             config.inaccuracy = 17.0;
             config.shoot_cone = 35.0;
             config.shoot_sound = "shootScatter".into();
-            {
-                let mut coolant = ConsumeCoolant::new(0.2);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Coolant(coolant)),
-                ));
-            }
             config.limit_range(&mut combat.bullet_types, 2.0);
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::SCORCH;
@@ -18221,7 +18268,6 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::COAL, {
                     let bullet_id =
@@ -18440,17 +18486,6 @@ impl Blocks {
             config.target_air = false;
             config.ammo_use_effect = "none".into();
             config.shoot_sound = "shootFlame".into();
-            {
-                let mut coolant = ConsumeCoolant::new(0.1);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Coolant(coolant)),
-                ));
-            }
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::HAIL;
@@ -18460,7 +18495,6 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::GRAPHITE, {
                     let bullet_id =
@@ -18917,19 +18951,8 @@ impl Blocks {
             config.inaccuracy = 1.0;
             config.shoot_cone = 10.0;
             config.shoot_sound = "shootArtillerySmall".into();
-            {
-                let mut coolant = ConsumeCoolant::new(0.1);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Coolant(coolant)),
-                ));
-            }
             config.coolant_multiplier = 10.0;
             config.limit_range(&mut combat.bullet_types, 0.0);
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::WAVE;
@@ -18939,7 +18962,6 @@ impl Blocks {
             let TurretDefinition::Liquid(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Liquids::WATER, {
                     let bullet_id = combat.allocate_definition(
@@ -19047,8 +19069,6 @@ impl Blocks {
             config.shoot_cone = 50.0;
             config.shoot_effect = Some("shootLiquid".into());
             config.range = 110.0;
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::LANCER;
@@ -19058,7 +19078,6 @@ impl Blocks {
             let TurretDefinition::Power(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.range = 165.0;
             pattern_base_mut(&mut config.shoot).first_shot_delay = 40.0;
             config.recoil = 2.0;
@@ -19071,15 +19090,6 @@ impl Blocks {
             config.move_while_charging = false;
             config.accurate_delay = false;
             config.shoot_sound = "shootLancer".into();
-            {
-                let mut coolant = ConsumeCoolant::new(0.2);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Coolant(coolant)),
-                ));
-            }
             config.charge_sound = "chargeLancer".into();
             config.shoot_type = {
                 let bullet_id = combat.allocate_definition((LaserBulletType::new(140.0)).into());
@@ -19201,8 +19211,6 @@ impl Blocks {
                 }
                 bullet_id
             };
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::ARC;
@@ -19212,7 +19220,6 @@ impl Blocks {
             let TurretDefinition::Power(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.shoot_type = {
                 let bullet_id = combat.allocate_definition((LightningBulletType::default()).into());
                 {
@@ -19374,18 +19381,7 @@ impl Blocks {
             config.heat_color = Color::RED;
             config.recoil = 1.0;
             config.shoot_sound = "shootArc".into();
-            {
-                let mut coolant = ConsumeCoolant::new(0.1);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Coolant(coolant)),
-                ));
-            }
             config.coolant_multiplier = 30.0;
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::SWARMER;
@@ -19395,7 +19391,6 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::BLAST_COMPOUND, {
                     let bullet_id =
@@ -19787,18 +19782,7 @@ impl Blocks {
             config.consume_ammo_once = false;
             config.shoot_sound = "shootMissile".into();
             config.rotate_speed = 4.0;
-            {
-                let mut coolant = ConsumeCoolant::new(0.3);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Coolant(coolant)),
-                ));
-            }
             config.limit_range(&mut combat.bullet_types, 5.0);
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::SALVO;
@@ -19808,7 +19792,6 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::COPPER, {
                     let bullet_id =
@@ -20429,18 +20412,7 @@ impl Blocks {
             pattern_base_mut(&mut config.shoot).shot_delay = 3.0;
             config.ammo_use_effect = "casing2".into();
             config.shoot_sound = "shootSalvo".into();
-            {
-                let mut coolant = ConsumeCoolant::new(0.2);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Coolant(coolant)),
-                ));
-            }
             config.limit_range(&mut combat.bullet_types, 9.0);
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::TSUNAMI;
@@ -20450,7 +20422,6 @@ impl Blocks {
             let TurretDefinition::Liquid(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Liquids::WATER, {
                     let bullet_id = combat.allocate_definition(
@@ -20834,8 +20805,6 @@ impl Blocks {
             config.shoot_cone = 45.0;
             config.shoot_effect = Some("shootLiquid".into());
             config.range = 190.0;
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::FUSE;
@@ -20845,7 +20814,6 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.reload = 35.0;
             config.shake = 4.0;
             config.range = 90.0;
@@ -20857,15 +20825,6 @@ impl Blocks {
             config.shoot_cone = 30.0;
             config.shoot_sound = "shootFuse".into();
             config.shoot_sound_volume = 0.9;
-            {
-                let mut coolant = ConsumeCoolant::new(0.3);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Coolant(coolant)),
-                ));
-            }
             let brange: f32 = config.range + 10.0;
             config.ammo_types = vec![
                 (Items::TITANIUM, {
@@ -20978,8 +20937,6 @@ impl Blocks {
                     bullet_id
                 }),
             ];
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::RIPPLE;
@@ -20989,7 +20946,6 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::GRAPHITE, {
                     let bullet_id =
@@ -21135,7 +21091,7 @@ impl Blocks {
                     let bullet_id =
                         combat.allocate_definition((ArtilleryBulletType::new(3.0, 40.0)).into());
                     {
-                        let value = "block-effect-c710035fa089db4b".into();
+                        let value = "ripple-silicon-hit".into();
                         let BulletDefinition::Artillery(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
                         else {
@@ -21515,7 +21471,7 @@ impl Blocks {
                         (ArtilleryBulletType::with_sprite(2.0, 40.0, "shell")).into(),
                     );
                     {
-                        let value = "block-effect-a6255d0d3a472199".into();
+                        let value = "ripple-blast-compound-hit".into();
                         let BulletDefinition::Artillery(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
                         else {
@@ -21891,20 +21847,9 @@ impl Blocks {
             config.shake = 2.0;
             config.range = 290.0;
             config.min_range = 50.0;
-            {
-                let mut coolant = ConsumeCoolant::new(0.3);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Coolant(coolant)),
-                ));
-            }
             config.shoot_sound = "shootRipple".into();
             config.scale_lifetime_offset = 1.0 / 10.0;
             config.unit_sort = crate::entities::unit_sorts::UnitSort::GROUPED;
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::CYCLONE;
@@ -21914,7 +21859,6 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::METAGLASS, {
                     let bullet_id =
@@ -22596,18 +22540,7 @@ impl Blocks {
             config.inaccuracy = 10.0;
             config.shoot_cone = 30.0;
             config.shoot_sound = "shootCyclone".into();
-            {
-                let mut coolant = ConsumeCoolant::new(0.3);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Coolant(coolant)),
-                ));
-            }
             config.limit_range(&mut combat.bullet_types, 9.0);
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::FORESHADOW;
@@ -22617,7 +22550,6 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.range = 500.0;
             let brange: f32 = config.range;
             config.ammo_types = vec![(Items::SURGE_ALLOY, {
@@ -22753,17 +22685,6 @@ impl Blocks {
             config.shoot_sound = "shootForeshadow".into();
             config.unit_sort = crate::entities::unit_sorts::UnitSort::Strongest;
             config.coolant_multiplier = 0.4;
-            {
-                let mut coolant = ConsumeCoolant::new(1.0);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Coolant(coolant)),
-                ));
-            }
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::SPECTRE;
@@ -22773,7 +22694,6 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::GRAPHITE, {
                     let bullet_id =
@@ -23156,19 +23076,8 @@ impl Blocks {
             config.shake = 2.0;
             config.shoot_cone = 24.0;
             config.shoot_sound = "shootSpectre".into();
-            {
-                let mut coolant = ConsumeCoolant::new(1.0);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Coolant(coolant)),
-                ));
-            }
             config.rotate_speed = 4.0;
             config.limit_range(&mut combat.bullet_types, 9.0);
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::MELTDOWN;
@@ -23178,7 +23087,6 @@ impl Blocks {
             let TurretDefinition::Laser(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.shoot_effect = Some("shootBigSmoke2".into());
             config.shoot_cone = 40.0;
             config.recoil = 4.0;
@@ -23286,18 +23194,6 @@ impl Blocks {
                 }
                 bullet_id
             };
-            {
-                let mut coolant = ConsumeCoolant::new(0.5);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Coolant(coolant)),
-                ));
-            }
-            config.init(b, &combat.bullet_types, |block| {
-                initialize(block, &world.items, &world.liquids)
-            });
         }
         {
             let id = Self::BREACH;
@@ -23307,7 +23203,6 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::BERYLLIUM, {
                     let bullet_id =
@@ -24088,18 +23983,7 @@ impl Blocks {
             config.range = 190.0;
             config.shoot_cone = 3.0;
             config.rotate_speed = 1.5;
-            {
-                let mut coolant = ConsumeLiquid::new(Liquids::WATER, 15.0 / 60.0);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Liquid(coolant)),
-                ));
-            }
             config.limit_range(&mut combat.bullet_types, 12.0);
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::DIFFUSE;
@@ -24109,7 +23993,6 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::GRAPHITE, {
                     let bullet_id =
@@ -24602,18 +24485,7 @@ impl Blocks {
             config.range = 125.0;
             config.shoot_cone = 40.0;
             config.rotate_speed = 3.0;
-            {
-                let mut coolant = ConsumeLiquid::new(Liquids::WATER, 15.0 / 60.0);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Liquid(coolant)),
-                ));
-            }
             config.limit_range(&mut combat.bullet_types, 25.0);
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::SUBLIMATE;
@@ -24623,7 +24495,6 @@ impl Blocks {
             let TurretDefinition::ContinuousLiquid(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.heat_color = Color::rgba8888(0xfa2859ff);
             config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
             config.liquid_consumed = 18.0 / 60.0;
@@ -24876,8 +24747,6 @@ impl Blocks {
                     bullet_id
                 }),
             ];
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::TITAN;
@@ -24887,7 +24756,6 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::THORIUM, {
                     let bullet_id = combat.allocate_definition(
@@ -26134,21 +26002,10 @@ impl Blocks {
             config.new_target_interval = 40.0;
             config.shoot_warmup_speed = 0.07;
             config.warmup_maintain_time = 120.0;
-            {
-                let mut coolant = ConsumeLiquid::new(Liquids::WATER, 30.0 / 60.0);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Liquid(coolant)),
-                ));
-            }
             config.coolant_multiplier = 3.75;
             config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
             config.shoot_warmup_speed = 0.08;
             config.range = 390.0;
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::DISPERSE;
@@ -26158,7 +26015,6 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::TUNGSTEN, {
                     let bullet_id = combat.allocate_definition((BasicBulletType::default()).into());
@@ -27289,19 +27145,8 @@ impl Blocks {
             config.inaccuracy = 8.0;
             config.shoot_warmup_speed = 0.08;
             config.range = 310.0;
-            {
-                let mut coolant = ConsumeLiquid::new(Liquids::WATER, 20.0 / 60.0);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Liquid(coolant)),
-                ));
-            }
             config.coolant_multiplier = 6.25;
             config.limit_range(&mut combat.bullet_types, 16.0);
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::AFFLICT;
@@ -27311,7 +27156,6 @@ impl Blocks {
             let TurretDefinition::Power(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.shoot_type = {
                 let bullet_id = combat.allocate_definition((BasicBulletType::default()).into());
                 {
@@ -27803,8 +27647,6 @@ impl Blocks {
             config.shoot_cone = 20.0;
             config.rotate_speed = 1.5;
             config.limit_range(&mut combat.bullet_types, -55.0);
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::LUSTRE;
@@ -27814,7 +27656,6 @@ impl Blocks {
             let TurretDefinition::Continuous(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.shoot_type = {
                 let bullet_id =
                     combat.allocate_definition((PointLaserBulletType::default()).into());
@@ -27859,8 +27700,6 @@ impl Blocks {
             config.shoot_y = 0.5;
             config.range = 250.0;
             config.unit_sort = crate::entities::unit_sorts::UnitSort::Strongest;
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::SCATHE;
@@ -27870,7 +27709,6 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.predict_target = false;
             config.ammo_types = vec![
                 (Items::CARBIDE, {
@@ -28083,18 +27921,7 @@ impl Blocks {
             config.range = 1350.0;
             config.shoot_cone = 1.0;
             config.rotate_speed = 0.9;
-            {
-                let mut coolant = ConsumeLiquid::new(Liquids::WATER, 15.0 / 60.0);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Liquid(coolant)),
-                ));
-            }
             config.limit_range(&mut combat.bullet_types, 9.0);
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::SMITE;
@@ -28104,7 +27931,6 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![(Items::SURGE_ALLOY, {
                 let bullet_id =
                     combat.allocate_definition((BasicBulletType::new(7.0, 250.0)).into());
@@ -28505,20 +28331,9 @@ impl Blocks {
             config.tracking_range = config.range * 1.4;
             config.shoot_cone = 30.0;
             config.rotate_speed = 1.5;
-            {
-                let mut coolant = ConsumeLiquid::new(Liquids::WATER, 15.0 / 60.0);
-                coolant.base.optional = true;
-                coolant.base.booster = true;
-                coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::from_consumer(
-                    b.add_consumer(Consumer::Liquid(coolant)),
-                ));
-            }
             config.loop_sound = "loopGlow".into();
             config.loop_sound_volume = 0.8;
             config.limit_range(&mut combat.bullet_types, 9.0);
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::MALIGN;
@@ -28528,7 +28343,6 @@ impl Blocks {
             let TurretDefinition::Power(config) = &mut *definition else {
                 unreachable!()
             };
-            let b = world.blocks.resolve_mut(&reference);
             let halo_progress: PartProgress = PartProgress::Warmup;
             let halo_color: Color = Color::rgba8888(0xd370d3ff);
             let heat_col: Color = Color::PURPLE;
@@ -29079,8 +28893,6 @@ impl Blocks {
             config.recoil = 0.5;
             config.recoil_time = 30.0;
             config.shake = 3.0;
-            config.init(b, &combat.bullet_types);
-            initialize(b, &world.items, &world.liquids);
         }
         Ok(())
     }
@@ -29098,8 +28910,141 @@ fn pattern_base_mut(pattern: &mut Pattern) -> &mut ShootPattern {
     }
 }
 impl Blocks {
-    /// Loads anonymous source effects after the referenced builtin Fx definitions.
+    /// Effect IDs follow Java construction order, including nested constructors.
+    /// Network events reference these IDs, not the local symbolic names.
     pub fn load_effects(effects: &mut crate::entities::effect::EffectSystem, liquids: &[Liquid]) {
+        {
+            let child0 = effects
+                .find("surgeCruciSmoke")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_radial(
+                "block-effect-4e03d7783ad581a4",
+                child0,
+                4,
+                90.0,
+                0.0,
+                5.0,
+                0.0,
+            );
+        }
+        {
+            let child0 = effects
+                .find("heatReactorSmoke")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_radial(
+                "block-effect-92d9c8b88fe3cf9a",
+                child0,
+                4,
+                90.0,
+                0.0,
+                7.0,
+                0.0,
+            );
+        }
+        crate::world::blocks::power::VariableReactor::register_effect(effects);
+        {
+            let shockwave = effects.find("bigShockwave").unwrap().id;
+            let smoke = effects.find("titanSmoke").unwrap().id;
+            let splat = effects.find("neoplasmSplat").unwrap().id;
+            let wrapped_smoke = effects.register_wrap(
+                "neoplasia-reactor-explode-smoke",
+                smoke,
+                liquids[Liquids::NEOPLASM as usize].color,
+                0.0,
+            );
+            effects.register_multi(
+                "neoplasia-reactor-explode",
+                vec![shockwave, wrapped_smoke, splat],
+            );
+            let consume_smoke = effects.find("neoplasiaSmoke").unwrap().id;
+            effects.register_radial(
+                "neoplasia-reactor-consume",
+                consume_smoke,
+                4,
+                90.0,
+                0.0,
+                54.0 / 4.0,
+                0.0,
+            );
+        }
+        {
+            let child0 = effects
+                .find("mineImpactWave")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_wrap(
+                "block-effect-72ad888a5f494c2c",
+                child0,
+                Pal::RED_LIGHT,
+                40.0,
+            );
+        }
+        {
+            let child0 = effects
+                .find("mineImpact")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("drillSteam")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child2 = effects
+                .find("block-effect-72ad888a5f494c2c")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi(
+                "block-effect-0631bc4e2b1b99ee",
+                vec![child0, child1, child2],
+            );
+        }
+        {
+            let child0 = effects
+                .find("dynamicSpikes")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_wrap(
+                "block-effect-f2be9bef32d18c25",
+                child0,
+                liquids[Liquids::HYDROGEN as usize].color,
+                30.0,
+            );
+        }
+        {
+            let child0 = effects
+                .find("mineImpactWave")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_wrap(
+                "block-effect-38326fd88fdeabb9",
+                child0,
+                liquids[Liquids::HYDROGEN as usize].color,
+                45.0,
+            );
+        }
+        {
+            let child0 = effects
+                .find("mineImpact")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("drillSteam")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child2 = effects
+                .find("block-effect-f2be9bef32d18c25")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child3 = effects
+                .find("block-effect-38326fd88fdeabb9")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi(
+                "block-effect-f757f19fd565a9eb",
+                vec![child0, child1, child2, child3],
+            );
+        }
         {
             let child0 = effects
                 .find("lancerLaserCharge")
@@ -29122,27 +29067,16 @@ impl Blocks {
                 .id;
             effects.register_multi("block-effect-1b3b9c9b6fc3c39b", vec![child0, child1]);
         }
+        // Ripple creates a separate MultiEffect for each ammunition type.
         {
-            let child0 = effects
-                .find("flakExplosion")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            let child1 = effects
-                .find("shockwaveSmaller")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            effects.register_multi("block-effect-c710035fa089db4b", vec![child0, child1]);
-        }
-        {
-            let child0 = effects
-                .find("blastExplosion")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            let child1 = effects
-                .find("shockwave")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            effects.register_multi("block-effect-a6255d0d3a472199", vec![child0, child1]);
+            let flak = effects.find("flakExplosion").unwrap().id;
+            let small = effects.find("shockwaveSmaller").unwrap().id;
+            let blast = effects.find("blastExplosion").unwrap().id;
+            let shockwave = effects.find("shockwave").unwrap().id;
+            effects.register_multi("block-effect-c710035fa089db4b", vec![flak, small]);
+            effects.register_multi("ripple-silicon-hit", vec![flak, small]);
+            effects.register_multi("block-effect-a6255d0d3a472199", vec![blast, shockwave]);
+            effects.register_multi("ripple-blast-compound-hit", vec![blast, shockwave]);
         }
         {
             let child0 = effects
@@ -29279,6 +29213,7 @@ impl Blocks {
             effect.lifetime = 10.0;
             effect.register(effects, "block-effect-cc1f6602ac9534b1");
         }
+        crate::content::block_missiles::load_effects(effects);
         {
             let mut effect = crate::entities::effect::WaveEffect::new();
             effect.color_from = Pal::ACCENT;
@@ -29326,142 +29261,6 @@ impl Blocks {
                 .id;
             effects.register_multi("block-effect-9ddd1154c8eb3ed2", vec![child0, child1]);
         }
-        {
-            let child0 = effects
-                .find("surgeCruciSmoke")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            effects.register_radial(
-                "block-effect-4e03d7783ad581a4",
-                child0,
-                4,
-                90.0,
-                0.0,
-                5.0,
-                0.0,
-            );
-        }
-        {
-            let child0 = effects
-                .find("heatReactorSmoke")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            effects.register_radial(
-                "block-effect-92d9c8b88fe3cf9a",
-                child0,
-                4,
-                90.0,
-                0.0,
-                7.0,
-                0.0,
-            );
-        }
-        {
-            let child0 = effects
-                .find("mineImpactWave")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            effects.register_wrap(
-                "block-effect-72ad888a5f494c2c",
-                child0,
-                Pal::RED_LIGHT,
-                40.0,
-            );
-        }
-        {
-            let child0 = effects
-                .find("mineImpact")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            let child1 = effects
-                .find("drillSteam")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            let child2 = effects
-                .find("block-effect-72ad888a5f494c2c")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            effects.register_multi(
-                "block-effect-0631bc4e2b1b99ee",
-                vec![child0, child1, child2],
-            );
-        }
-        {
-            let child0 = effects
-                .find("dynamicSpikes")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            effects.register_wrap(
-                "block-effect-f2be9bef32d18c25",
-                child0,
-                liquids[Liquids::HYDROGEN as usize].color,
-                30.0,
-            );
-        }
-        {
-            let child0 = effects
-                .find("mineImpactWave")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            effects.register_wrap(
-                "block-effect-38326fd88fdeabb9",
-                child0,
-                liquids[Liquids::HYDROGEN as usize].color,
-                45.0,
-            );
-        }
-        {
-            let child0 = effects
-                .find("mineImpact")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            let child1 = effects
-                .find("drillSteam")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            let child2 = effects
-                .find("block-effect-f2be9bef32d18c25")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            let child3 = effects
-                .find("block-effect-38326fd88fdeabb9")
-                .expect("Builtin and earlier compound effects load first")
-                .id;
-            effects.register_multi(
-                "block-effect-f757f19fd565a9eb",
-                vec![child0, child1, child2, child3],
-            );
-        }
-        {
-            let shockwave = effects.find("bigShockwave").unwrap().id;
-            let smoke = effects.find("titanSmoke").unwrap().id;
-            let splat = effects.find("neoplasmSplat").unwrap().id;
-            let wrapped_smoke = effects.register_wrap(
-                "neoplasia-reactor-explode-smoke",
-                smoke,
-                liquids[Liquids::NEOPLASM as usize].color,
-                0.0,
-            );
-            effects.register_multi(
-                "neoplasia-reactor-explode",
-                vec![shockwave, wrapped_smoke, splat],
-            );
-            let consume_smoke = effects.find("neoplasiaSmoke").unwrap().id;
-            effects.register_radial(
-                "neoplasia-reactor-consume",
-                consume_smoke,
-                4,
-                90.0,
-                0.0,
-                54.0 / 4.0,
-                0.0,
-            );
-        }
-        {
-            let steam = effects.find("steamCoolSmoke").unwrap().id;
-            effects.register_radial("landing-pad-cooling", steam, 4, 90.0, 0.0, 9.5, 180.0);
-        }
-        crate::content::block_missiles::load_effects(effects);
         crate::entities::effect::payload_transfer::register(
             effects,
             "payload-mass-driver-transfer",
@@ -29472,5 +29271,9 @@ impl Blocks {
             "large-payload-mass-driver-transfer",
             11.0,
         );
+        {
+            let steam = effects.find("steamCoolSmoke").unwrap().id;
+            effects.register_radial("landing-pad-cooling", steam, 4, 90.0, 0.0, 9.5, 180.0);
+        }
     }
 }

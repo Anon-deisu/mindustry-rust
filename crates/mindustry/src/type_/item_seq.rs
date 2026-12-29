@@ -124,7 +124,7 @@ impl ItemSeq {
         value: &serde_json::Value,
         registry: &ContentRegistry,
     ) -> Result<(), String> {
-        use super::item_stack::{as_int, field};
+        use crate::io::json_value::{as_int, field};
         use serde_json::Value;
         self.total = 0;
         for (id, name) in registry.names(ContentType::Item).iter().enumerate() {

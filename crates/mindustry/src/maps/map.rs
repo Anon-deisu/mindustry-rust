@@ -194,7 +194,7 @@ impl Map {
             Ok::<_, String>(rules)
         })();
         Ok(decoded.unwrap_or_else(|error| {
-            eprintln!("[Map] {error}");
+            crate::arc::util::log::error!("[Map] {error}");
             Rules::default()
         }))
     }

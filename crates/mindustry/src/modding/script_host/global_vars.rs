@@ -24,6 +24,20 @@ pub(super) enum LogicBinding {
 }
 
 impl HostHandle {
+    pub(super) fn block(&self) -> Result<&crate::ctype::ContentRef, HostError> {
+        match &self.reference {
+            Some(HostReference::Block(block)) => Ok(block),
+            _ => Err(HostError::new("Expected Block")),
+        }
+    }
+
+    pub(super) fn access(&self) -> Result<LAccess, HostError> {
+        match self.logic()? {
+            LogicBinding::Access(value) => Ok(*value),
+            _ => Err(HostError::new("Expected LAccess")),
+        }
+    }
+
     fn logic(&self) -> Result<&LogicBinding, HostError> {
         match &self.reference {
             Some(HostReference::Logic(binding)) => Ok(binding),
@@ -47,7 +61,7 @@ fn variable(value: VarRef) -> HostValue {
     .retaining(HostReference::Logic(LogicBinding::Variable(value)))
 }
 
-fn access(value: LAccess) -> HostValue {
+pub(super) fn access(value: LAccess) -> HostValue {
     HostHandle::new(
         "mindustry.logic.LAccess",
         format!("logic:access:{}", value.name()),
@@ -82,10 +96,11 @@ impl GameHost<'_> {
                 crate::io::type_io::Object::Double(*value),
             ))),
             HostValue::String(value) => LogicObject::string(value),
+            HostValue::Utf16(value) => LogicObject::String(value.as_slice().into()),
             HostValue::Object(handle) if handle.key().starts_with("content:") => {
                 let (kind, id) = Self::parse_content(handle)?;
                 if kind == ContentType::Block {
-                    LogicObject::Block(self.logic.world.block_ref(id))
+                    LogicObject::Block(handle.block()?.clone())
                 } else {
                     LogicObject::Content {
                         kind: kind as u8,
@@ -115,12 +130,12 @@ impl GameHost<'_> {
         use crate::io::type_io::Object;
         Ok(match object {
             None => HostValue::Null,
-            Some(LogicObject::String(text)) => HostValue::String(String::from_utf16_lossy(text)),
+            Some(LogicObject::String(text)) => HostValue::Utf16(text.to_vec()),
             Some(LogicObject::Boolean(value)) => HostValue::Bool(*value),
             Some(LogicObject::Team(id)) => Self::team_value(*id),
             Some(LogicObject::Unit(unit)) => Self::unit_value(unit),
             Some(LogicObject::Building(building)) => Self::building_value(building),
-            Some(LogicObject::Block(block)) => Self::content(ContentType::Block, block.id()),
+            Some(LogicObject::Block(block)) => Self::block_value(block),
             Some(LogicObject::Content { kind, id }) => {
                 Self::content(ContentType::ALL[*kind as usize], *id)
             }

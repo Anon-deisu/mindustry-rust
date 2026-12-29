@@ -83,9 +83,7 @@ impl ShockMineContext for ShockMineOwnerContext<'_, '_, '_, '_> {
         rotation: f32,
     ) -> std::io::Result<()> {
         let mut spawn = BulletSpawn::new(bullet, building.team, building.x, building.y, rotation);
-        spawn.owner = Some(building.id);
-        spawn.owner_building = Some(building.object_ref());
-        spawn.damage_multiplier = self.frame.state.rules.block_damage(building.team);
+        spawn.set_owner(Some(building.object_ref().into()));
         self.combat.create_with_detached(
             self.world,
             spawn,
@@ -390,9 +388,7 @@ impl ShockMineContext for LeafRuntimeContext<'_, '_, '_, '_> {
         rotation: f32,
     ) -> std::io::Result<()> {
         let mut spawn = BulletSpawn::new(bullet, building.team, building.x, building.y, rotation);
-        spawn.owner = Some(building.id);
-        spawn.owner_building = Some(building.object_ref());
-        spawn.damage_multiplier = self.core.frame.state.rules.block_damage(building.team);
+        spawn.set_owner(Some(building.object_ref().into()));
         self.core.combat.create_with_building(
             self.core.world,
             spawn,

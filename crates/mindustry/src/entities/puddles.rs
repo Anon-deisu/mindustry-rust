@@ -15,7 +15,7 @@ use crate::{
         graphics::Color,
         math::{Mathf, Rand},
     },
-    core::{World, runtime_context::UnitFrameContext},
+    core::{World, runtime_context::{RuntimeServices, UnitFrameContext}},
     entities::{Unit, UnitCombatAccess},
     game::{GameState, event_type::Trigger, team::DERELICT},
     type_::CellLiquidWorld,
@@ -87,7 +87,7 @@ impl Puddles {
             Some(puddle) => puddle,
             None => Puddle::new(
                 entity_group::next_id(),
-                -1,
+                None,
                 -1,
                 0.0,
                 0.0,
@@ -199,11 +199,9 @@ impl Puddles {
     }
 
     pub fn register_ref(world: &mut World, identity: &EntityHandle) {
-        let position = world.puddles.resolve(identity).tile;
-        let tile = world
-            .tile_at(position)
+        let tile = world.puddles.resolve(identity).tile.as_ref()
             .expect("Registered puddles have an existing world tile");
-        let index = tile.array(world.width());
+        let index = world.resolve_tile(tile).array(world.width());
         world.tiles.set_puddle(index, Some(identity.clone()));
     }
 
@@ -237,19 +235,21 @@ impl Puddles {
 
     /// Original Puddles.remove clears the tile slot; entity removal is performed
     /// separately by PuddleComp.remove and the generated entity group lifecycle.
-    pub fn remove_tile(world: &mut World, position: TilePosition) {
-        if let Some(tile) = world.tile_at(position) {
-            let index = tile.array(world.width());
-            world.tiles.set_puddle(index, None);
-        }
+    pub fn remove_tile(world: &mut World, tile: &crate::world::TileRef) {
+        let index = world.resolve_tile(tile).array(world.width());
+        world.tiles.set_puddle(index, None);
     }
 
-    pub fn remove(world: &mut World, id: EntityId) {
+    pub fn remove(world: &mut World, id: EntityId, services: &mut RuntimeServices<'_>) {
         let identity = world.puddles.by_id[&id].identity.clone();
-        Self::remove_ref(world, &identity);
+        Self::remove_ref(world, &identity, services);
     }
 
-    pub fn remove_ref(world: &mut World, identity: &EntityHandle) {
+    pub fn remove_ref(
+        world: &mut World,
+        identity: &EntityHandle,
+        services: &mut RuntimeServices<'_>,
+    ) {
         if !world.puddles.resolve(identity).added {
             return;
         } // EntityProcess-generated remove guard.
@@ -264,16 +264,21 @@ impl Puddles {
             .remove(&DrawEntity::Puddle(identity.clone()));
         let mut puddle = world.puddles.take_live(identity);
         puddle.added = false;
-        Self::remove_tile(world, puddle.tile);
+        if let Some(tile) = &puddle.tile {
+            Self::remove_tile(world, tile);
+        }
+        if services.net.client() {
+            services.net_client.as_deref_mut().unwrap().add_removed_entity(puddle.id);
+        }
         world
             .entity_free_queue
             .queue_free(EntityPoolTask::Puddle(puddle.identity.clone()));
         world.puddles.retired.insert(identity.clone(), puddle);
     }
 
-    pub fn remove_at(world: &mut World, tile: TilePosition) {
+    pub fn remove_at(world: &mut World, tile: TilePosition, services: &mut RuntimeServices<'_>) {
         if let Some(identity) = Self::get(world, tile).map(|puddle| puddle.identity.clone()) {
-            Self::remove_ref(world, &identity);
+            Self::remove_ref(world, &identity, services);
         }
     }
 
@@ -402,10 +407,9 @@ impl Puddles {
                     floor_liquid,
                     liquid_id,
                     amount,
-                    target,
+                    tile_reference.clone(),
                     x,
                     y,
-                    context,
                     owner.as_deref_mut(),
                     owner_building.as_deref_mut(),
                 )?;
@@ -435,7 +439,7 @@ impl Puddles {
             None => {
                 if !context.network_client {
                     let mut puddle = Self::obtain(world);
-                    puddle.tile = target;
+                    puddle.tile = Some(tile_reference);
                     puddle.liquid = liquid_id;
                     puddle.amount = Mathf::min(amount, Self::MAX_LIQUID);
                     puddle.x = x;
@@ -456,6 +460,7 @@ impl Puddles {
                 }
             }
             Some((identity, current, puddle_x, puddle_y)) => {
+                let tile = world.puddles.resolve(&identity).tile.clone().unwrap();
                 let mut added = Self::react(
                     world,
                     combat,
@@ -464,10 +469,9 @@ impl Puddles {
                     current,
                     liquid_id,
                     amount,
-                    target,
+                    tile,
                     (puddle_x + source_x) / 2.0,
                     (puddle_y + source_y) / 2.0,
-                    context,
                     owner.as_deref_mut(),
                     owner_building.as_deref_mut(),
                 )?;
@@ -491,12 +495,11 @@ impl Puddles {
         destination: ContentId,
         liquid: ContentId,
         amount: f32,
-        tile: TilePosition,
+        tile: crate::world::TileRef,
         x: f32,
         y: f32,
-        context: PuddleContext,
-        owner: Option<&mut Unit>,
-        owner_building: Option<&mut Building>,
+        mut owner: Option<&mut Unit>,
+        mut owner_building: Option<&mut Building>,
     ) -> io::Result<f32> {
         // The Java reactPuddle entry returns zero for a null destination liquid.
         if destination < 0 {
@@ -507,13 +510,14 @@ impl Puddles {
         if (dest.flammability > 0.3 && incoming.temperature > 0.7)
             || (incoming.flammability > 0.3 && dest.temperature > 0.7)
         {
-            Fires::create_for_environment(
+            Fires::create(
                 world,
                 Some(tile),
-                context.network_client,
-                context.fire_enabled,
-                context.env,
-            );
+                access,
+                frame,
+                owner.as_deref_mut(),
+                owner_building.as_deref_mut(),
+            )?;
             if chance(&mut world.rng, 0.006 * amount as f64) {
                 let rotation = world.rng.random_max(360.0);
                 // Arguments consume randomness before the generated Call's
@@ -685,7 +689,7 @@ impl CellLiquidWorld for CellPuddleWorld<'_, '_, '_, '_> {
         Puddles::get_mut(self.world, tile).unwrap().amount += amount;
     }
     fn remove_puddle(&mut self, tile: TilePosition) {
-        Puddles::remove_at(self.world, tile);
+        Puddles::remove_at(self.world, tile, self.frame.services);
     }
     fn neoplasm_reacted(&mut self) -> io::Result<()> {
         self.frame
@@ -704,7 +708,6 @@ mod tests {
             net_server::NetServer,
             runtime_context::{RuntimePlayerUnitResolver, RuntimeServices},
         },
-        entities::CombatEvent,
         game::{
             Universe,
             team::{CRUX, SHARDED},
@@ -782,6 +785,7 @@ mod tests {
         replacement.set_tile(source, block, 0);
         let source = source.pos();
         let mut launch = |world: &mut World| -> io::Result<TeamId> {
+            let count = logic.combat.bullets.len();
             Puddles::deposit_with_detached(
                 world,
                 &mut logic.combat,
@@ -797,11 +801,9 @@ mod tests {
                 None,
                 Some(&mut detached),
             )?;
-            let Some(CombatEvent::Created { id, bullet_type }) = logic.combat.events.pop() else {
-                panic!("space deposit must create a liquid bullet");
-            };
-            assert_eq!(bullet_type, bullets.space_liquid);
-            let bullet = &logic.combat.bullets[&id];
+            assert_eq!(logic.combat.bullets.len(), count + 1);
+            let bullet = logic.combat.bullets.values().next_back().unwrap();
+            assert_eq!(bullet.type_id, bullets.space_liquid);
             assert_eq!(bullet.data_liquid, Some(0));
             assert_eq!(bullet.owner, None);
             Ok(bullet.team)

@@ -30,6 +30,7 @@ impl Default for MinimapFragment {
 impl MinimapFragment {
     pub fn shown(&self) -> bool { self.shown }
     pub fn hide(&mut self) { self.shown = false; }
+    pub fn pointer_position(&mut self, point: [f32; 2]) { self.pointer = point; }
     pub fn cancel_pointer(&mut self) {self.dragging=None;self.back_pressed=false;self.panning=false;self.touch_up();}
     pub fn bounds(&self, screen: [f32;2], scale: f32, world: [i32;2]) -> Rect {
         let size = 5.0 * scale * self.zoom * world[0] as f32;
@@ -96,8 +97,7 @@ impl MinimapFragment {
             }
             UiInput::PointerRightUp => { self.dragging=None; self.touch_up(); }
             // Native wheel y is opposite Arc InputEvent.amountY.
-            UiInput::Scroll {amount} => self.zoom=(self.zoom-amount/10.0*self.zoom).clamp(0.25,10.0),
-            UiInput::KeyEscape => self.hide(),
+            UiInput::Scroll {amount} => self.zoom=(self.zoom+amount/10.0*self.zoom).clamp(0.25,10.0),
             _ => {},
         }
         None

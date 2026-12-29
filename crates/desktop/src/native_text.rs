@@ -53,8 +53,14 @@ impl super::Application {
         if focused != self.native_text_focused_field {
             if let Some(old) = self.native_text_focused_field {
                 self.ui.menus.cancel_native_repeat(old);
+                self.ui.load_dialog.cancel_native_repeat(old);
+                self.ui.save_dialog.cancel_native_repeat(old);
+                self.ui.host.cancel_native_repeat(old);
+                self.ui.join.cancel_native_repeat(old);
                 self.ui.database.cancel_native_repeat(old);
+                self.ui.planet_dialog.cancel_native_repeat(old);
                 self.ui.mod_browser.cancel_native_repeat(old);
+                self.ui.mods.cancel_native_repeat(old);
                 self.ui.wave_info.cancel_native_repeat(old);
                 self.ui.logic_dialog.cancel_native_repeat(old);
                 self.ui.message_config.cancel_native_repeat(old);
@@ -69,6 +75,7 @@ impl super::Application {
                 self.ui.editor.processors.cancel_native_repeat(old);
                 self.ui.editor.info.cancel_native_repeat(old);
                 self.ui.editor.cancel_native_repeat(old);
+                self.ui.hud.editor_blocks.cancel_native_repeat(old);
             }
             self.native
                 .as_ref()
@@ -124,10 +131,20 @@ impl super::Application {
             || ui.game_data.shown
             || ui.language.shown
             || ui.discord.shown
-            || ui.load_dialog.shown
-            || ui.save_dialog.shown
         {
             return None;
+        }
+        if ui.save_dialog.shown {
+            return ui.save_dialog.focused_text_field_id();
+        }
+        if ui.load_dialog.shown {
+            return ui.load_dialog.focused_text_field_id();
+        }
+        if ui.host.shown {
+            return ui.host.focused_text_field_id();
+        }
+        if ui.join.shown {
+            return ui.join.focused_text_field_id();
         }
         if ui.settings.shown {
             return ui.settings.focused_text_field_id();
@@ -141,8 +158,20 @@ impl super::Application {
         if ui.mod_browser.shown {
             return ui.mod_browser.focused_text_field_id();
         }
+        if ui.mods.shown {
+            return ui.mods.focused_text_field_id();
+        }
         if ui.wave_info.shown {
             return ui.wave_info.focused_text_field_id();
+        }
+        if ui.research_dialog.shown
+            || ui.planet_dialog.loadouts.shown
+            || ui.planet_dialog.campaign_rules.shown
+        {
+            return None;
+        }
+        if ui.planet_dialog.shown {
+            return ui.planet_dialog.focused_text_field_id();
         }
         if ui.editor_maps.shown() {
             return ui.editor_maps.focused_text_field_id();
@@ -164,6 +193,9 @@ impl super::Application {
         }
         if ui.editor.shown && ui.editor.locales.active() {
             return ui.editor.locales.focused_text_field_id();
+        }
+        if !ui.has_dialog() && !ui.chat.shown && self.logic.state.is_editor() && ui.hud.shown() {
+            return ui.hud.editor_blocks.focused_text_field_id();
         }
         ui.editor.focused_text_field_id()
     }

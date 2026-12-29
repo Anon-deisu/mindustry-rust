@@ -46,6 +46,9 @@ pub struct ContentRegistry {
     /// that are already loaded, even when it uses a clone of this registry.
     pub(crate) mod_sound_tree: crate::core::FileTree,
     pub(crate) mod_headless: bool,
+    /// Field reads through cloned parser views share the construction order
+    /// of Effect.all, including effects never drawn on a headless server.
+    pub(crate) inline_effects: Rc<RefCell<Vec<String>>>,
     last_added: Option<ContentKey>,
     block_membership: Vec<ContentRef>,
     // SpawnGroup.read runs with a registry, before it has a UnitWorld.
@@ -76,6 +79,7 @@ impl ContentRegistry {
             namespace: None,
             mod_sound_tree: crate::core::FileTree::new(None),
             mod_headless: false,
+            inline_effects: Rc::default(),
             last_added: None,
             block_membership: Vec::new(),
             internal_units: Rc::new(RefCell::new(HashSet::new())),

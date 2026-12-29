@@ -1,20 +1,26 @@
 // Source: core/src/mindustry/ui/dialogs/HostDialog.java
-use super::network_widgets::{DialogFrame, append_text};
+use super::network_widgets::{DialogFields, DialogFrame, DialogTooltips};
 use crate::{
     arc::{
         graphics::Color,
+        scene::ui::tooltip::TooltipTarget,
         settings::{SettingValue, Settings},
         util::strings::parse_int,
     },
     graphics::draw::{DrawList, FontKind, align},
-    ui::{Bundle, Styles, UiInput, element::Bounds},
+    ui::{
+        Bundle, Styles, UiAction, UiInput,
+        element::{Bounds, TextMetrics},
+        menu_builder::MenuAssetSource,
+    },
 };
+use std::{io, rc::Rc};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostCommand {
     Name(String),
     ChooseColor,
-    Port(u16),
+    Port(i32),
     FriendsOnly(bool),
     Host { port: u16 },
 }
@@ -22,6 +28,7 @@ pub enum HostCommand {
 pub struct HostDialog {
     pub shown: bool,
     pub steam: bool,
+    pub mobile: bool,
     pub name: String,
     pub color: Color,
     pub port: String,
@@ -29,14 +36,21 @@ pub struct HostDialog {
     pub hosting: bool,
     pub error: Option<String>,
     frame: DialogFrame,
-    focused: usize,
+    fields: DialogFields<2>,
+    tooltips: DialogTooltips,
     info: Option<&'static str>,
 }
 impl Default for HostDialog {
     fn default() -> Self {
+        let mut fields = DialogFields::new([40, 5]);
+        fields.fields[1].set_validator(Some(Rc::new(|text| {
+            String::from_utf16(text)
+                .is_ok_and(|text| (1..=65535).contains(&parse_int(&text, 0)))
+        })));
         Self {
             shown: false,
             steam: false,
+            mobile: false,
             name: String::new(),
             color: Color::WHITE,
             port: "6567".into(),
@@ -44,7 +58,8 @@ impl Default for HostDialog {
             hosting: false,
             error: None,
             frame: DialogFrame::default(),
-            focused: 1,
+            fields,
+            tooltips: DialogTooltips::default(),
             info: None,
         }
     }
@@ -58,7 +73,9 @@ impl HostDialog {
     }
     pub fn show(&mut self) {
         self.shown = true;
-        self.focused = 1;
+        for field in &mut self.fields.fields {
+            field.set_focused(false);
+        }
         self.error = None;
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
@@ -88,40 +105,37 @@ impl HostDialog {
     }
     fn rect(&self, id: usize) -> Bounds {
         let f = &self.frame;
-        let p = f.center(440.0, if self.steam { 340.0 } else { 280.0 });
+        let p = f.center(436.0, if self.steam { 281.0 } else { 226.0 });
         let s = f.scale;
+        let width = (300.0 * s).min(p.width - 136.0 * s);
+        let left = (f.width - width) / 2.0;
         match id {
             0 => f.footer(0, 1),
             1 => Bounds::new(
-                p.x + 74.0 * s,
-                p.y + p.height - 64.0 * s,
-                p.width - 144.0 * s,
+                left + 74.0 * s,
+                p.y + p.height - 66.0 * s,
+                width - 136.0 * s,
                 54.0 * s,
             ),
             2 => Bounds::new(
-                p.x + p.width - 64.0 * s,
-                p.y + p.height - 64.0 * s,
+                left + width - 54.0 * s,
+                p.y + p.height - 66.0 * s,
                 54.0 * s,
                 54.0 * s,
             ),
             3 => Bounds::new(
-                p.x + 74.0 * s,
-                p.y + 98.0 * s,
-                p.width - 144.0 * s,
+                left + 74.0 * s,
+                p.y + 82.0 * s,
+                width - 82.0 * s,
                 54.0 * s,
             ),
-            4 => Bounds::new(
-                p.x + 74.0 * s,
-                p.y + 12.0 * s,
-                p.width - 144.0 * s,
-                70.0 * s,
-            ),
-            5 => Bounds::new(p.x + p.width - 64.0 * s, p.y + 12.0 * s, 60.0 * s, 70.0 * s),
+            4 => Bounds::new(left - 3.0 * s, p.y, width, 70.0 * s),
+            5 => Bounds::new(left + width + 3.0 * s, p.y, 65.0 * s, 70.0 * s),
             6 => Bounds::new(
-                p.x + 74.0 * s,
-                p.y + 176.0 * s,
-                p.width - 144.0 * s,
-                54.0 * s,
+                left - 3.0 * s,
+                p.y + 163.0 * s,
+                width + 71.0 * s,
+                40.0 * s,
             ),
             _ => unreachable!(),
         }
@@ -155,6 +169,60 @@ impl HostDialog {
             port: self.valid_port().unwrap(),
         }]
     }
+    fn active_fields(&self) -> &'static [usize] {
+        if self.shown && !self.hosting && self.info.is_none() {
+            &[0, 1]
+        } else {
+            &[]
+        }
+    }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        self.fields.focus_id(self.active_fields())
+    }
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        self.fields.cancel_native_repeat(field_id);
+    }
+    pub fn tooltip_targets(&mut self, bundle: &Bundle) -> Vec<TooltipTarget> {
+        if !self.steam || self.info.is_some() || self.hosting {
+            return Vec::new();
+        }
+        let b = self.rect(6);
+        vec![self.tooltips.target(6, b, bundle.resolve("@steam.friendsonly.tooltip"))]
+    }
+    fn prepare_fields(&mut self, metrics: &impl TextMetrics) {
+        let name = self.rect(1);
+        let port = self.rect(3);
+        self.fields.prepare(0, &self.name, name, self.frame.scale, self.mobile, metrics);
+        self.fields.prepare(1, &self.port, port, self.frame.scale, self.mobile, metrics);
+    }
+    pub fn input_with_metrics(
+        &mut self,
+        event: UiInput,
+        bundle: &Bundle,
+        metrics: &impl TextMetrics,
+    ) -> io::Result<Vec<UiAction>> {
+        self.prepare_fields(metrics);
+        let target = match self.hit() {
+            Some(1) => Some(0),
+            Some(3) => Some(1),
+            _ => None,
+        };
+        let active = self.active_fields();
+        let response = self.fields.input(active, target, self.frame.pointer, &event, metrics)?;
+        let mut actions = response.actions;
+        if let Some((index, value)) = response.changed {
+            let command = if index == 0 {
+                self.name = value;
+                HostCommand::Name(self.name.clone())
+            } else {
+                self.port = value;
+                HostCommand::Port(parse_int(&self.port, 6567))
+            };
+            actions.push(UiAction::HostCommand(command));
+        }
+        actions.extend(self.input(event, bundle).into_iter().map(UiAction::HostCommand));
+        Ok(actions)
+    }
     pub fn input(&mut self, event: UiInput, _bundle: &Bundle) -> Vec<HostCommand> {
         match event {
             UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
@@ -170,7 +238,7 @@ impl HostDialog {
                     match id {
                         0 if self.info.is_some() => self.info = None,
                         0 => self.shown = false,
-                        1 | 3 => self.focused = id,
+                        1 | 3 => {}
                         2 => return vec![HostCommand::ChooseColor],
                         4 => return self.host(),
                         5 => self.info = Some("@host.info"),
@@ -186,36 +254,18 @@ impl HostDialog {
             UiInput::KeyEnter if !self.hosting && self.valid_port().is_some() => {
                 return self.host();
             }
-            UiInput::Text(text) if !self.hosting && self.info.is_none() => {
-                if self.focused == 1 {
-                    append_text(&mut self.name, &text, 40);
-                    return vec![HostCommand::Name(self.name.clone())];
-                }
-                append_text(&mut self.port, &text, 5);
-                return self
-                    .valid_port()
-                    .map(|port| vec![HostCommand::Port(port)])
-                    .unwrap_or_default();
-            }
-            UiInput::KeyBackspace if !self.hosting && self.info.is_none() => {
-                if self.focused == 1 {
-                    self.name.pop();
-                    return vec![HostCommand::Name(self.name.clone())];
-                }
-                self.port.pop();
-                return self
-                    .valid_port()
-                    .map(|port| vec![HostCommand::Port(port)])
-                    .unwrap_or_default();
-            }
-            UiInput::KeyTab if !self.hosting && self.info.is_none() => {
-                self.focused = if self.focused == 1 { 3 } else { 1 };
-            }
             _ => {}
         }
         Vec::new()
     }
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+    ) {
         self.frame.background(list, bundle, styles, "@hostserver");
         if let Some(info) = self.info {
             self.frame
@@ -237,15 +287,9 @@ impl HostDialog {
                 FontKind::Default,
             );
         }
-        self.frame
-            .field(list, self.rect(1), &self.name, self.focused == 1, true);
-        self.frame.field(
-            list,
-            self.rect(3),
-            &self.port,
-            self.focused == 3,
-            self.valid_port().is_some(),
-        );
+        self.prepare_fields(metrics);
+        self.fields.draw(0, list, styles, metrics, assets);
+        self.fields.draw(1, list, styles, metrics, assets);
         self.frame
             .player_color(list, styles, 2, self.rect(2), self.color);
         self.frame.button(

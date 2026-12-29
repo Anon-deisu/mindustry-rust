@@ -31,7 +31,6 @@ use std::{cell::RefCell, io, rc::Rc};
 #[derive(Default)]
 pub(super) struct MobileUiState {
     visual_pressed: Option<(MobileButton, i64)>,
-    mobile_text_input: bool,
 }
 impl MobileUiState {
     // Arc ClickListener.touchDown/isVisualPressed: preserve taps shorter
@@ -610,8 +609,6 @@ impl Application {
                 } else {
                     self.ui.menus.console_text_input();
                 }
-                self.mobile_ui.mobile_text_input = true;
-                self.native.as_ref().unwrap().window.set_ime_allowed(true);
             }
             MobileButton::ConsoleUp => self.console.scroll(1.0),
             MobileButton::ConsoleDown => self.console.scroll(-1.0),
@@ -635,13 +632,6 @@ impl Application {
         }
         self.sync_native_mobile_ui();
         Ok(actions)
-    }
-
-    pub(super) fn sync_mobile_console_focus(&mut self) {
-        if self.mobile_ui.mobile_text_input && !self.ui.menus.editing_text() {
-            self.native.as_ref().unwrap().window.set_ime_allowed(false);
-            self.mobile_ui.mobile_text_input = false;
-        }
     }
 
     fn mobile_command(&mut self, command: PlacementCommand) -> io::Result<()> {
@@ -736,7 +726,7 @@ impl Application {
 
     // InputHandler.showSchematicSave. Use the library object for both
     // SchematicCreateEvent and showInfo, after the library has sorted it.
-    pub(super) fn save_mobile_schematic(
+    pub(super) fn save_selected_schematic(
         &mut self,
         name: String,
         confirmed: bool,
@@ -751,7 +741,10 @@ impl Application {
             self.ui.menus.confirm_schematic_replace(name);
             return Ok(());
         }
-        let last = &mut self.mobile_input.as_mut().unwrap().input.last_schematic;
+        let last = match &mut self.mobile_input {
+            Some(mobile) => &mut mobile.input.last_schematic,
+            None => &mut self.desktop_input.last_schematic,
+        };
         let schematic = Rc::new(RefCell::new(last.take().unwrap()));
         let context = SchematicLibraryContext {
             registry: &self.content,

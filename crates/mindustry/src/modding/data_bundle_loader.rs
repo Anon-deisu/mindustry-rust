@@ -37,7 +37,7 @@ impl DataBundleLoader {
                     .map_err(|error| error.to_string())
                     .and_then(|bytes| bundle.overlay(&String::from_utf8_lossy(&bytes)));
                 if let Err(error) = result {
-                    eprintln!("Error loading bundles '{}': {error}", path.display());
+                    crate::arc::util::log::error!("Error loading bundles '{}': {error}", path.display());
                 }
             }
             depth += 1;

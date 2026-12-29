@@ -28,6 +28,14 @@ pub enum FieldPicker {
     Alignment,
     LineAlignment,
     Layer,
+    Character,
+    Unit,
+    Ore,
+    Sensor,
+    Property,
+    Status,
+    Weather,
+    Sound,
 }
 
 pub const ALIGNMENTS: [&str; 9] = [
@@ -251,8 +259,8 @@ fn field(statement: &LStatement, index: usize, label: &'static str) -> Statement
         ("makemarker", 0, _) => vec![
             "shapeText", "point", "shape", "text", "line", "texture", "quad", "light",
         ],
-        ("setblock", 0, _) => vec!["floor", "ore", "block"],
-        ("query", 1, _) => vec!["unit", "building"],
+        ("setblock", 0, _) => crate::logic::TileLayer::SETTABLE.iter().map(|layer| layer.name()).collect(),
+        ("query", 1, _) => crate::logic::QueryType::QUERYABLE.iter().map(|kind| kind.name()).collect(),
         ("ulocate", 1, _) => vec![
             "core",
             "storage",
@@ -279,6 +287,14 @@ fn field(statement: &LStatement, index: usize, label: &'static str) -> Statement
             ("draw", "print", 3) | ("setmarker", "textAlign", 2) => Some(FieldPicker::Alignment),
             ("setmarker", "lineAlign", 2) => Some(FieldPicker::LineAlignment),
             ("setmarker", "drawLayer", 2) => Some(FieldPicker::Layer),
+            ("printchar", _, 0) => Some(FieldPicker::Character),
+            ("ubind", _, 0) => Some(FieldPicker::Unit),
+            ("ulocate", "ore", 3) => Some(FieldPicker::Ore),
+            ("sensor", _, 2) => Some(FieldPicker::Sensor),
+            ("setprop", _, 0) => Some(FieldPicker::Property),
+            ("status", _, 1) => Some(FieldPicker::Status),
+            ("weathersense", _, 1) | ("weatherset", _, 0) => Some(FieldPicker::Weather),
+            ("playsound", _, 1) => Some(FieldPicker::Sound),
             _ => None,
         },
     }
@@ -299,6 +315,8 @@ pub fn fields(statement: &LStatement) -> Vec<StatementField> {
             fields
         }
         "select" if f[1] == "always" => vec![(0, "result"), (1, "if"), (4, "a"), (5, "b")],
+        "printchar" => vec![(0, "char")],
+        "sensor" => vec![(0, "to"), (2, "type"), (1, "in")],
         "control" => {
             let mut fields = vec![(0, "type"), (1, "of")];
             fields.extend(
@@ -406,7 +424,8 @@ pub fn fields(statement: &LStatement) -> Vec<StatementField> {
             (5, "radius"),
         ],
         "setblock" if f[0] != "block" => vec![(0, "layer"), (1, "block"), (2, "x"), (3, "y")],
-        "status" if f[0] == "true" => vec![(0, "clear"), (1, "effect"), (2, "unit")],
+        "status" if f[0] == "true" => vec![(0, "clear"), (1, "effect"), (2, "target")],
+        "status" => vec![(0, "clear"), (1, "effect"), (2, "target"), (3, "seconds")],
         "playsound" if f[0] == "true" => vec![
             (0, "positional"),
             (1, "id"),

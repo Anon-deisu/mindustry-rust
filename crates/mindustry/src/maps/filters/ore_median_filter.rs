@@ -1,6 +1,5 @@
 // Source: core/src/mindustry/maps/filters/OreMedianFilter.java
-use super::{FilterContent, GenerateFilter, GenerateInput};
-use crate::world::Tiles;
+use super::{FilterContent, GenerateFilter, GenerateInput, TileProvider};
 
 #[derive(Clone, Debug)]
 pub struct OreMedianFilter {
@@ -20,7 +19,12 @@ impl GenerateFilter for OreMedianFilter {
     fn is_buffered(&self) -> bool {
         true
     }
-    fn apply_tile(&self, input: &mut GenerateInput, tiles: &Tiles, content: &impl FilterContent) {
+    fn apply_tile(
+        &self,
+        input: &mut GenerateInput,
+        tiles: &impl TileProvider,
+        content: &impl FilterContent,
+    ) {
         if input.overlay == content.spawn() {
             return;
         }
@@ -28,7 +32,7 @@ impl GenerateFilter for OreMedianFilter {
         if input.overlay != content.air() {
             let matching = [(1, 0), (0, 0), (1, 1), (0, 1)].iter().all(|&(dx, dy)| {
                 let tile = input.tile(tiles, (cx + dx) as f32, (cy + dy) as f32);
-                tile.overlay == input.overlay && !content.is_static(&tile.block)
+                tile.overlay == &input.overlay && !content.is_static(tile.block)
             });
             if !matching {
                 input.overlay = content.air();
@@ -42,8 +46,8 @@ impl GenerateFilter for OreMedianFilter {
                     continue;
                 }
                 let tile = input.tile(tiles, (input.x + x) as f32, (input.y + y) as f32);
-                if tile.overlay != content.spawn() {
-                    overlays.push(content.block_id(&tile.overlay));
+                if tile.overlay != &content.spawn() {
+                    overlays.push(content.block_id(tile.overlay));
                 }
             }
         }

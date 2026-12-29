@@ -216,6 +216,10 @@ pub struct CustomRulesDialog {
     pub color_picker: ColorPicker,
 }
 impl CustomRulesDialog {
+    pub(crate) fn edit_dialog_shown(&self) -> bool {
+        self.edit_shown
+    }
+
     pub fn new(show_rule_edit_rule: bool) -> Self {
         Self {
             shown: false,
@@ -475,7 +479,12 @@ impl CustomRulesDialog {
             50.0 * self.scale,
         )
     }
-    pub fn apply_planet(&mut self, rules: &mut Rules, planet: &crate::type_::Planet) {
+    pub fn apply_planet(
+        &mut self,
+        rules: &mut Rules,
+        planet: &crate::type_::Planet,
+        registry: &crate::content::ContentRegistry,
+    ) -> Result<(), String> {
         if planet.id == crate::content::Planets::SUN {
             use crate::world::meta::env;
             rules.attributes.clear();
@@ -483,9 +492,10 @@ impl CustomRulesDialog {
                 env::TERRESTRIAL | env::SPORES | env::GROUND_OIL | env::GROUND_WATER | env::OXYGEN;
             rules.planet = planet.id;
         } else {
-            planet.apply_custom_rules(rules);
+            planet.apply_custom_rules_with_registry(rules, registry)?;
         }
         self.changed = true;
+        Ok(())
     }
     fn back(&self) -> Bounds {
         Bounds::new(

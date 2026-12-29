@@ -82,7 +82,7 @@ impl SectorPreset {
         planet: ContentId,
         sector: i32,
         override_position: bool,
-        assets: Option<&Path>,
+        file_tree: Option<&crate::core::FileTree>,
         build: i32,
     ) -> io::Result<()> {
         self.initialize_with_file_tree(
@@ -90,8 +90,8 @@ impl SectorPreset {
             planet,
             sector,
             override_position,
-            assets,
-            None,
+            file_tree.and_then(|tree| tree.asset_root.as_deref()),
+            file_tree,
             build,
         )
     }
@@ -127,7 +127,7 @@ impl SectorPreset {
         self.original_position = sector;
         if !override_position {
             if let Some(assets) = assets {
-                planet.load_data(assets)?;
+                planet.load_data(assets, file_tree)?;
             }
             if let Some(data) = &planet.data {
                 sector = data.presets.get(&self.name).copied().unwrap_or(sector);
@@ -142,7 +142,7 @@ impl SectorPreset {
         if sector != -1 {
             planet.preset(sector, self.id);
         } else {
-            eprintln!("Preset '{}' doesn't have a sector assigned.", self.name);
+            crate::arc::util::log::warn!("Preset '{}' doesn't have a sector assigned.", self.name);
         }
         Ok(())
     }

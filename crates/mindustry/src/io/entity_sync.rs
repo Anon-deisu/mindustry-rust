@@ -32,6 +32,7 @@
 // Source: core/src/mindustry/entities/comp/SyncComp.java
 // Source: core/src/mindustry/entities/comp/UnitComp.java
 // Source: core/src/mindustry/entities/comp/PlayerComp.java
+// Source: core/src/mindustry/entities/comp/EntityComp.java (isLocal)
 // Source: core/src/mindustry/entities/units/AIController.java
 //! Generated Unit network fields, independent of the historical save layouts.
 //! In particular, @NoSerialize aimX/aimY are present, there is no revision short,
@@ -39,7 +40,7 @@
 
 use super::{
     data::{Reads, Writes},
-    entity_save::{self, EntityReader, EntityWriteScope, EntityWriteUnits, EntityWriter},
+    entity_save::{self, EntityWriteScope, EntityWriteUnits, EntityWriter, with_entity_reader},
     save_version::ContentHeader,
     type_io,
 };
@@ -54,7 +55,7 @@ use crate::{
         unit_command::UnitCommand,
         unit_stance::UnitStance,
     },
-    arc::math::{Mathf, Rand},
+    arc::math::Mathf,
     content::ContentRegistry,
     core::{
         Logic, World,
@@ -462,7 +463,7 @@ pub fn read_unit_sync(
     now_millis: i64,
     services: &mut RuntimeServices<'_>,
 ) -> io::Result<()> {
-    read_unit_sync_fields(reference, logic, registry, input, local_player, now_millis)?;
+    read_unit_sync_fields(reference, logic, registry, input, local_player, now_millis, services)?;
     after_unit_sync(reference, logic, local_player, services)
 }
 
@@ -496,7 +497,7 @@ pub fn after_unit_sync(
         .resolve_ref(&logic.world, reference, None)
         .controller;
     if let UnitControllerKind::Player(player) = kind {
-        let handle = logic.players.player(*player).reference.clone();
+        let handle = player.clone();
         logic.with_frame(services, |world, units, _, frame| {
             frame.set_player_unit(world, units, &handle, Some(reference.clone()))
         })?;
@@ -525,8 +526,11 @@ pub fn after_unit_sync(
     let unit = logic
         .units
         .resolve_ref_mut(&mut logic.world, reference, None);
-    unit.local =
-        matches!(unit.controller, UnitControllerKind::Player(player) if player == local_player);
+    unit.local = matches!(
+        &unit.controller,
+        UnitControllerKind::Player(player)
+            if player.ptr_eq(&logic.players.player(local_player).reference)
+    );
     Ok(())
 }
 
@@ -540,6 +544,7 @@ pub fn read_unit_sync_fields(
     input: &mut dyn Read,
     local_player: EntityId,
     now_millis: i64,
+    services: &mut RuntimeServices<'_>,
 ) -> io::Result<()> {
     let unit = logic.units.resolve_ref(&logic.world, reference, None);
     let class = EntityWriter {
@@ -550,7 +555,11 @@ pub fn read_unit_sync_fields(
     }
     .class_id(unit)?;
     let layout = layout(class)?;
-    let local = matches!(unit.controller, UnitControllerKind::Player(id) if id == local_player);
+    let local = matches!(
+        &unit.controller,
+        UnitControllerKind::Player(player)
+            if player.ptr_eq(&logic.players.player(local_player).reference)
+    );
     begin_sync(
         logic
             .units
@@ -698,7 +707,7 @@ pub fn read_unit_sync_fields(
                     logic.units.retire_payload(&mut logic.world, payload);
                 }
                 for _ in 0..count {
-                    let payload = with_entity_reader(logic, registry, &header, |reader| {
+                    let payload = with_entity_reader(logic, registry, &header, services, |reader| {
                         reader.read_payload(&mut input)
                     })?;
                     if let Some(payload) = payload {
@@ -755,7 +764,7 @@ pub fn read_unit_sync_fields(
                     .statuses
                     .clear();
                 for _ in 0..count {
-                    let status = with_entity_reader(logic, registry, &header, |reader| {
+                    let status = with_entity_reader(logic, registry, &header, services, |reader| {
                         reader.read_status(&mut input)
                     })?;
                     logic
@@ -836,30 +845,6 @@ fn read_position_field(
     Ok(())
 }
 
-fn with_entity_reader<T>(
-    logic: &mut Logic,
-    registry: &ContentRegistry,
-    header: &ContentHeader,
-    read: impl FnOnce(&mut EntityReader<'_>) -> io::Result<T>,
-) -> io::Result<T> {
-    let mut random = std::mem::replace(&mut logic.world.rng, Rand::new(0));
-    let mut power_graphs = Vec::new();
-    let result = read(&mut EntityReader {
-        world: &logic.world,
-        power_graphs: &mut power_graphs,
-        units: &mut logic.units,
-        registry,
-        header,
-        random: &mut random,
-        time: logic.time.time,
-    });
-    logic.world.rng = random;
-    for graph in power_graphs {
-        logic.world.logistics.graphs.insert(graph.id(), graph);
-    }
-    result
-}
-
 fn unbound_ai_base(logic: &mut Logic, id: EntityId) -> AIController {
     let mut base = AIController::new(id, logic.time.time, &mut logic.world.rng);
     // AIController's source constructor resets timers but has no unit yet.
@@ -883,8 +868,7 @@ fn read_controller_sync(
     let result = (|| -> io::Result<UnitControllerKind> {
         Ok(match input.read_i8()? {
             0 => {
-                let player = input.read_i32()?;
-                if logic.players.player_group.contains(player) {
+                if let Some(player) = logic.players.player_group.get_by_id(input.read_i32()?) {
                     replace = true;
                     UnitControllerKind::Player(player)
                 } else {
@@ -1148,6 +1132,16 @@ pub fn snap_unit_sync(unit: &mut Unit, class: u8, now_millis: i64) -> io::Result
 
 pub fn snap_unit_interpolation(unit: &mut Unit, class: u8, now_millis: i64) -> io::Result<()> {
     let mech = layout(class)? == Layout::Mech;
+    snap_interpolation(unit, mech, now_millis);
+    Ok(())
+}
+
+pub(crate) fn snap_controlled_unit_interpolation(unit: &mut Unit, now_millis: i64) {
+    let mech = unit.is_mech;
+    snap_interpolation(unit, mech, now_millis);
+}
+
+fn snap_interpolation(unit: &mut Unit, mech: bool, now_millis: i64) {
     unit.update_spacing = 16;
     unit.last_updated = now_millis;
     if mech {
@@ -1160,5 +1154,4 @@ pub fn snap_unit_interpolation(unit: &mut Unit, class: u8, now_millis: i64) -> i
     unit.x_target = unit.x;
     unit.y_last = unit.y;
     unit.y_target = unit.y;
-    Ok(())
 }

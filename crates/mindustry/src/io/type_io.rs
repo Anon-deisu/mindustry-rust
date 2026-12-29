@@ -7,7 +7,7 @@ use crate::arc::{
 };
 use crate::ctype::{ContentRef, ContentType};
 use crate::type_::{ItemStack, LiquidStack};
-use crate::world::BuildingRef;
+use crate::world::{BuildingRef, Tile, TileRef, Tiles};
 use crate::{ContentId, EntityId, TeamId, TilePosition};
 use std::io::{self, Read, Write};
 
@@ -302,7 +302,7 @@ pub fn read_object_net<R: Read>(
                 .build_at(position)
                 .map(crate::world::Building::object_ref)
         },
-        &|id| units.units.contains_key(&id),
+        &|id| units.unit_ref(id).is_some(),
     ))
 }
 
@@ -483,6 +483,15 @@ pub(crate) fn write_object_with_buildings<W: Write, E>(
 pub fn read_object<R: Read>(input: &mut Reads<R>) -> io::Result<WireObject> {
     read_object_with_options(input, false, true)
 }
+/// TypeIO.readObject(read, false, mapper). Only contentType consults the
+/// supplied dictionary; techNodeType and legacy unitCommandType use Vars.content.
+pub fn read_object_mapped<R: Read>(
+    input: &mut Reads<R>,
+    mapper: &dyn Fn(ContentType, ContentId) -> Option<ContentId>,
+) -> io::Result<WireObject> {
+    let kind = input.read_u8()?;
+    read_object_type_mapped(input, kind, false, true, mapper)
+}
 pub fn read_object_safe<R: Read>(input: &mut Reads<R>) -> io::Result<WireObject> {
     read_object_with_options(input, true, true)
 }
@@ -500,6 +509,15 @@ pub fn read_object_type<R: Read>(
     safe: bool,
     allow_arrays: bool,
 ) -> io::Result<WireObject> {
+    read_object_type_mapped(input, kind, safe, allow_arrays, &|_, id| Some(id))
+}
+fn read_object_type_mapped<R: Read>(
+    input: &mut Reads<R>,
+    kind: u8,
+    safe: bool,
+    allow_arrays: bool,
+    mapper: &dyn Fn(ContentType, ContentId) -> Option<ContentId>,
+) -> io::Result<WireObject> {
     // This intentionally follows upstream's safe ? 1000 : 200 limit.
     let max = if safe { MAX_ARRAY_SIZE } else { 200 };
     Ok(match kind {
@@ -516,6 +534,9 @@ pub fn read_object_type<R: Read>(
         }
         5 => {
             let (kind, id) = read_content(input)?;
+            let Some(id) = mapper(kind, id) else {
+                return Ok(Object::Null);
+            };
             if kind == ContentType::Block {
                 Object::Block(id)
             } else if kind == ContentType::UnitCommand {
@@ -596,7 +617,10 @@ pub fn read_object_type<R: Read>(
             limit(length, max)?;
             Object::Objects(
                 (0..length)
-                    .map(|_| read_object_with_options(input, safe, false))
+                    .map(|_| {
+                        let kind = input.read_u8()?;
+                        read_object_type_mapped(input, kind, safe, false, mapper)
+                    })
                     .collect::<io::Result<_>>()?,
             )
         }
@@ -759,6 +783,12 @@ pub fn read_vec_nullable<R: Read>(input: &mut Reads<R>) -> io::Result<Option<Vec
         Some(value)
     })
 }
+pub fn write_tile<W: Write>(output: &mut Writes<W>, tile: Option<&TileRef>) -> io::Result<()> {
+    output.write_i32(tile.map_or(-1, TileRef::pos))
+}
+pub fn read_tile<R: Read>(input: &mut Reads<R>, tiles: &Tiles) -> io::Result<Option<TileRef>> {
+    Ok(tiles.getp(input.read_i32()?).map(Tile::object_ref))
+}
 pub fn write_content<W: Write>(
     output: &mut Writes<W>,
     kind: ContentType,
@@ -801,9 +831,22 @@ pub fn write_item_stacks<W: Write>(output: &mut Writes<W>, stacks: &[ItemStack])
     }
     Ok(())
 }
-pub fn read_item_stacks<R: Read>(input: &mut Reads<R>) -> io::Result<Vec<ItemStack>> {
+pub fn read_item_stacks<R: Read>(
+    input: &mut Reads<R>,
+    item_count: usize,
+) -> io::Result<Vec<ItemStack>> {
     let length = array_length(input.read_i16()? as i32)?;
-    (0..length).map(|_| read_items(input)).collect()
+    (0..length)
+        .map(|_| {
+            let mut stack = read_items(input)?;
+            // readItems(read) constructs a new ItemStack, unlike the unit
+            // mutator readItems(read, stack) which keeps a null item.
+            if stack.item as usize >= item_count {
+                stack.item = crate::content::Items::COPPER;
+            }
+            Ok(stack)
+        })
+        .collect()
 }
 pub fn write_liquid_stacks<W: Write>(
     output: &mut Writes<W>,
@@ -816,10 +859,17 @@ pub fn write_liquid_stacks<W: Write>(
     }
     Ok(())
 }
-pub fn read_liquid_stacks<R: Read>(input: &mut Reads<R>) -> io::Result<Vec<LiquidStack>> {
+pub fn read_liquid_stacks<R: Read>(
+    input: &mut Reads<R>,
+    liquid_count: usize,
+) -> io::Result<Vec<LiquidStack>> {
     let length = array_length(input.read_i16()? as i32)?;
     (0..length)
-        .map(|_| Ok(LiquidStack::new(input.read_i16()?, input.read_f32()?)))
+        .map(|_| {
+            let id = input.read_i16()?;
+            let liquid = if id as usize >= liquid_count { -1 } else { id };
+            Ok(LiquidStack::new(liquid, input.read_f32()?))
+        })
         .collect()
 }
 pub fn write_color<W: Write>(output: &mut Writes<W>, color: Color) -> io::Result<()> {
@@ -876,9 +926,9 @@ fn write_objective_json<W: Write>(
     value: Result<serde_json::Value, String>,
 ) -> io::Result<()> {
     let value = value.map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-    let bytes = serde_json::to_vec(&value)?;
-    output.write_i32(bytes.len() as i32)?;
-    output.write_all(&bytes)
+    let text = super::json_io::write_value(&value);
+    output.write_i32(text.len() as i32)?;
+    output.write_all(text.as_bytes())
 }
 fn read_objective_json<R: Read>(
     input: &mut Reads<R>,
@@ -963,7 +1013,7 @@ pub fn read_plan<R: Read>(
                     .build_at(position)
                     .map(crate::world::Building::object_ref)
             },
-            &|id| units.units.contains_key(&id),
+            &|id| units.unit_ref(id).is_some(),
         );
         let config = (has_config && !matches!(config, Object::Null)).then_some(Rc::new(config));
         match block {
@@ -1237,7 +1287,6 @@ pub fn read_plans_queue_net<R: Read>(
 mod plan_tests {
     use super::*;
     use crate::{
-        arc::math::Rand,
         content::ContentRegistry,
         core::{Logic, World},
         entities::{
@@ -1245,7 +1294,7 @@ mod plan_tests {
             units::{BuildPlan, BuildPlanQueue, unit_controller::UnitControllerKind},
         },
         io::{
-            entity_save::{EntityReader, EntityWriter},
+            entity_save::{EntityWriter, with_entity_reader, with_test_services},
             entity_sync::{read_unit_sync_fields, write_unit_sync},
             save_version::ContentHeader,
         },
@@ -1270,6 +1319,7 @@ mod plan_tests {
         let (world, mut registry) = world();
         registry.register(ContentType::Unit, "builder").unwrap();
         let mut logic = Logic::new(world, vec![], 1);
+        let local_player = logic.players.create();
         let def = UnitType::new(0, "builder");
         let mut unit = Unit::new(7, &def, 1);
         logic.units.unit_types.insert(0, def.into());
@@ -1299,23 +1349,21 @@ mod plan_tests {
 
         // The middle removal is outside the receiving world. It still owns a slot.
         logic.world.resize(2, 1);
-        let (loaded, _) = EntityReader {
-            world: &logic.world,
-            units: &mut logic.units,
-            power_graphs: &mut vec![],
-            registry: &registry,
-            header: &ContentHeader {
-                entries: vec![],
-                mapped: None,
-            },
-            random: &mut Rand::new(0),
-            time: 0.0,
-        }
-        .read_unit(&mut save.as_slice(), 3, 8)?;
-        let receive = |logic: &mut Logic, mut packet: &[u8], local| {
-            read_unit_sync_fields(&reference, logic, &registry, &mut packet, local, 1)
+        let header = ContentHeader {
+            entries: vec![],
+            mapped: None,
         };
-        receive(&mut logic, &sync, 42)?;
+        let (loaded, _) = with_test_services(&registry, |services| {
+            with_entity_reader(&mut logic, &registry, &header, services, |reader| {
+                reader.read_unit(&mut save.as_slice(), 3, 8)
+            })
+        })?;
+        let receive = |logic: &mut Logic, mut packet: &[u8], local| {
+            with_test_services(&registry, |services| {
+                read_unit_sync_fields(&reference, logic, &registry, &mut packet, local, 1, services)
+            })
+        };
+        receive(&mut logic, &sync, local_player)?;
         for queue in [&loaded.plans, &logic.units.units[&7].plans] {
             let plans = queue.as_option().unwrap();
             assert_eq!(plans.len(), 3);
@@ -1328,10 +1376,12 @@ mod plan_tests {
         }
         let unit = logic.units.units.get_mut(&7).unwrap();
         let first = unit.plans.front().unwrap().clone();
-        unit.controller = UnitControllerKind::Player(42);
+        unit.controller = UnitControllerKind::Player(
+            logic.players.player(local_player).reference.clone(),
+        );
         unit.x = 12.0;
         unit.rotation = 45.0;
-        receive(&mut logic, &null_sync, 42)?;
+        receive(&mut logic, &null_sync, local_player)?;
         let unit = &logic.units.units[&7];
         assert!(unit.plans.front().unwrap().ptr_eq(&first));
         assert_eq!((unit.x, unit.x_last, unit.x_target), (12.0, 12.0, 12.0));
@@ -1339,7 +1389,10 @@ mod plan_tests {
             (unit.rotation, unit.rotation_last, unit.rotation_target),
             (45.0, 45.0, 45.0)
         );
-        receive(&mut logic, &null_sync, 43)?;
+        // A different allocation reusing the local ID is not the local controller.
+        logic.units.units.get_mut(&7).unwrap().controller =
+            UnitControllerKind::Player(logic.players.create_pending(local_player));
+        receive(&mut logic, &null_sync, local_player)?;
         let unit = &logic.units.units[&7];
         assert!(unit.plans.is_null());
         assert_eq!((unit.x, unit.x_last, unit.x_target), (12.0, 12.0, 0.0));

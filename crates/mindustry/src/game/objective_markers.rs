@@ -1,17 +1,23 @@
 // Source: core/src/mindustry/game/MapObjectives.java
+// Source: Arc/arc-core/src/arc/graphics/g2d/Lines.java
+// Source: Arc/arc-core/src/arc/graphics/g2d/Fill.java
+use super::json_fields::JsonField;
 use crate::{
     arc::{
         graphics::Color,
         math::{Mathf, Vec2},
     },
     content::ContentRegistry,
+    core::World,
     ctype::ContentValue,
+    entities::comp::world_label_comp::{WorldLabel, WorldLabelDrawContext},
     graphics::{
         draw::{DrawList, FontKind, Primitive, RawVertex, TextureBinding},
         Pal,
     },
+    io::{json_value::{as_int, as_string, field}, ubjson::UbjsonValue},
     logic::LMarkerControl,
-    world::{BlockStore, TILE_SIZE},
+    world::{BlockStore, BuildingRef, TILE_SIZE},
     TilePosition,
 };
 use serde::{Deserialize, Serialize};
@@ -97,7 +103,9 @@ fn quad_vertices() -> Vec<f32> {
 pub enum TextureReference {
     String(String),
     Content(ContentValue),
-    Building(TilePosition),
+    Building(BuildingRef),
+    /// Read before the enclosing map or clipboard has supplied its World.
+    PendingBuilding(TilePosition),
     None,
 }
 #[derive(Clone, Debug)]
@@ -128,30 +136,25 @@ impl TextureHolder {
                 };
                 serde_json::json!({"content": name})
             }
-            TextureReference::Building(position) => serde_json::json!({"building": position}),
+            TextureReference::Building(reference) => serde_json::json!({"building": reference.pos()}),
+            TextureReference::PendingBuilding(position) => serde_json::json!({"building": position}),
             TextureReference::None => serde_json::json!({}),
         })
     }
     pub fn from_json(value: &Value, registry: &ContentRegistry) -> Result<Self, String> {
         let object = value.as_object().ok_or("TextureHolder must be an object")?;
         Ok(Self {
-            value: if let Some(value) = object.get("string") {
-                TextureReference::String(
-                    serde_json::from_value(value.clone()).map_err(|e| e.to_string())?,
-                )
-            } else if let Some(value) = object.get("content") {
-                match registry.by_name_value(
-                    value
-                        .as_str()
-                        .ok_or("TextureHolder.content must be a name")?,
-                ) {
-                    Some(key) => TextureReference::Content(key),
-                    None => TextureReference::None,
-                }
-            } else if let Some(value) = object.get("building") {
-                TextureReference::Building(
-                    serde_json::from_value(value.clone()).map_err(|e| e.to_string())?,
-                )
+            value: if let Some(value) = field(object, "string") {
+                as_string(value, "TextureHolder.string")?
+                    .map(|text| TextureReference::String(text.into_owned()))
+                    .unwrap_or(TextureReference::None)
+            } else if let Some(value) = field(object, "content") {
+                as_string(value, "TextureHolder.content")?
+                    .as_deref()
+                    .and_then(|name| registry.by_name_value(name))
+                    .map_or(TextureReference::None, TextureReference::Content)
+            } else if let Some(value) = field(object, "building") {
+                TextureReference::PendingBuilding(as_int(value, "TextureHolder.building")?)
             } else {
                 TextureReference::String("white".into())
             },
@@ -188,6 +191,14 @@ pub struct ObjectiveMarker {
     pub kind: MarkerKind,
 }
 
+/// The same glyph metrics and live textures are used for all three channels.
+pub struct MarkerDrawContext<'a> {
+    pub global_time: f32,
+    pub labels: WorldLabelDrawContext,
+    pub measure: &'a dyn Fn(FontKind, &str, f32) -> [f32; 2],
+    pub resolve_texture: &'a dyn Fn(&TextureReference) -> (TextureBinding, [f32; 2]),
+}
+
 #[derive(Serialize)]
 pub(crate) struct SerializedMarker<'a> {
     #[serde(flatten)]
@@ -197,6 +208,18 @@ pub(crate) struct SerializedMarker<'a> {
 }
 
 impl ObjectiveMarker {
+    /// Java TextureHolder.read calls world.build once; subsequent replacements
+    /// at this position are not the building originally used by this marker.
+    pub fn bind_texture_building(&mut self, world: &World) {
+        if let Some(holder) = self.texture_mut() {
+            if let TextureReference::PendingBuilding(position) = holder.value {
+                holder.value = world
+                    .current_build_ref(position)
+                    .map_or(TextureReference::None, TextureReference::Building);
+            }
+        }
+    }
+
     pub fn new(kind: MarkerKind) -> Self {
         Self {
             common: MarkerCommon::default(),
@@ -262,161 +285,144 @@ impl ObjectiveMarker {
             _ => {}
         }
     }
-    /// Submit the part of the marker that can be represented by the shared
-    /// world draw list. Texture markers are limited to named atlas regions;
-    /// Quad markers and dynamic texture holders need a renderer-owned texture
-    /// resolver and are intentionally left for that backend.
-    pub fn draw_world(&self, draw: &mut DrawList, scale_factor: f32, global_time: f32) {
-        self.draw_world_with_resolver(
-            draw,
-            scale_factor,
-            global_time,
-            &mut |texture| match texture {
-                TextureReference::String(name) => TextureBinding::Atlas(name.clone()),
-                TextureReference::Content(content) => {
-                    TextureBinding::Missing(format!("content {:?}", content.key()))
-                }
-                TextureReference::Building(position) => {
-                    TextureBinding::Missing(format!("building {position:?}"))
-                }
-                TextureReference::None => TextureBinding::Missing("null texture".into()),
-            },
-        );
+    /// Text is fetched on its first draw. setText(..., false) has already
+    /// supplied the literal string and must not run icon or locale expansion.
+    pub fn prepare_text(
+        &mut self,
+        locales: &crate::type_::MapLocales,
+        locale: &str,
+        mobile: bool,
+        bundle: &crate::ui::Bundle,
+        icons: &crate::ui::fonts::ContentIcons,
+    ) {
+        let (text, fetched) = match &mut self.kind {
+            MarkerKind::ShapeText(value) => (&value.text, &mut value.fetched_text),
+            MarkerKind::Text(value) if !Mathf::equal(value.font_size, 0.0) => {
+                (&value.text, &mut value.fetched_text)
+            }
+            _ => return,
+        };
+        fetched.get_or_insert_with(|| {
+            let Some(key) = text.strip_prefix('@') else {
+                return crate::ui::format::format_icons(text, icons);
+            };
+            let mobile_key = format!("{key}.mobile");
+            let property = if mobile && locales.contains_property(locale, &mobile_key) {
+                mobile_key.as_str()
+            } else if locales.contains_property(locale, key) {
+                key
+            } else if mobile && bundle.get(&mobile_key).is_some() {
+                mobile_key.as_str()
+            } else {
+                key
+            };
+            let text = locales.get_with_bundle(locale, property, Some(bundle));
+            crate::ui::format::format_icons(&text, icons)
+        });
     }
 
-    /// Draw a marker after the caller has supplied the live texture owner.
-    /// This is the common path for world, light and minimap passes: content
-    /// icons and building framebuffers are resolved by the renderer, while
-    /// this type only translates marker geometry into DrawList primitives.
-    pub fn draw_world_with_resolver(
-        &self,
-        draw: &mut DrawList,
-        scale_factor: f32,
-        global_time: f32,
-        resolve_texture: &mut impl FnMut(&TextureReference) -> TextureBinding,
-    ) {
-        draw.z = self.common.draw_layer;
+    pub fn draw_world(&self, draw: &mut DrawList, scale_factor: f32, context: &MarkerDrawContext<'_>) {
+        let layer = self.common.draw_layer;
+        draw.z = layer;
         match &self.kind {
             MarkerKind::ShapeText(value) => {
-                marker_polyline(
-                    draw,
-                    marker_points(
-                        value.pos.x,
-                        value.pos.y,
-                        value.sides,
-                        (value.radius + 1.0) * scale_factor,
+                let sides = value.sides.min(300);
+                let radius = (value.radius + 1.0) * scale_factor;
+                for (stroke, color) in [(3.0, Pal::GRAY), (1.0, value.color)] {
+                    draw.color = color;
+                    marker_poly(
+                        draw,
+                        value.pos,
+                        sides,
+                        radius,
                         value.rotation,
-                    ),
-                    3.0 * scale_factor,
-                    Pal::GRAY,
-                );
-                marker_polyline(
-                    draw,
-                    marker_points(
+                        value.rotation + 360.0,
+                        stroke * scale_factor,
+                    );
+                }
+                draw.reset();
+                if !Mathf::equal(value.font_size, 0.0) {
+                    WorldLabel::draw_at(
+                        value.fetched_text.as_deref(),
                         value.pos.x,
-                        value.pos.y,
-                        value.sides,
-                        (value.radius + 1.0) * scale_factor,
-                        value.rotation,
-                    ),
-                    scale_factor,
-                    value.color,
-                );
-                if value.font_size != 0.0 {
-                    let text = value.fetched_text.as_deref().unwrap_or(&value.text);
-                    draw.color = Color::WHITE;
-                    draw.text(
-                        text,
-                        [
-                            value.pos.x,
-                            value.pos.y + (value.radius + value.text_height) * scale_factor,
-                        ],
-                        0.25 * value.font_size * scale_factor,
-                        0.0,
-                        value.text_align | value.line_align,
-                        marker_font(value.flags),
+                        value.pos.y + value.radius * scale_factor + value.text_height * scale_factor,
+                        layer,
+                        i32::from(value.flags),
+                        value.font_size * scale_factor,
+                        value.text_align,
+                        value.line_align,
+                        context.labels,
+                        draw,
+                        &mut |font, text, scale| (context.measure)(font, text, scale),
                     );
                 }
             }
             MarkerKind::Point(value) => {
-                let fin = 1.0 - (1.0 - (global_time / 100.0).rem_euclid(1.0)).powi(2);
-                marker_polyline(
+                let fin = 1.0 - (1.0 - (context.global_time / 100.0) % 1.0).powi(2);
+                let radius = value.radius * TILE_SIZE * scale_factor * fin;
+                draw.color = value.color;
+                marker_poly(
                     draw,
-                    marker_points(
-                        value.pos.x,
-                        value.pos.y,
-                        11 + (value.radius * TILE_SIZE * scale_factor * fin * 0.4) as i32,
-                        value.radius * TILE_SIZE * scale_factor * fin,
-                        0.0,
-                    ),
-                    (1.0 - fin) * value.stroke + 0.1,
-                    value.color,
+                    value.pos,
+                    11 + (radius * 0.4) as i32,
+                    radius,
+                    0.0,
+                    360.0,
+                    context.labels.ui_scale * ((1.0 - fin) * value.stroke + 0.1),
                 );
             }
             MarkerKind::Shape(value) => {
-                let sides = value.sides.max(3).min(200);
+                let sides = value.sides.min(200);
                 if value.fill {
-                    let (start, span) = if value.start_angle < value.end_angle {
-                        (value.start_angle, value.end_angle - value.start_angle)
-                    } else {
-                        (value.end_angle, value.start_angle - value.end_angle)
-                    };
-                    let mut points = Vec::with_capacity((sides + 2) as usize);
-                    points.push([value.pos.x, value.pos.y]);
-                    for i in 0..=sides {
-                        let angle = value.rotation + start + span * i as f32 / sides as f32;
+                    let start = value.start_angle.min(value.end_angle);
+                    let fraction = (value.end_angle - value.start_angle).abs() / 360.0;
+                    let steps = Mathf::ceil(sides as f32 * fraction);
+                    let radius = value.radius * scale_factor;
+                    let rotation = value.rotation + start;
+                    let mut points = vec![[value.pos.x, value.pos.y]];
+                    for i in 0..=steps {
+                        let angle = i as f32 / steps as f32 * fraction * 360.0 + rotation;
                         points.push([
-                            value.pos.x
-                                + crate::arc::math::Mathf::cos_deg(angle)
-                                    * value.radius
-                                    * scale_factor,
-                            value.pos.y
-                                + crate::arc::math::Mathf::sin_deg(angle)
-                                    * value.radius
-                                    * scale_factor,
+                            value.pos.x + Mathf::cos_deg(angle) * radius,
+                            value.pos.y + Mathf::sin_deg(angle) * radius,
                         ]);
                     }
+                    points.push([value.pos.x, value.pos.y]);
                     draw.color = value.color;
                     draw.push(Primitive::Polygon(points));
-                } else if value.outline {
-                    marker_arc(
-                        draw,
-                        value,
-                        (value.stroke + 2.0) * scale_factor,
-                        Pal::GRAY,
-                        scale_factor,
-                        value.radius + 1.0,
-                    );
-                    marker_arc(
-                        draw,
-                        value,
-                        value.stroke * scale_factor,
-                        value.color,
-                        scale_factor,
-                        value.radius + 1.0,
-                    );
                 } else {
-                    marker_arc(
-                        draw,
-                        value,
-                        value.stroke * scale_factor,
-                        value.color,
-                        scale_factor,
-                        value.radius + 1.0,
-                    );
+                    let mut outline = |stroke, color| {
+                        draw.color = color;
+                        marker_poly(
+                            draw,
+                            value.pos,
+                            sides,
+                            (value.radius + 1.0) * scale_factor,
+                            value.rotation + value.start_angle,
+                            value.rotation + value.end_angle,
+                            stroke * scale_factor,
+                        );
+                    };
+                    if value.outline {
+                        outline(value.stroke + 2.0, Pal::GRAY);
+                    }
+                    outline(value.stroke, value.color);
                 }
             }
             MarkerKind::Text(value) => {
-                if value.font_size != 0.0 {
-                    let text = value.fetched_text.as_deref().unwrap_or(&value.text);
-                    draw.color = Color::WHITE;
-                    draw.text(
-                        text,
-                        [value.pos.x, value.pos.y],
-                        0.25 * value.font_size * scale_factor,
-                        0.0,
-                        value.text_align | value.line_align,
-                        marker_font(value.flags),
+                if !Mathf::equal(value.font_size, 0.0) {
+                    WorldLabel::draw_at(
+                        value.fetched_text.as_deref(),
+                        value.pos.x,
+                        value.pos.y,
+                        layer,
+                        i32::from(value.flags),
+                        value.font_size * scale_factor,
+                        value.text_align,
+                        value.line_align,
+                        context.labels,
+                        draw,
+                        &mut |font, text, scale| (context.measure)(font, text, scale),
                     );
                 }
             }
@@ -429,28 +435,25 @@ impl ObjectiveMarker {
                         [value.end_pos.x, value.end_pos.y],
                     );
                 }
-                draw.stroke = value.stroke * scale_factor;
-                draw.color = value.color1;
-                draw.line(
-                    [value.pos.x, value.pos.y],
-                    [value.end_pos.x, value.end_pos.y],
-                );
+                draw.color = Color::WHITE;
+                marker_line(draw, value, value.stroke * scale_factor);
             }
             MarkerKind::Texture(value) => {
-                let width = if value.width == 0.0 {
-                    16.0
+                let (binding, size) = (context.resolve_texture)(&value.texture.value);
+                let width = if Mathf::equal(value.width, 0.0) {
+                    size[0] * draw.scale[0]
                 } else {
                     value.width
                 };
-                let height = if value.height == 0.0 {
-                    16.0
+                let height = if Mathf::equal(value.height, 0.0) {
+                    size[1] * draw.scale[1]
                 } else {
                     value.height
                 };
                 draw.color = value.color;
                 draw_texture(
                     draw,
-                    resolve_texture(&value.texture.value),
+                    binding,
                     value.pos.x,
                     value.pos.y,
                     width * scale_factor,
@@ -459,147 +462,40 @@ impl ObjectiveMarker {
                 );
             }
             MarkerKind::Quad(value) => {
-                let mut vertices = [RawVertex {
-                    position: [0.0; 2],
-                    color: Color::WHITE,
-                    uv: [0.0; 2],
-                    mix: Color::CLEAR,
-                }; 4];
-                for (index, vertex) in vertices.iter_mut().enumerate() {
-                    let offset = index * 6;
-                    vertex.position = [
-                        value.vertices[offset] * scale_factor,
-                        value.vertices[offset + 1] * scale_factor,
-                    ];
-                    vertex.color = packed_color(value.vertices[offset + 2]);
-                    vertex.uv = [value.vertices[offset + 3], value.vertices[offset + 4]];
-                    vertex.mix = packed_color(value.vertices[offset + 5]);
-                }
-                draw.raw_texture_quad(
-                    resolve_texture(&value.texture.value),
-                    vertices,
-                    value.map_region,
-                );
+                let (binding, _) = (context.resolve_texture)(&value.texture.value);
+                value.draw(draw, binding);
             }
-            // LightMarker overrides drawLight in the source and has no world
-            // geometry of its own.
             MarkerKind::Light(_) => {}
         }
         draw.reset();
     }
-    /// Submit this marker to the light request stream. Point, line and light
-    /// markers have native light requests; the remaining static marker kinds
-    /// use their world geometry as the light pass, matching the source's
-    /// ObjectiveMarker.drawLight default.
-    pub fn draw_light(&self, draw: &mut DrawList, scale_factor: f32, global_time: f32) {
-        self.draw_light_with_resolver(
-            draw,
-            scale_factor,
-            global_time,
-            &mut |texture| match texture {
-                TextureReference::String(name) => TextureBinding::Atlas(name.clone()),
-                TextureReference::Content(content) => {
-                    TextureBinding::Missing(format!("content {:?}", content.key()))
-                }
-                TextureReference::Building(position) => {
-                    TextureBinding::Missing(format!("building {position:?}"))
-                }
-                TextureReference::None => TextureBinding::Missing("null texture".into()),
-            },
-        );
-    }
-    pub fn draw_light_with_resolver(
-        &self,
-        draw: &mut DrawList,
-        scale_factor: f32,
-        global_time: f32,
-        resolve_texture: &mut impl FnMut(&TextureReference) -> TextureBinding,
-    ) {
+    pub fn draw_light(&self, draw: &mut DrawList, scale_factor: f32, context: &MarkerDrawContext<'_>) {
+        use crate::graphics::light_renderer::LightRequest;
         match &self.kind {
-            MarkerKind::Point(value) => {
-                draw.lights
-                    .push(crate::graphics::light_renderer::LightRequest::Circle {
-                        x: value.pos.x,
-                        y: value.pos.y,
-                        radius: value.radius * TILE_SIZE * scale_factor,
-                        color: value.color,
-                        opacity: value.color.a,
-                        underwater: false,
-                    })
+            MarkerKind::Point(PointMarker { pos, radius, color, .. })
+            | MarkerKind::Light(LightMarker { pos, radius, color }) => {
+                draw.lights.push(LightRequest::Circle {
+                    x: pos.x,
+                    y: pos.y,
+                    radius: *radius * TILE_SIZE * scale_factor,
+                    color: *color,
+                    opacity: color.a,
+                    underwater: false,
+                });
             }
             MarkerKind::Line(value) => {
-                draw.lights
-                    .push(crate::graphics::light_renderer::LightRequest::Line {
-                        x: value.pos.x,
-                        y: value.pos.y,
-                        x2: value.end_pos.x,
-                        y2: value.end_pos.y,
-                        stroke: value.stroke,
-                        color: value.color1,
-                        opacity: value.color1.a,
-                        underwater: false,
-                    })
+                draw.lights.push(LightRequest::Line {
+                    x: value.pos.x,
+                    y: value.pos.y,
+                    x2: value.end_pos.x,
+                    y2: value.end_pos.y,
+                    stroke: value.stroke,
+                    color: value.color1,
+                    opacity: value.color1.a,
+                    underwater: false,
+                });
             }
-            MarkerKind::Light(value) => {
-                draw.lights
-                    .push(crate::graphics::light_renderer::LightRequest::Circle {
-                        x: value.pos.x,
-                        y: value.pos.y,
-                        radius: value.radius * TILE_SIZE * scale_factor,
-                        color: value.color,
-                        opacity: value.color.a,
-                        underwater: false,
-                    })
-            }
-            MarkerKind::ShapeText(_) | MarkerKind::Shape(_) | MarkerKind::Text(_) => {
-                self.draw_world_with_resolver(draw, scale_factor, global_time, resolve_texture)
-            }
-            MarkerKind::Texture(value) => {
-                draw.z = self.common.draw_layer;
-                let width = if value.width == 0.0 {
-                    16.0
-                } else {
-                    value.width
-                };
-                let height = if value.height == 0.0 {
-                    16.0
-                } else {
-                    value.height
-                };
-                draw.color = value.color;
-                draw_texture(
-                    draw,
-                    resolve_texture(&value.texture.value),
-                    value.pos.x,
-                    value.pos.y,
-                    width * scale_factor,
-                    height * scale_factor,
-                    value.rotation,
-                );
-            }
-            MarkerKind::Quad(value) => {
-                let mut vertices = [RawVertex {
-                    position: [0.0; 2],
-                    color: Color::WHITE,
-                    uv: [0.0; 2],
-                    mix: Color::CLEAR,
-                }; 4];
-                for (index, vertex) in vertices.iter_mut().enumerate() {
-                    let offset = index * 6;
-                    vertex.position = [
-                        value.vertices[offset] * scale_factor,
-                        value.vertices[offset + 1] * scale_factor,
-                    ];
-                    vertex.color = packed_color(value.vertices[offset + 2]);
-                    vertex.uv = [value.vertices[offset + 3], value.vertices[offset + 4]];
-                    vertex.mix = packed_color(value.vertices[offset + 5]);
-                }
-                draw.raw_texture_quad(
-                    resolve_texture(&value.texture.value),
-                    vertices,
-                    value.map_region,
-                );
-            }
+            _ => self.draw_world(draw, scale_factor, context),
         }
     }
     pub fn to_json(
@@ -630,23 +526,12 @@ impl ObjectiveMarker {
         mut value: crate::io::ubjson::UbjsonValue,
         registry: &ContentRegistry,
     ) -> Result<Self, String> {
-        use crate::io::ubjson::{self, UbjsonValue};
+        use crate::io::ubjson;
         let UbjsonValue::Object(fields) = &mut value else {
             return Err("ObjectiveMarker must be an object".into());
         };
         for (name, value) in fields.iter_mut() {
-            if matches!(name.as_str(), "world" | "minimap" | "light") {
-                // ObjectiveMarker.updateField preserves longValue indices and
-                // converts every other Arc JsonValue through asBoolean().
-                let visible = match value {
-                    UbjsonValue::Integer(_) => continue,
-                    UbjsonValue::Bool(value) => *value,
-                    UbjsonValue::Float(value) => *value != 0.0,
-                    UbjsonValue::String(value) => value.eq_ignore_ascii_case("true"),
-                    _ => return Err(format!("Cannot convert {name} to boolean")),
-                };
-                *value = UbjsonValue::Integer(if visible { 1 } else { -1 });
-            }
+            read_marker_field(name, value)?;
         }
         let texture = fields
             .iter()
@@ -654,7 +539,7 @@ impl ObjectiveMarker {
             .map(|(_, value)| value.clone());
         let texture_name = fields
             .iter()
-            .find(|(name, _)| name == "textureName")
+            .find(|(name, _)| name.eq_ignore_ascii_case("textureName"))
             .map(|(_, value)| value.clone());
         let mut marker: Self = ubjson::deserialize(value).map_err(|error| error.to_string())?;
         if let Some(holder) = marker.texture_mut() {
@@ -665,10 +550,10 @@ impl ObjectiveMarker {
                 )?;
             }
             if let Some(texture_name) = texture_name {
-                let UbjsonValue::String(name) = texture_name else {
-                    return Err("textureName must be a string".into());
-                };
-                holder.value = TextureReference::String(name);
+                let texture_name = texture_name.into_json().map_err(|error| error.to_string())?;
+                holder.value = as_string(&texture_name, "textureName")?
+                    .map(|name| TextureReference::String(name.into_owned()))
+                    .unwrap_or(TextureReference::None);
             }
         }
         Ok(marker)
@@ -888,14 +773,93 @@ impl ObjectiveMarker {
     }
 }
 
-fn marker_font(flags: i8) -> FontKind {
-    if flags & 2 != 0 {
-        FontKind::Outline
-    } else {
-        FontKind::Default
+// Json.readFields converts values to each declared type. Keep floating-point
+// values in the UBJSON DOM so packed vertex colors never pass through JSON null.
+fn read_marker_field(key: &str, value: &mut UbjsonValue) -> Result<(), String> {
+    use UbjsonValue::*;
+    let json = |v: &UbjsonValue| v.clone().into_json().map_err(|error| error.to_string());
+    let float = |v: &mut UbjsonValue| -> Result<(), std::string::String> {
+        if matches!(v, String(_)) {
+            *v = Float(f64::from(f32::read(&json(v)?, key)?));
+        }
+        Ok(())
+    };
+    match key {
+        "world" | "minimap" | "light" => {
+            // ObjectiveMarker.updateField preserves longValue indices and
+            // converts every other Arc JsonValue through asBoolean().
+            let visible = match value {
+                Integer(index) => {
+                    *index = *index as i32 as i64;
+                    return Ok(());
+                }
+                Bool(value) => *value,
+                Float(value) => *value != 0.0,
+                String(value) => value.eq_ignore_ascii_case("true"),
+                _ => return Err(format!("Cannot convert {key} to boolean")),
+            };
+            *value = Integer(if visible { 1 } else { -1 });
+        }
+        "text" => {
+            let text = as_string(&json(value)?, key)?.unwrap_or_default().into_owned();
+            *value = String(text);
+        }
+        "drawLayer" | "radius" | "rotation" | "stroke" | "startAngle" | "endAngle"
+        | "width" | "height" | "fontSize" | "textHeight" => float(value)?,
+        "pos" | "endPos" | "color" | "color1" | "color2" => {
+            if let Object(fields) = value {
+                for (component, value) in fields {
+                    if matches!(component.as_str(), "x" | "y" | "r" | "g" | "b" | "a") {
+                        float(value)?;
+                    }
+                }
+            }
+        }
+        "vertices" => {
+            if let Array(vertices) = value {
+                for vertex in vertices {
+                    float(vertex)?;
+                }
+            }
+        }
+        "autoscale" | "outline" | "fill" | "mapRegion" => {
+            *value = Bool(bool::read(&json(value)?, key)?);
+        }
+        "sides" | "textAlign" | "lineAlign" => {
+            *value = Integer(i64::from(i32::read(&json(value)?, key)?));
+        }
+        "flags" => {
+            let byte = match value {
+                Integer(value) => *value as i8,
+                Float(value) => *value as i32 as i8,
+                String(text) => text.parse().map_err(|error| format!("flags: {error}"))?,
+                _ => return Err("flags cannot be converted to byte".into()),
+            };
+            *value = Integer(i64::from(byte));
+        }
+        _ => {}
     }
+    Ok(())
 }
 
+impl QuadMarker {
+    fn draw(&self, draw: &mut DrawList, binding: TextureBinding) {
+        // Draw.vert receives absolute world positions, not autoscaled offsets.
+        let standalone = matches!(binding, TextureBinding::Standalone(_));
+        let vertices = std::array::from_fn(|index| {
+            let offset = index * 6;
+            let u = self.vertices[offset + 3];
+            let v = self.vertices[offset + 4];
+            RawVertex {
+                position: [self.vertices[offset], self.vertices[offset + 1]],
+                color: packed_color(self.vertices[offset + 2]),
+                uv: [u, if standalone && self.map_region { 1.0 - v } else { v }],
+                mix: packed_color(self.vertices[offset + 5]),
+            }
+        });
+        draw.raw_texture_quad(binding, vertices, self.map_region && !standalone);
+    }
+}
 fn packed_color(value: f32) -> Color {
     let mut color = Color::CLEAR;
     color.set_abgr8888(value);
@@ -911,143 +875,69 @@ fn draw_texture(
     height: f32,
     rotation: f32,
 ) {
-    match binding {
-        TextureBinding::Atlas(name) => draw.sprite(name, x, y, width, height, rotation),
-        TextureBinding::Standalone(path) => {
-            let half_w = width * 0.5;
-            let half_h = height * 0.5;
-            let mut points = [
-                [x - half_w, y - half_h],
-                [x + half_w, y - half_h],
-                [x + half_w, y + half_h],
-                [x - half_w, y + half_h],
-            ];
-            let (sin, cos) = rotation.to_radians().sin_cos();
-            for point in &mut points {
-                let dx = point[0] - x;
-                let dy = point[1] - y;
-                *point = [x + dx * cos - dy * sin, y + dx * sin + dy * cos];
-            }
-            draw.raw_texture_quad(
-                TextureBinding::Standalone(path),
-                [
-                    RawVertex {
-                        position: points[0],
-                        color: draw.color,
-                        uv: [0.0, 0.0],
-                        mix: draw.mix,
-                    },
-                    RawVertex {
-                        position: points[1],
-                        color: draw.color,
-                        uv: [1.0, 0.0],
-                        mix: draw.mix,
-                    },
-                    RawVertex {
-                        position: points[2],
-                        color: draw.color,
-                        uv: [1.0, 1.0],
-                        mix: draw.mix,
-                    },
-                    RawVertex {
-                        position: points[3],
-                        color: draw.color,
-                        uv: [0.0, 1.0],
-                        mix: draw.mix,
-                    },
-                ],
-                false,
-            );
+    if let TextureBinding::Atlas(name) = binding {
+        // The explicit-width Draw.rect overload does not multiply by xscl again.
+        draw.scale = [1.0, 1.0];
+        draw.sprite(name, x, y, width, height, rotation);
+        return;
+    }
+    let (sin, cos) = (Mathf::sin_deg(rotation), Mathf::cos_deg(rotation));
+    let vertices = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]].map(|uv| {
+        let dx = (uv[0] - 0.5) * width;
+        let dy = (0.5 - uv[1]) * height;
+        RawVertex {
+            position: [x + dx * cos - dy * sin, y + dx * sin + dy * cos],
+            color: draw.color,
+            uv,
+            mix: draw.mix,
         }
-        TextureBinding::Missing(reason) => draw.raw_texture_quad(
-            TextureBinding::Missing(reason),
-            [
-                RawVertex {
-                    position: [x - width * 0.5, y - height * 0.5],
-                    color: draw.color,
-                    uv: [0.0, 0.0],
-                    mix: draw.mix,
-                },
-                RawVertex {
-                    position: [x + width * 0.5, y - height * 0.5],
-                    color: draw.color,
-                    uv: [1.0, 0.0],
-                    mix: draw.mix,
-                },
-                RawVertex {
-                    position: [x + width * 0.5, y + height * 0.5],
-                    color: draw.color,
-                    uv: [1.0, 1.0],
-                    mix: draw.mix,
-                },
-                RawVertex {
-                    position: [x - width * 0.5, y + height * 0.5],
-                    color: draw.color,
-                    uv: [0.0, 1.0],
-                    mix: draw.mix,
-                },
-            ],
-            false,
-        ),
+    });
+    draw.raw_texture_quad(binding, vertices, false);
+}
+// Arc Lines.poly joins each pair of adjacent edges at the common radial
+// boundary; a polyline with flat segment ends leaves visible gaps at corners.
+fn marker_poly(
+    draw: &mut DrawList,
+    pos: Vec2,
+    sides: i32,
+    radius: f32,
+    start: f32,
+    end: f32,
+    stroke: f32,
+) {
+    let space = (end - start) / sides as f32;
+    let half_step = stroke / 2.0 / Mathf::cos_deg(space / 2.0);
+    let (inner, outer) = (radius - half_step, radius + half_step);
+    for i in 0..sides {
+        let angle = space * i as f32 + start;
+        let (c1, s1) = (Mathf::cos_deg(angle), Mathf::sin_deg(angle));
+        let (c2, s2) = (Mathf::cos_deg(angle + space), Mathf::sin_deg(angle + space));
+        draw.quad([
+            [pos.x + inner * c1, pos.y + inner * s1],
+            [pos.x + inner * c2, pos.y + inner * s2],
+            [pos.x + outer * c2, pos.y + outer * s2],
+            [pos.x + outer * c1, pos.y + outer * s1],
+        ]);
     }
 }
 
-fn marker_points(x: f32, y: f32, sides: i32, radius: f32, rotation: f32) -> Vec<[f32; 2]> {
-    let sides = sides.clamp(3, 300);
-    (0..sides)
-        .map(|index| {
-            let angle = rotation + 360.0 * index as f32 / sides as f32;
-            [
-                x + crate::arc::math::Mathf::cos_deg(angle) * radius,
-                y + crate::arc::math::Mathf::sin_deg(angle) * radius,
-            ]
-        })
-        .collect()
+fn marker_line(draw: &mut DrawList, value: &LineMarker, stroke: f32) {
+    let (x, y) = (value.pos.x, value.pos.y);
+    let (x2, y2) = (value.end_pos.x, value.end_pos.y);
+    let len = Mathf::len(x2 - x, y2 - y);
+    let dx = (x2 - x) / len * (stroke / 2.0);
+    let dy = (y2 - y) / len * (stroke / 2.0);
+    draw.textured_quad(
+        "white",
+        [
+            [x - dx - dy, y - dy + dx],
+            [x - dx + dy, y - dy - dx],
+            [x2 + dx + dy, y2 + dy - dx],
+            [x2 + dx - dy, y2 + dy + dx],
+        ],
+        [value.color1, value.color1, value.color2, value.color2],
+    );
 }
-
-fn marker_polyline(draw: &mut DrawList, points: Vec<[f32; 2]>, stroke: f32, color: Color) {
-    draw.stroke = stroke;
-    draw.color = color;
-    draw.push(Primitive::Polyline {
-        points,
-        stroke,
-        closed: true,
-    });
-}
-
-fn marker_arc(
-    draw: &mut DrawList,
-    marker: &ShapeMarker,
-    stroke: f32,
-    color: Color,
-    scale_factor: f32,
-    radius: f32,
-) {
-    let sides = marker.sides.max(3).min(200);
-    let (start, span) = if marker.start_angle < marker.end_angle {
-        (marker.start_angle, marker.end_angle - marker.start_angle)
-    } else {
-        (marker.end_angle, marker.start_angle - marker.end_angle)
-    };
-    let count = sides.max(1);
-    let points = (0..=count)
-        .map(|index| {
-            let angle = marker.rotation + start + span * index as f32 / count as f32;
-            [
-                marker.pos.x + crate::arc::math::Mathf::cos_deg(angle) * radius * scale_factor,
-                marker.pos.y + crate::arc::math::Mathf::sin_deg(angle) * radius * scale_factor,
-            ]
-        })
-        .collect::<Vec<_>>();
-    draw.stroke = stroke;
-    draw.color = color;
-    draw.push(Primitive::Polyline {
-        points,
-        stroke,
-        closed: span.abs() >= 359.999,
-    });
-}
-
 pub(crate) fn enabled(value: f64) -> bool {
     (value as f32).abs() > 0.000001
 }
@@ -1070,9 +960,8 @@ mod tests {
         marker.control(LMarkerControl::Uvi, 0.0, f64::NAN, 1.25);
 
         let mut draw = DrawList::new();
-        marker.draw_world_with_resolver(&mut draw, 1.0, 0.0, &mut |_| {
-            TextureBinding::Atlas("white".into())
-        });
+        let MarkerKind::Quad(quad) = &marker.kind else { unreachable!() };
+        quad.draw(&mut draw, TextureBinding::Atlas("white".into()));
         let Primitive::RawTextureQuad {
             vertices,
             map_region,

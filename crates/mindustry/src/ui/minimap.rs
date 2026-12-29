@@ -28,7 +28,7 @@ impl Minimap {
             UiInput::PointerDown if over => {self.down=Some(self.pointer);self.valid_tap=true;}
             UiInput::PointerMoved{..} if self.down.is_some() => {
                 let p=self.down.unwrap();
-                if (p[0]-self.pointer[0]).abs()>=11.0*scale || (p[1]-self.pointer[1]).abs()>=11.0*scale {self.valid_tap=false;}
+                if !over || (p[0]-self.pointer[0]).abs()>=11.0*scale || (p[1]-self.pointer[1]).abs()>=11.0*scale {self.valid_tap=false;}
                 if mobile {let max=world[0].min(world[1]) as f32/32.0;return(true,Some(MinimapAction::SetZoom(1.0+(self.pointer[1]-b.y)/b.height*(max-1.0))));}
             }
             UiInput::PointerUp if self.down.is_some() => {
@@ -47,7 +47,8 @@ impl Minimap {
                     }
                 }
             }
-            UiInput::Scroll{amount} if over => return(true,Some(MinimapAction::ZoomBy(amount))),
+            // SdlInput sends the negative wheel delta to Scene.scrolled.
+            UiInput::Scroll{amount} if over => return(true,Some(MinimapAction::ZoomBy(-amount))),
             _ => {},
         }
         (matches!(event,UiInput::PointerMoved{..}|UiInput::PointerDown|UiInput::PointerUp|UiInput::PointerRightDown|UiInput::PointerRightUp|UiInput::Scroll{..})&&(over||self.down.is_some()),None)

@@ -9,13 +9,16 @@ use mindustry::{
     EntityId,
     arc::graphics::Color,
     core::World,
+    ctype::{ContentKey, ContentType},
+    entities::UnitWorld,
     graphics::{
         Layer,
-        draw::{BlendMode, DrawList, FontKind, RegionSource},
+        draw::{BlendMode, DrawList, FontKind, RegionSource, TextureRegion},
     },
     world::blocks::logic::{
         logic_display::{DisplayImage, DisplayRenderOp, LogicDisplayBuffer},
         runtime::{LogicDefinition, LogicState},
+        tileable_logic_display::{TileableDraw, TileableLogicDisplayBuild},
     },
 };
 use std::{
@@ -47,6 +50,8 @@ struct DisplayBuffer {
 pub(super) struct LogicGpu {
     buffers: HashMap<BufferKey, DisplayBuffer>,
     buffer_owners: HashMap<BufferKey, LogicDisplayBuffer>,
+    deferred_buffers: HashSet<BufferKey>,
+    external_icons: HashMap<ContentKey, TextureRegion>,
     canvases: HashSet<EntityId>,
     frame_id: i64,
     payload_requests: Vec<payload::PayloadLogicDraw>,
@@ -54,6 +59,54 @@ pub(super) struct LogicGpu {
     payload_canvases: HashSet<EntityId>,
 }
 impl LogicGpu {
+    fn tileable_draw(
+        &self,
+        root: &mut TileableLogicDisplayBuild,
+        draw_displays: bool,
+        rectangular: bool,
+    ) -> (Option<LogicDisplayBuffer>, TileableDraw) {
+        let Some(buffer) = root.buffer.clone().filter(|_| draw_displays) else {
+            return (None, TileableDraw::Tile);
+        };
+        let draw = if self.deferred_buffers.contains(&BufferKey(buffer.id)) {
+            TileableDraw::DeferredTile
+        } else if !rectangular {
+            TileableDraw::Tile
+        } else if root.claim_frame(self.frame_id) {
+            TileableDraw::Full
+        } else {
+            TileableDraw::AlreadyDrawn
+        };
+        (Some(buffer), draw)
+    }
+
+    fn display_icon<'a>(
+        &'a self,
+        world: &'a World,
+        units: &'a UnitWorld,
+        kind: u8,
+        id: i32,
+    ) -> Option<&'a TextureRegion> {
+        let key = ContentKey {
+            content_type: ContentType::from_ordinal(kind)?,
+            id: id as i16,
+        };
+        let index = id as usize;
+        match key.content_type {
+            ContentType::Item => world.items.get(index)?.unlockable.full_icon.as_ref(),
+            ContentType::Liquid => world.liquids.get(index)?.unlockable.full_icon.as_ref(),
+            ContentType::Block => world.blocks.get(index)?.content.full_icon.as_ref(),
+            ContentType::Status => units
+                .status_effects
+                .get(index)?
+                .unlockable
+                .full_icon
+                .as_ref(),
+            ContentType::Unit => units.unit_types.get(&key.id)?.unlockable.full_icon.as_ref(),
+            _ => self.external_icons.get(&key),
+        }
+    }
+
     pub(super) fn dispose(&self, gl: &glow::Context) {
         for owner in self.buffer_owners.values() {
             owner.dispose();
@@ -76,17 +129,20 @@ impl Renderer {
         world: &mut World,
         units: &mut mindustry::entities::UnitWorld,
     ) -> Result<(), Box<dyn Error>> {
+        // One sorted world draw has completed before the next begins, even
+        // when a screenshot and the viewport share a graphics frame ID.
+        self.logic_gpu.deferred_buffers.clear();
         let mut ids = Vec::new();
         let mut add_marker = |marker: &mindustry::game::objective_markers::ObjectiveMarker| {
-            let Some(mindustry::game::objective_markers::TextureReference::Building(position)) =
+            let Some(mindustry::game::objective_markers::TextureReference::Building(reference)) =
                 marker.texture()
             else {
                 return;
             };
-            let Some(building) = world.build_at(*position) else {
+            let Some(building) = world.buildings.get(&reference.id()) else {
                 return;
             };
-            if building.added {
+            if building.added && building.reference == *reference {
                 ids.push(building.id);
             }
         };
@@ -275,6 +331,7 @@ impl Renderer {
     fn render_display_operations(
         &mut self,
         world: &World,
+        units: &UnitWorld,
         key: BufferKey,
         operations: Vec<DisplayRenderOp>,
         image_keys: &HashMap<i32, BufferKey>,
@@ -307,7 +364,7 @@ impl Renderer {
                     color,
                     transform,
                 } => {
-                    let name = match source {
+                    let image = match source {
                         DisplayImage::Display(index) => {
                             let source = image_keys.get(&index).copied();
                             source
@@ -315,35 +372,21 @@ impl Renderer {
                                     *source_key != key
                                         && self.logic_gpu.buffers.contains_key(source_key)
                                 })
-                                .map(BufferKey::region_name)
+                                .map(|key| RegionSource::region(self, &key.region_name()))
                         }
                         DisplayImage::Content { kind, id } => {
-                            mindustry::ctype::ContentType::from_ordinal(kind).and_then(|kind| {
-                                world.processors.registry.name(kind, id as i16).map(|name| {
-                                    let type_name = kind.name();
-                                    [
-                                        format!("{type_name}-{name}-full"),
-                                        format!("{name}-full"),
-                                        format!("{type_name}-{name}"),
-                                        name.into(),
-                                    ]
-                                    .into_iter()
-                                    .find(|name| self.has_region(name))
-                                    .unwrap_or_else(|| "error".into())
-                                })
-                            })
+                            self.logic_gpu.display_icon(world, units, kind, id).cloned()
                         }
                     };
-                    if let Some(name) = name {
-                        let metadata = RegionSource::region(self, &name);
+                    if let Some(image) = image {
                         let mut list = DrawList::new();
                         list.color = color;
                         list.sprite(
-                            name,
+                            image.name,
                             position[0],
                             position[1],
                             size,
-                            size * metadata.height / metadata.width,
+                            size / (image.width / image.height),
                             rotation,
                         );
                         apply_outer(&mut list, transform.as_ref());
@@ -356,7 +399,9 @@ impl Renderer {
                     color,
                     transform,
                 } => {
-                    if let Some(ch) = char::from_u32(character as u32) {
+                    if let Some(ch) = char::from_u32(character as u32)
+                        .filter(|&ch| self.fonts.has_glyph(FontKind::Logic, ch))
+                    {
                         let glyph = self.glyph(FontKind::Logic, ch, 16.0)?;
                         if let Some(texture) = glyph.texture {
                             self.set_transform(transform.as_ref());
@@ -395,7 +440,7 @@ impl Renderer {
         for &id in requests {
             draw.z = Layer::BLOCK;
             draw.reset();
-            let (root_buffer, draw_full) =
+            let (root_buffer, display_draw) =
                 if let LogicState::TileableDisplay(state) = &world.processors.states[&id] {
                     let root = state.display.root.clone();
                     let rectangular = state.rectangular;
@@ -403,15 +448,11 @@ impl Renderer {
                         let LogicState::TileableDisplay(root) = state else {
                             unreachable!("Tileable display root owns TileableLogicDisplayBuild");
                         };
-                        let buffer = root.buffer.clone();
-                        let draw_full = draw_displays
-                            && rectangular
-                            && buffer.is_some()
-                            && root.claim_frame(self.logic_gpu.frame_id);
-                        (buffer, draw_full)
+                        self.logic_gpu
+                            .tileable_draw(root, draw_displays, rectangular)
                     })
                 } else {
-                    (None, false)
+                    (None, TileableDraw::Tile)
                 };
             let building = &world.buildings[&id];
             let block = world.resolve_block(&building.block);
@@ -424,7 +465,6 @@ impl Renderer {
                             .unwrap();
                         let key = BufferKey(root.buffer.as_ref().unwrap().id);
                         let buffer = self.logic_gpu.buffers[&key];
-                        draw.z = Layer::BLOCK_OVER;
                         draw.blend = BlendMode::Disabled;
                         draw.sprite(
                             key.region_name(),
@@ -457,7 +497,7 @@ impl Renderer {
                         building,
                         block,
                         root_buffer,
-                        draw_full,
+                        display_draw,
                         draw_displays,
                         self,
                         draw,

@@ -94,6 +94,13 @@ enum Screen {
     Delete(usize),
 }
 
+struct ParentDialog {
+    screen: Screen,
+    scroll: f32,
+    label_scroll: f32,
+    focus: Option<Field>,
+}
+
 #[derive(Clone, PartialEq)]
 enum Hit {
     Back,
@@ -313,7 +320,7 @@ pub struct SchematicsDialog {
     pub tags: SchematicTags,
     ui: SchematicUi,
     screen: Screen,
-    history: Vec<Screen>,
+    history: Vec<ParentDialog>,
     search: String,
     selected_tags: Vec<String>,
     focus: Option<Field>,
@@ -351,6 +358,13 @@ impl Default for SchematicsDialog {
 }
 
 impl SchematicsDialog {
+    pub(crate) fn dialog_depth(&self) -> usize {
+        if !self.shown {
+            return 0;
+        }
+        self.history.len() + usize::from(!matches!(self.screen, Screen::Delete(_)))
+    }
+
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.ui.width = width;
         self.ui.height = height;
@@ -393,9 +407,16 @@ impl SchematicsDialog {
     }
     pub fn show_info(&mut self, index: usize) {
         if !self.shown {
-            self.show();
+            // InputHandler.showSchematicSave opens the information dialog
+            // directly over the game; there is no hidden library below it.
+            self.shown = true;
+            self.history.clear();
+            self.screen = Screen::Info(index);
+            self.scroll = 0.0;
+            self.label_scroll = 0.0;
+        } else {
+            self.push(Screen::Info(index));
         }
-        self.push(Screen::Info(index));
     }
     pub fn show_import(&mut self) {
         if !self.shown {
@@ -420,25 +441,24 @@ impl SchematicsDialog {
         });
         self.focus = Some(Field::Name);
     }
-    pub fn imported(&mut self, index: usize) {
-        self.shown = true;
-        self.screen = Screen::Info(index);
-        self.history = vec![Screen::Library];
-        self.scroll = 0.0;
-        self.focus = None;
-        self.tags.hide();
+    pub fn import_files_selected(&mut self) {
+        if matches!(self.screen, Screen::Import) {
+            drop(self.back());
+        }
+    }
+    pub fn metadata_saved(&mut self, index: usize) {
+        // Schematics.saveChanges re-sorts the library before the nested
+        // editor closes. Keep the parent bound to the same Schematic.
+        if let Some(ParentDialog { screen: Screen::Info(parent), .. }) = self.history.last_mut() {
+            *parent = index;
+        }
+        drop(self.back());
     }
     /// Call only after the platform command completed, including its disk write.
     pub fn command_succeeded(&mut self, command: &SchematicCommand) {
         match command {
             SchematicCommand::Use(_) => self.hide(),
-            SchematicCommand::SaveMetadata { .. } | SchematicCommand::Delete(_) => {
-                // saveChanges re-sorts the canonical library, invalidating old indices.
-                self.screen = Screen::Library;
-                self.history.clear();
-                self.focus = Some(Field::Search);
-                self.scroll = 0.0;
-            }
+            SchematicCommand::Delete(_) => drop(self.back()),
             SchematicCommand::SetLabel { .. } => self.tags.hide(),
             SchematicCommand::Tags(command) => {
                 if let SchematicTagCommand::Rename { from, to } = command {
@@ -453,9 +473,7 @@ impl SchematicsDialog {
                 }
                 self.tags.command_succeeded(command);
             }
-            SchematicCommand::ExportClipboard(_)
-            | SchematicCommand::ExportFile(_)
-            | SchematicCommand::OpenWorkshop
+            SchematicCommand::OpenWorkshop
             | SchematicCommand::Publish(_) => {
                 drop(self.back());
             }
@@ -479,19 +497,23 @@ impl SchematicsDialog {
             .collect()
     }
     fn push(&mut self, screen: Screen) {
-        self.history
-            .push(std::mem::replace(&mut self.screen, screen));
+        self.history.push(ParentDialog {
+            screen: std::mem::replace(&mut self.screen, screen),
+            scroll: self.scroll,
+            label_scroll: self.label_scroll,
+            focus: self.focus,
+        });
         self.scroll = 0.0;
         self.label_scroll = 0.0;
         self.pressed = None;
         self.focus = None;
     }
     fn back(&mut self) -> Option<SchematicCommand> {
-        if let Some(screen) = self.history.pop() {
-            self.screen = screen;
-            self.scroll = 0.0;
-            self.label_scroll = 0.0;
-            self.focus = None;
+        if let Some(parent) = self.history.pop() {
+            self.screen = parent.screen;
+            self.scroll = parent.scroll;
+            self.label_scroll = parent.label_scroll;
+            self.focus = parent.focus;
             None
         } else {
             self.hide();
@@ -1143,13 +1165,16 @@ impl SchematicsDialog {
                             });
                         }
                         Some(Hit::ImportClipboard) => {
+                            drop(self.back());
                             return Some(SchematicCommand::ImportClipboard);
                         }
                         Some(Hit::ImportFiles) => return Some(SchematicCommand::ImportFiles),
                         Some(Hit::ExportClipboard(index)) => {
+                            drop(self.back());
                             return Some(SchematicCommand::ExportClipboard(index));
                         }
                         Some(Hit::ExportFile(index)) => {
+                            drop(self.back());
                             return Some(SchematicCommand::ExportFile(index));
                         }
                         Some(Hit::ViewListing(index)) => {

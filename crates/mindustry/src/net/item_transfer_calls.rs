@@ -152,6 +152,21 @@ pub fn take_items(
     unit: &mut Unit,
 ) -> io::Result<()> {
     let reference = unit.unit_ref();
+    take_items_ref(world, units, frame, building, item, amount, &reference, Some(unit))
+}
+
+/// Player-controlled BlockUnits are owned by their building, not Groups.unit.
+/// Only a caller already updating a detached unit supplies its borrowed body.
+pub(crate) fn take_items_ref(
+    world: &mut World,
+    units: &mut UnitWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
+    building: &BuildingRef,
+    item: ContentId,
+    amount: i32,
+    reference: &UnitRef,
+    mut detached: Option<&mut Unit>,
+) -> io::Result<()> {
     if frame.services.net.invokes_locally(RpcId::TakeItems) {
         take_body(
             world,
@@ -160,26 +175,28 @@ pub fn take_items(
             Some(building),
             Some(item),
             amount,
-            Some(&reference),
-            Some(&mut *unit),
+            Some(reference),
+            detached.as_deref_mut(),
         );
     }
     if frame.services.net.transmits(RpcId::TakeItems) {
         let packet = RpcPacket::new(RpcId::TakeItems, |output| {
             output.write_i32(
                 world
-                    .resolve_building_ref_with_detached(units, building, &[], &[&*unit], &[])
+                    .resolve_building_ref_with_detached(
+                        units, building, &[], detached.as_deref().as_slice(), &[],
+                    )
                     .tile,
             )?;
             output.write_i16(item)?;
             output.write_i32(amount)?;
             player_serialization::write_unit_reference_with_detached(
                 output,
-                Some(&reference),
+                Some(reference),
                 world,
                 units,
                 frame.services.player_units,
-                Some(&*unit),
+                detached.as_deref(),
             )
         })?;
         frame.services.net.send_rpc(&packet)?;
@@ -200,30 +217,48 @@ pub fn transfer_item_to(
     building: &BuildingRef,
 ) -> io::Result<()> {
     let reference = unit.unit_ref();
+    transfer_item_to_ref(
+        world, units, combat, frame, &reference, item, amount, x, y, building, Some(unit),
+    )
+}
+
+pub(crate) fn transfer_item_to_ref(
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
+    reference: &UnitRef,
+    item: ContentId,
+    amount: i32,
+    x: f32,
+    y: f32,
+    building: &BuildingRef,
+    mut detached: Option<&mut Unit>,
+) -> io::Result<()> {
     if frame.services.net.invokes_locally(RpcId::TransferItemTo) {
         transfer_body(
             world,
             units,
             combat,
             frame,
-            Some(&reference),
+            Some(reference),
             Some(item),
             amount,
             x,
             y,
             Some(building),
-            Some(&mut *unit),
+            detached.as_deref_mut(),
         )?;
     }
     if frame.services.net.transmits(RpcId::TransferItemTo) {
         let packet = RpcPacket::new(RpcId::TransferItemTo, |output| {
             player_serialization::write_unit_reference_with_detached(
                 output,
-                Some(&reference),
+                Some(reference),
                 world,
                 units,
                 frame.services.player_units,
-                Some(&*unit),
+                detached.as_deref(),
             )?;
             output.write_i16(item)?;
             output.write_i32(amount)?;
@@ -231,7 +266,9 @@ pub fn transfer_item_to(
             output.write_f32(y)?;
             output.write_i32(
                 world
-                    .resolve_building_ref_with_detached(units, building, &[], &[&*unit], &[])
+                    .resolve_building_ref_with_detached(
+                        units, building, &[], detached.as_deref().as_slice(), &[],
+                    )
                     .tile,
             )
         })?;

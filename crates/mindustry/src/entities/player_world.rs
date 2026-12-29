@@ -79,10 +79,10 @@ impl PlayerGroup {
     fn remove(&self, handle: &EntityHandle) {
         self.group.remove(&SyncEntity::Player(handle.clone()));
     }
-    fn begin_update(&self) {
+    pub(crate) fn begin_update(&self) {
         self.group.begin_update();
     }
-    fn next_update(&self) -> Option<EntityHandle> {
+    pub(crate) fn next_update(&self) -> Option<EntityHandle> {
         self.group.next_update().map(|entity| match entity {
             SyncEntity::Player(handle) => handle,
             _ => unreachable!(),

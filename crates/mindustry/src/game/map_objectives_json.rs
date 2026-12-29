@@ -1,10 +1,14 @@
 // Source: core/src/mindustry/game/MapObjectives.java
 // Source: core/src/mindustry/io/JsonIO.java
-use super::{MapObjective, MapObjectiveKind, MapObjectives, ObjectiveMarker, ObjectiveRef};
+use super::{
+    MapObjective, MapObjectiveKind, MapObjectives, ObjectiveMarker, ObjectiveRef,
+    json_fields::{read, read_block, read_unlockable},
+};
 use crate::{
     ContentId,
     content::ContentRegistry,
     ctype::{ContentKey, ContentRef, ContentType, ContentValue},
+    io::json_value::{as_int, as_string, field, float_json},
     world::BlockStore,
 };
 use serde_json::{Map, Value};
@@ -48,17 +52,15 @@ impl MapObjectives {
         let mut all = Vec::with_capacity(array.len());
         for value in array {
             let object = value.as_object().ok_or("MapObjective must be an object")?;
-            let class = object
-                .get("class")
+            let class = field(object, "class")
                 .and_then(Value::as_str)
                 .ok_or("MapObjective.class is required")?;
             if class.chars().next().is_some_and(char::is_lowercase) {
                 return Ok(Self::default());
             }
             let mut objective = objective_from_json(object, class, registry)?;
-            if let Some(value) = object.get("editorPos") {
-                let packed: i32 =
-                    serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+            if let Some(value) = field(object, "editorPos") {
+                let packed = as_int(value, "editorPos")?;
                 objective.editor_x = (packed >> 16) as i16 as i32;
                 objective.editor_y = packed as i16 as i32;
             }
@@ -66,12 +68,16 @@ impl MapObjectives {
         }
         let length = all.len();
         for (index, value) in array.iter().enumerate() {
-            let parents: Vec<i32> = read(value.as_object().unwrap(), "parents", Vec::new())?;
-            all[index].borrow_mut().parents = parents
-                .into_iter()
-                .filter(|&parent| parent >= 0 && (parent as usize) < length)
-                .map(|parent| all[parent as usize].clone())
-                .collect();
+            let Some(parents) = field(value.as_object().unwrap(), "parents") else {
+                continue;
+            };
+            let mut objective = all[index].borrow_mut();
+            for parent in parents.as_array().ok_or("MapObjective.parents must be an array")? {
+                let parent = as_int(parent, "parents")?;
+                if parent >= 0 && (parent as usize) < length {
+                    objective.parents.push(all[parent as usize].clone());
+                }
+            }
         }
         Ok(Self::from_refs(all))
     }
@@ -95,8 +101,7 @@ impl MapObjective {
             return Ok(None);
         }
         let object = value.as_object().ok_or("MapObjective must be an object")?;
-        let class = object
-            .get("class")
+        let class = field(object, "class")
             .and_then(Value::as_str)
             .ok_or("MapObjective.class is required")?;
         // registerObjective registers both camelized and raw class tags. Only
@@ -193,8 +198,8 @@ fn objective_to_json(
                 "text".into(),
                 serde_json::to_value(text).map_err(|e| e.to_string())?,
             );
-            object.insert("duration".into(), (*duration).into());
-            object.insert("countup".into(), (*countup).into());
+            object.insert("duration".into(), float_json(*duration));
+            object.insert("countup".into(), float_json(*countup));
         }
         MapObjectiveKind::DestroyBlock { x, y, team, block } => {
             object.insert("pos".into(), serde_json::json!({"x": x, "y": y}));
@@ -240,11 +245,12 @@ fn objective_from_json(
         "Research" | "Produce" => {
             let content = object
                 .get("content")
-                .and_then(Value::as_str)
-                .and_then(|name| registry.by_name_value(name))
+                .map(|value| read_unlockable(registry, value))
+                .transpose()?
+                .flatten()
                 .unwrap_or(ContentValue::Other(ContentKey {
                     content_type: ContentType::Item,
-                    id: 0,
+                    id: crate::content::Items::COPPER,
                 }));
             if class == "Research" {
                 Research { content }
@@ -290,7 +296,7 @@ fn objective_from_json(
             DestroyBlock {
                 x,
                 y,
-                team: read::<i32>(object, "team", 2)? as u8,
+                team: read(object, "team", 2)?,
                 block: block_content(object, "block", "router", registry)?,
             }
         }
@@ -306,7 +312,7 @@ fn objective_from_json(
             };
             DestroyBlocks {
                 positions,
-                team: read::<i32>(object, "team", 2)? as u8,
+                team: read(object, "team", 2)?,
                 block: block_content(object, "block", "router", registry)?,
             }
         }
@@ -335,16 +341,6 @@ fn objective_from_json(
     }
     Ok(objective)
 }
-fn read<T: serde::de::DeserializeOwned>(
-    object: &Map<String, Value>,
-    key: &str,
-    default: T,
-) -> Result<T, String> {
-    match object.get(key) {
-        Some(value) => serde_json::from_value(value.clone()).map_err(|e| e.to_string()),
-        None => Ok(default),
-    }
-}
 fn point(value: &Value) -> Result<(i32, i32), String> {
     let object = value.as_object().ok_or("Point2 must be an object")?;
     Ok((read(object, "x", 0)?, read(object, "y", 0)?))
@@ -370,8 +366,16 @@ fn block_content(
     default: &str,
     registry: &ContentRegistry,
 ) -> Result<ContentRef, String> {
-    content(object, key, ContentType::Block, default, registry)
-        .map(|id| registry.block_reference(id))
+    match object.get(key) {
+        Some(value) => {
+            let name = as_string(value, key)?;
+            Ok(read_block(registry, name.as_deref().unwrap_or("")))
+        }
+        None => registry
+            .id(ContentType::Block, default)
+            .map(|id| registry.block_reference(id))
+            .ok_or_else(|| format!("Required default block {default} is missing")),
+    }
 }
 fn content(
     object: &Map<String, Value>,
@@ -380,9 +384,12 @@ fn content(
     default: &str,
     registry: &ContentRegistry,
 ) -> Result<ContentId, String> {
-    object
+    let name = object
         .get(key)
-        .and_then(Value::as_str)
+        .map(|value| as_string(value, key))
+        .transpose()?
+        .flatten();
+    name.as_deref()
         .and_then(|name| registry.id(kind, name))
         .or_else(|| registry.id(kind, default))
         .ok_or_else(|| format!("Required default {kind} {default} is missing"))

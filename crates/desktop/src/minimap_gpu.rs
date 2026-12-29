@@ -80,7 +80,7 @@ impl Renderer {
             &mindustry::game::objective_markers::ObjectiveMarker,
             i32,
             &mut DrawList,
-            &dyn mindustry::graphics::draw::RegionSource,
+            &super::MarkerAssets<'_>,
         ),
     ) -> MinimapFrame {
         let regions = super::RuntimeRegionView {
@@ -90,6 +90,11 @@ impl Renderer {
             error_region: &self.error_region,
         };
         let fonts = &self.fonts;
+        let marker_assets = super::MarkerAssets {
+            regions: &regions,
+            fonts,
+            textures: &self.textures,
+        };
         let minimap = &mut self.minimap;
         minimap.draw_entities(
             context,
@@ -108,7 +113,7 @@ impl Renderer {
                     fonts.layout_height(FontKind::Outline, size, lines.len()),
                 ]
             },
-            |marker, layer, draw| draw_marker(marker, layer, draw, &regions),
+            |marker, layer, draw| draw_marker(marker, layer, draw, &marker_assets),
         )
     }
 

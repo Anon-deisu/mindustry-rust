@@ -127,7 +127,7 @@ impl super::Application {
     }
     fn report_editor_patch(&mut self, report: PatchReport) {
         for warning in &report.warnings {
-            eprintln!("[MapAssets] {warning}");
+            crate::native_log::warn!("[MapAssets] {warning}");
         }
         if !report.unimplemented.is_empty() {
             self.ui.show_error_message(report.unimplemented.join("\n"));

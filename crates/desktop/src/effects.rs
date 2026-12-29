@@ -121,7 +121,6 @@ pub struct VisualEffects {
 impl VisualEffects {
     pub fn new(logic: &mut Logic) -> Self {
         Fx::load(&mut logic.effects);
-        mindustry::world::blocks::power::VariableReactor::register_effect(&mut logic.effects);
         logic.world.processors.globals.logic_fx = logic.effects.logic_fx.clone();
         UnitTypes::load_effects(&mut logic.effects);
         Blocks::load_effects(&mut logic.effects, &logic.world.liquids);
@@ -407,7 +406,6 @@ impl VisualEffects {
                     intensity,
                     duration,
                 } => self.shake.borrow_mut().add(intensity, duration),
-                other => logic.combat.events.push(other),
             }
         }
         for event in std::mem::take(&mut logic.units.weapon_events) {
@@ -514,6 +512,9 @@ impl VisualEffects {
                     volume,
                 } => {
                     play(audio, &name, x, y, pitch, volume);
+                }
+                TurretEvent::Ambient { name, x, y, volume } => {
+                    add_loop(audio, sound, &name, x, y, volume);
                 }
                 TurretEvent::Loop {
                     building,

@@ -262,7 +262,7 @@ mod tests {
         }
         let mut index = crate::ai::BlockIndexer::default();
         index.bind_team_indices(std::array::from_fn(|_| Default::default()));
-        index.world_loaded(&world);
+        index.world_loaded(&world, &[]);
         world.block_indexer = index;
         let reconnect = |world: &World| {
             let pos = world.raw_tile(6, 6).pos();

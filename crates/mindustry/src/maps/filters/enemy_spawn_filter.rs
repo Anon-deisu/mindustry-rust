@@ -26,7 +26,7 @@ impl EnemySpawnFilter {
         spawn: &ContentRef,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) {
+    ) -> std::io::Result<()> {
         let mut spawns: Vec<_> = world
             .tiles
             .iter()
@@ -46,7 +46,8 @@ impl EnemySpawnFilter {
                 .getn((position >> 16) as i16 as i32, position as i16 as i32)
                 .object_ref();
             let air = world.block_ref(Blocks::AIR);
-            world.set_overlay_on_tile_with_context(&tile, air, access, frame);
+            world.set_overlay_on_tile_with_context(&tile, air, access, frame)?;
         }
+        Ok(())
     }
 }

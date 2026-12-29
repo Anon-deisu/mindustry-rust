@@ -3,15 +3,16 @@ use super::{OverlayFloor, plan_render::tint};
 use crate::{
     arc::graphics::Color,
     graphics::draw::{DrawList, RegionSource},
+    io::type_io::Object,
     world::{Tile, draw::sprite},
 };
 use crate::{ctype::ContentRef, world::Block};
+use std::rc::Rc;
 
 #[derive(Debug)]
 pub struct CharacterOverlay {
     pub overlay: OverlayFloor,
     pub color: Color,
-    pub last_config: Option<i32>,
 }
 impl CharacterOverlay {
     pub const CHARS: &'static str =
@@ -27,7 +28,6 @@ impl CharacterOverlay {
         Self {
             overlay,
             color: Color::WHITE,
-            last_config: None,
         }
     }
     pub fn character(data: i8) -> u8 {
@@ -56,20 +56,21 @@ impl CharacterOverlay {
         value.encode_utf16().count() == 1
             && value.chars().next().and_then(Self::char_index).is_some()
     }
-    pub fn editor_input(&mut self, value: &str) {
+    pub fn editor_input(block: &mut Block, value: &str) {
         if value.encode_utf16().count() == 1 {
-            self.last_config = Some(Self::char_to_data(value.chars().next().unwrap()) as i32);
+            let index = Self::char_to_data(value.chars().next().unwrap());
+            block.last_config = Some(Rc::new(Object::Integer(index as i32)));
         }
     }
-    pub fn editor_value(&self) -> char {
-        Self::CHARS.as_bytes()[Self::character(self.last_config.unwrap_or(0) as i8) as usize]
-            as char
+    pub fn editor_value(data: i32) -> char {
+        Self::CHARS.as_bytes()[Self::character(data as i8) as usize] as char
     }
     pub fn get_config(&self, tile: &Tile) -> i32 {
         tile.overlay_data as i32
     }
-    pub fn editor_picked(&mut self, tile: &Tile) {
-        self.last_config = Some(Self::character(tile.overlay_data) as i32);
+    pub fn editor_picked(&self, block: &mut Block, tile: &Tile) {
+        let index = Self::character(tile.overlay_data);
+        block.last_config = Some(Rc::new(Object::Integer(index as i32)));
     }
     pub fn place_ended(&self, tile: &mut Tile, rotation: i32, config: Option<i32>) {
         tile.overlay_data = Self::encode(config.unwrap_or(0) as i8, rotation as i8);

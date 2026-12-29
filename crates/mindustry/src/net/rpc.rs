@@ -1,12 +1,32 @@
 // Source: annotations/src/main/java/mindustry/annotations/remote/CallGenerator.java
 // Source: core/src/mindustry/net/Packet.java
+// Source: core/src/mindustry/io/TypeIO.java:readEntity
 //! Generated packets defer argument resolution until delivery, just like DATA/handled().
 use super::{
     arc_net_provider::Frame,
     rpc_schema::{RpcId, RpcSchema},
 };
-use crate::io::data::{Reads, Writes};
+use crate::{
+    core::World,
+    entities::{entity_pool::EntityHandle, sync_group::SyncEntity},
+    io::data::{Reads, Writes},
+};
 use std::io;
+
+/// CallGenerator casts TypeIO.readEntity's current Groups.sync entry to Player.
+pub fn read_player_handle(
+    input: &mut Reads<&[u8]>,
+    world: &World,
+) -> io::Result<Option<EntityHandle>> {
+    match world.sync_entities.get_by_id(input.read_i32()?) {
+        Some(SyncEntity::Player(player)) => Ok(Some(player)),
+        None => Ok(None),
+        Some(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Groups.sync entity is not a Player",
+        )),
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct RpcPacket {

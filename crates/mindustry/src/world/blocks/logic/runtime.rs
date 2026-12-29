@@ -76,6 +76,9 @@ pub struct LogicRuntime {
     pub delta: f32,
     pub unit_cache: HashMap<(crate::TeamId, ContentId), Vec<crate::entities::unit_ref::UnitRef>>,
     pub unit_timeouts: HashMap<EntityId, f32>,
+    /// During the unit and payload passes this slot owns Logic.weather. A
+    /// carried world processor reads and mutates that same weather group.
+    pub(crate) payload_weather: crate::entities::WeatherWorld,
     pub displays: Vec<EntityId>,
     /// Client presentation state written by privileged cutscene instructions.
     pub cutscene: LogicCutsceneState,
@@ -151,6 +154,7 @@ impl Default for LogicRuntime {
             delta: 1.0,
             unit_cache: HashMap::new(),
             unit_timeouts: HashMap::new(),
+            payload_weather: Default::default(),
             displays: Vec::new(),
             cutscene: LogicCutsceneState::default(),
             music_requests: Vec::new(),
@@ -422,12 +426,12 @@ impl LogicRuntime {
             return;
         }
         let target = target.unwrap();
-        let (target_reference, target_x, target_y, target_block, base_tile) = (
+        let (target_reference, target_x, target_y, target_block, base_reference) = (
             target.object_ref(),
             target.tile_x(),
             target.tile_y(),
             target.block.clone(),
-            base.tile,
+            base.object_ref(),
         );
         let auto_reset = world.resolve_block(&target_block).auto_reset_enabled;
         let LogicState::Processor(processor) = self.states.get_mut(&id).unwrap() else {
@@ -448,7 +452,7 @@ impl LogicRuntime {
                 .buildings
                 .get_mut(&target_reference.current_id())
                 .unwrap();
-            if auto_reset && target.last_disabler == Some(base_tile) {
+            if auto_reset && target.last_disabler.as_ref() == Some(&base_reference) {
                 target.enabled = true;
             }
         } else {
@@ -685,67 +689,10 @@ impl LogicRuntime {
         let LogicState::Processor(mut processor) = self.states.remove(&id).unwrap() else {
             unreachable!()
         };
-        let base = &world.buildings[&id];
-        let building_reference = base.object_ref();
-        let definition = self.definitions[&base.block.object_id()].clone();
-        let (current, max_instruction_scale) = {
-            let definition = definition.borrow();
-            let LogicDefinition::Processor(definition) = &*definition else {
-                unreachable!()
-            };
-            processor.refresh_links(definition, base, world, units, &frame.state.rules);
-            (
-                ProcessorView::from_processor(
-                    building_reference.clone(),
-                    &processor,
-                    definition,
-                    world.resolve_block(&base.block).privileged,
-                ),
-                definition.max_instruction_scale,
-            )
-        };
-        processor.executor.team = base.team;
-        let enabled = base.enabled;
-        let globals = self.globals.clone();
-        let disable_world_processors = frame.state.rules.disable_world_processors;
-        let mut host = WorldLogicHost {
-            world,
-            units,
-            combat,
-            frame,
-            runtime: self,
-            globals: &globals,
-            current: Some(current),
-            weather,
-        };
-        // Definition and Building borrows end before running any instruction.
-        // The post-instruction edelta reads the same original Building object.
-        let result = (|| {
-            if !(disable_world_processors && processor.executor.privileged)
-                && enabled
-                && processor.executor.initialized()
-            {
-                processor.accumulator = processor
-                    .accumulator
-                    .min((max_instruction_scale * processor.ipt) as f32);
-                while processor.accumulator >= 1.0 {
-                    processor.executor.run_once(&mut host, delta)?;
-                    if let Some(rate) = processor.executor.rate_change.take() {
-                        processor.ipt = rate;
-                    }
-                    if processor.executor.yield_now {
-                        processor.executor.yield_now = false;
-                        break;
-                    }
-                    processor.accumulator -= 1.0;
-                }
-                let base = host
-                    .world
-                    .resolve_building_ref(host.units, &building_reference, None);
-                processor.accumulator += base.edelta(delta) * processor.ipt as f32;
-            }
-            Ok(())
-        })();
+        let building_reference = world.buildings[&id].object_ref();
+        let result = self.run_processor(
+            world, units, combat, weather, frame, &building_reference, &mut processor, delta,
+        );
         if world
             .buildings
             .get(&id)
@@ -760,6 +707,122 @@ impl LogicRuntime {
                 .logic = Some(Box::new(LogicState::Processor(processor)));
         }
         result
+    }
+
+    /// BuildPayload.update leases the original receiver in the reference
+    /// store. Only the processor state is moved out while executing its code.
+    pub fn update_processor_payload(
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        receiver: &BuildingRef,
+        delta: f32,
+    ) -> Result<(), LogicExecutionError> {
+        let mut state = world
+            .building_ref_parts_mut(units)
+            .find_payload(receiver, None, None)
+            .unwrap()
+            .logic
+            .take()
+            .unwrap();
+        let LogicState::Processor(processor) = &mut *state else {
+            unreachable!()
+        };
+        let mut runtime = std::mem::take(&mut world.processors);
+        let mut weather = std::mem::take(&mut runtime.payload_weather);
+        runtime.delta = delta;
+        let result = runtime.run_processor(
+            world, units, combat, &mut weather, frame, receiver, processor, delta,
+        );
+        runtime.payload_weather = weather;
+        world.processors = runtime;
+        world
+            .building_ref_parts_mut(units)
+            .find_payload(receiver, None, None)
+            .unwrap()
+            .logic = Some(state);
+        result
+    }
+
+    fn run_processor(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
+        weather: &mut crate::entities::WeatherWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        building_reference: &BuildingRef,
+        processor: &mut LogicBuild,
+        delta: f32,
+    ) -> Result<(), LogicExecutionError> {
+        let base = world.resolve_building_ref(units, building_reference, None);
+        let definition = self.definitions[&base.block.object_id()].clone();
+        let (current, max_instruction_scale) = {
+            let definition = definition.borrow();
+            let LogicDefinition::Processor(definition) = &*definition else {
+                unreachable!()
+            };
+            processor
+                .finish_read(
+                    definition,
+                    base,
+                    world,
+                    &frame.state.rules,
+                    &self.globals,
+                    &|kind, id| frame.services.registry.name(kind, id).map(|_| id),
+                    &|id| units.unit_ref(id),
+                )
+                .map_err(std::io::Error::other)?;
+            processor.executor.team = base.team;
+            processor.refresh_links(definition, base, world, units, &frame.state.rules);
+            (
+                ProcessorView::from_processor(
+                    building_reference.clone(),
+                    processor,
+                    definition,
+                    world.resolve_block(&base.block).privileged,
+                ),
+                definition.max_instruction_scale,
+            )
+        };
+        let enabled = base.enabled;
+        if (frame.state.rules.disable_world_processors && processor.executor.privileged)
+            || !enabled
+            || !processor.executor.initialized()
+        {
+            return Ok(());
+        }
+        let globals = self.globals.clone();
+        let mut host = WorldLogicHost {
+            world,
+            units,
+            combat,
+            frame,
+            runtime: self,
+            globals: &globals,
+            current: Some(current),
+            weather,
+        };
+        // Definition and Building borrows end before running any instruction.
+        // The post-instruction edelta reads the same original Building object.
+        processor.accumulator = processor
+            .accumulator
+            .min((max_instruction_scale * processor.ipt) as f32);
+        while processor.accumulator >= 1.0 {
+            processor.executor.run_once(&mut host, delta)?;
+            if let Some(rate) = processor.executor.rate_change.take() {
+                processor.ipt = rate;
+            }
+            if processor.executor.yield_now {
+                processor.executor.yield_now = false;
+                break;
+            }
+            processor.accumulator -= 1.0;
+        }
+        let base = host.world.resolve_building_ref(host.units, building_reference, None);
+        processor.accumulator += base.edelta(delta) * processor.ipt as f32;
+        Ok(())
     }
 }
 pub struct ProcessorView {
@@ -1020,11 +1083,7 @@ pub(crate) fn update_marker_text(
     }
 }
 
-pub(crate) fn marker_texture(
-    world: &World,
-    units: &UnitWorld,
-    object: Option<&LogicObject>,
-) -> TextureReference {
+pub(crate) fn marker_texture(object: Option<&LogicObject>) -> TextureReference {
     use crate::ctype::{ContentKey, ContentValue};
     match object {
         Some(LogicObject::String(value)) => {
@@ -1033,9 +1092,7 @@ pub(crate) fn marker_texture(
         Some(LogicObject::Block(reference)) => {
             TextureReference::Content(ContentValue::Block(reference.clone()))
         }
-        Some(LogicObject::Building(reference)) => {
-            TextureReference::Building(world.resolve_building_ref(units, reference, None).pos())
-        }
+        Some(LogicObject::Building(reference)) => TextureReference::Building(reference.clone()),
         Some(LogicObject::Content { kind, id }) => {
             TextureReference::Content(ContentValue::Other(ContentKey {
                 content_type: ContentType::ALL[*kind as usize],
@@ -1437,33 +1494,21 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             return Ok(());
         };
 
-        let owner_object = owner.borrow().obj().cloned();
-        let explicit_team = team.borrow().team();
-        let (owner_id, owner_unit, owner_building, owner_team) = match owner_object {
-            Some(LogicObject::Unit(reference)) => {
-                let unit = self.units.resolve_ref(self.world, &reference, None);
-                (Some(reference.id()), Some(reference), None, Some(unit.team))
-            }
-            Some(LogicObject::Building(reference)) => {
-                let building = self
-                    .world
-                    .resolve_building_ref(self.units, &reference, None);
-                (
-                    Some(reference.current_id()),
-                    None,
-                    Some(reference),
-                    Some(building.team),
-                )
-            }
-            Some(LogicObject::Bullet(reference)) => {
-                let bullet = self.combat.captured_bullet_ref(&reference);
-                (Some(reference.id()), None, None, Some(bullet.team))
-            }
-            _ => (None, None, None, None),
+        use crate::entities::bullet::BulletOwner;
+        let owner = match owner.borrow().obj().cloned() {
+            Some(LogicObject::Unit(reference)) => Some(BulletOwner::Unit(reference)),
+            Some(LogicObject::Building(reference)) => Some(BulletOwner::Building(reference)),
+            Some(LogicObject::Bullet(reference)) => Some(BulletOwner::Bullet(reference)),
+            _ => None,
         };
-        let spawn_team = explicit_team
-            .or(owner_team)
-            .unwrap_or(crate::game::team::DERELICT);
+        let spawn_team = team.borrow().team().unwrap_or_else(|| match &owner {
+            Some(BulletOwner::Unit(unit)) => self.units.resolve_ref(self.world, unit, None).team,
+            Some(BulletOwner::Building(build)) => {
+                self.world.resolve_building_ref(self.units, build, None).team
+            }
+            Some(BulletOwner::Bullet(handle)) => self.combat.captured_bullet_ref(handle).team,
+            None => crate::game::team::DERELICT,
+        });
         let x = x.borrow().numf_world();
         let y = y.borrow().numf_world();
         let aim =
@@ -1475,22 +1520,18 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             y,
             rotation.borrow().numf(),
         );
-        spawn.owner = owner_id;
-        spawn.owner_unit = owner_unit;
-        spawn.owner_building = owner_building;
+        spawn.set_owner(owner);
         spawn.damage = damage.borrow().numf();
         spawn.velocity_scale = velocity_scale.borrow().numf();
         spawn.lifetime_scale = lifetime_scale.borrow().numf();
         spawn.aim = aim;
-        let id = self.combat.create(
+        let bullet = self.combat.create(
             self.world,
             spawn,
             &mut crate::entities::UnitCombatAccess::new(self.units),
             self.frame,
         )?;
-        result
-            .borrow_mut()
-            .setobj(id.map(|id| LogicObject::Bullet(self.combat.bullet_ref(id).identity.clone())));
+        result.borrow_mut().setobj(bullet.map(LogicObject::Bullet));
         Ok(())
     }
     fn flush_message(
@@ -1573,7 +1614,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             match target {
                 LogicObject::Unit(reference) if !self.frame.services.net.client() => {
                     if let Some(player) = self.units.set_team_ref(self.world, reference, team) {
-                        self.frame.players.player_mut(player).team = team;
+                        self.frame.players.resolve_handle_mut(&player).team = team;
                     }
                 }
                 LogicObject::Building(reference)
@@ -2196,12 +2237,15 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 holder.value = if flush {
                     TextureReference::String(String::from_utf16_lossy(text_buffer))
                 } else {
-                    marker_texture(self.world, self.units, p2.borrow().obj())
+                    marker_texture(p2.borrow().obj())
                 };
             }
             if flush {
                 text_buffer.clear();
             }
+            return;
+        }
+        if control == crate::logic::LMarkerControl::Uvi && self.frame.services.headless {
             return;
         }
         self.frame.state.markers.control(
@@ -2273,13 +2317,14 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                     }
                     let wave = self.frame.state.wave - 1;
                     let spawned = self.frame.state.rules.spawns[index].get_spawned(wave);
+                    let group = self.frame.state.rules.spawns[index].clone();
                     for _ in 0..spawned {
                         let mut offset = crate::arc::math::Vec2::ZERO;
                         offset.rnd(&mut self.world.rng, crate::world::TILE_SIZE * 2.0);
                         self.frame.spawner.spawn_unit(
                             self.world,
                             self.frame.state,
-                            index,
+                            &group,
                             spawn_x + offset.x,
                             spawn_y + offset.y,
                             &mut host,
@@ -2643,18 +2688,13 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             }
         }
         if kind == LAccess::Enabled {
-            let disabler = access.processor.as_ref().map(|processor| {
-                self.world
-                    .resolve_building_ref(self.units, processor, None)
-                    .tile
-            });
             let target = self
                 .world
                 .resolve_building_ref_mut(self.units, reference, None);
             if params[0].bool() {
                 target.no_sleep();
             } else {
-                target.last_disabler = disabler;
+                target.last_disabler = access.processor.clone();
             }
         }
         if !kind.is_object() || !params[0].isobj {
@@ -2851,7 +2891,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                         reference.clone(),
                         &mut crate::entities::UnitCombatAccess::new(self.units),
                         self.frame,
-                    );
+                    )?;
                     TileUpdate::Overlay(id).send(self.frame.services.net, source.pos())?;
                 }
             }
@@ -2871,7 +2911,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                         air,
                         &mut crate::entities::UnitCombatAccess::new(self.units),
                         self.frame,
-                    );
+                    )?;
                     TileUpdate::Floor { floor: id, overlay }
                         .send(self.frame.services.net, source.pos())?;
                 }
@@ -2885,11 +2925,6 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                             .map_or(0, |b| b.team)
                             != team)
                 {
-                    let current_position = self.current.as_ref().map(|current| {
-                        self.world
-                            .resolve_building_ref(self.units, &current.reference, None)
-                            .tile
-                    });
                     std::mem::swap(&mut self.world.processors, self.runtime);
                     let result = self.world.set_block_ref(
                         x,
@@ -2904,7 +2939,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                     std::mem::swap(&mut self.world.processors, self.runtime);
                     // The currently executing processor is on the stack, not in
                     // runtime.states. Its removeFromProximity still resets links.
-                    if let (Some(position), Some(current)) = (current_position, &self.current) {
+                    if let Some(current) = &self.current {
                         if !self
                             .world
                             .buildings
@@ -2915,7 +2950,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                                 let target = self
                                     .world
                                     .resolve_building_ref_mut(self.units, linked, None);
-                                if !target.enabled && target.last_disabler == Some(position) {
+                                if !target.enabled && target.last_disabler.as_ref() == Some(&current.reference) {
                                     target.enabled = true;
                                 }
                             }

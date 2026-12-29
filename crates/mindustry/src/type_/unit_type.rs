@@ -5,7 +5,10 @@ use crate::{
     ctype::{ContentType, UnlockableContent},
     graphics::{layer::Layer, pal::Pal},
     type_::{ItemStack, Weapon},
-    world::meta::{BlockFlag, env},
+    world::{
+        consumers::RequirementArray,
+        meta::{BlockFlag, env},
+    },
 };
 use std::collections::HashSet;
 
@@ -313,6 +316,7 @@ pub struct UnitType {
     pub fall_engine_effect: String,
     pub death_explosion_effect: String,
     pub tread_effect: Option<String>,
+    tread_hit_size: Option<std::rc::Rc<std::cell::Cell<f32>>>,
     pub engines: Vec<UnitEngine>,
     pub engine_color: Option<Color>,
     pub engine_color_inner: Color,
@@ -330,7 +334,7 @@ pub struct UnitType {
     pub build_time: std::cell::Cell<f32>,
     pub total_requirements: std::cell::RefCell<Option<Vec<ItemStack>>>,
     pub cached_requirements: std::cell::RefCell<Option<Vec<ItemStack>>>,
-    pub first_requirements: std::cell::RefCell<Option<Vec<ItemStack>>>,
+    pub first_requirements: std::cell::RefCell<Option<RequirementArray<ItemStack>>>,
     pub base_region: Option<crate::graphics::draw::TextureRegion>,
     pub leg_region: Option<crate::graphics::draw::TextureRegion>,
     pub region: Option<crate::graphics::draw::TextureRegion>,
@@ -604,6 +608,7 @@ impl UnitType {
             fall_engine_effect: "fallSmoke".into(),
             death_explosion_effect: "dynamicExplosion".into(),
             tread_effect: None,
+            tread_hit_size: None,
             engines: Vec::new(),
             engine_color: None,
             engine_color_inner: Color::WHITE,
@@ -684,52 +689,38 @@ impl UnitType {
     pub fn has_weapons(&self) -> bool {
         !self.weapons.is_empty()
     }
-    pub(crate) fn emit_tread_dust(
-        &self,
-        world: &crate::core::World,
-        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-        position: crate::arc::math::Vec2,
-        angle: f32,
-        color: Color,
-    ) {
+    /// UnitType.init creates an anonymous effect per definition, including
+    /// non-tanks. Its registration order determines later network effect IDs.
+    pub(crate) fn init_tread_effect(&mut self, effects: &mut crate::entities::effect::EffectSystem) {
         use crate::entities::effect::Effect;
-        if let Some(name) = &self.tread_effect {
-            frame.emit_position_effect(world, name, position.x, position.y, angle, color);
+        if self.tread_effect.is_some() {
             return;
         }
-
-        const TREAD_DUST: &str = "unit:tread-dust";
-        if frame.effects.find(TREAD_DUST).is_none() {
-            let mut dust = Effect::new(TREAD_DUST, 50.0, 50.0, |e, draw, _, _| {
-                use crate::arc::math::{Rand, Vec2};
-                let hit_size = *e.data::<f32>().unwrap();
-                draw.color = e.color;
-                draw.color.mul(1.5);
-                let mut random = Rand::new(e.id as i64);
-                let mut offset = Vec2::ZERO;
-                for _ in 0..3 {
-                    offset.trns(e.rotation + random.range(40.0), random.random_max(6.0 * e.finpow()));
-                    let x = e.x + offset.x + random.range(4.0);
-                    let y = e.y + offset.y + random.range(4.0);
-                    let radius = e.fout().min(e.fin() * e.lifetime / 8.0)
-                        * hit_size / 28.0 * 3.0 * random.random(0.8, 1.1) + 0.3;
-                    draw.sprite("circle", x, y, radius * 2.0, radius * 2.0, 0.0);
-                }
-            });
-            dust.layer = Layer::DEBRIS;
-            frame.effects.register(dust);
-        }
-        frame.emit_effect_data(
-            &world.timers,
-            TREAD_DUST,
-            position.x,
-            position.y,
-            angle,
-            color,
-            Some(std::rc::Rc::new(self.hit_size)),
-            None,
-            None,
-        );
+        let name = format!("unit:{}:tread-dust", self.name);
+        let mut dust = Effect::new(&name, 50.0, 50.0, |e, draw, _, _| {
+            use crate::arc::math::{Rand, Vec2};
+            let hit_size = e.definition_data::<std::cell::Cell<f32>>().unwrap().get();
+            draw.color = e.color;
+            draw.color.mul(1.5);
+            let mut random = Rand::new(e.id as i64);
+            let mut offset = Vec2::ZERO;
+            for _ in 0..3 {
+                offset.trns(e.rotation + random.range(40.0), random.random_max(6.0 * e.finpow()));
+                let x = e.x + offset.x + random.range(4.0);
+                let y = e.y + offset.y + random.range(4.0);
+                let radius = e.fout().min(e.fin() * e.lifetime / 8.0)
+                    * hit_size / 28.0 * 3.0 * random.random(0.8, 1.1) + 0.3;
+                draw.sprite("circle", x, y, radius * 2.0, radius * 2.0, 0.0);
+            }
+        });
+        // The Java renderer closes over this type, not its reusable content ID.
+        // Retain its size even if an editor reload removes the type mid-effect.
+        let hit_size = std::rc::Rc::new(std::cell::Cell::new(self.hit_size));
+        dust.definition_data = Some(hit_size.clone());
+        self.tread_hit_size = Some(hit_size);
+        dust.layer = Layer::DEBRIS;
+        effects.register(dust);
+        self.tread_effect = Some(name);
     }
     pub fn targetable(&self, has_payload: bool) -> bool {
         self.targetable || (self.vulnerable_with_payloads && has_payload)
@@ -811,6 +802,9 @@ impl UnitType {
     pub fn after_patch(&mut self) {
         self.unlockable.after_patch();
         self.before_parse();
+        if let Some(hit_size) = &self.tread_hit_size {
+            hit_size.set(self.hit_size);
+        }
         self.flowfield_path_type = -1;
         self.path_cost = None;
         self.path_cost_id = -1;

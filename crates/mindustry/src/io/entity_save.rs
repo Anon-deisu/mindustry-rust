@@ -1,4 +1,6 @@
 // Source: core/src/mindustry/io/TypeIO.java; generated EntityIO.java unit serializers.
+// Source: core/src/mindustry/entities/comp/UnitComp.java (afterRead)
+// Source: core/src/mindustry/entities/comp/PlayerComp.java (unit)
 use super::{
     data::{Reads, Writes},
     entity_schema::{self, Field},
@@ -15,12 +17,15 @@ use crate::{
         },
         unit_command::UnitCommand,
     },
-    arc::math::{Rand, Vec2},
+    arc::math::Vec2,
     content::ContentRegistry,
-    core::World,
+    core::{
+        Logic, World,
+        runtime_context::{RuntimeServices, UnitFrameContext},
+    },
     ctype::ContentType,
     entities::{
-        UnitWorld,
+        UnitWorld, entity_pool::EntityHandle,
         comp::unit_comp::Unit,
         units::{
             BuildPlanQueue, StatusEntry, ai_controller::AIController,
@@ -95,18 +100,34 @@ pub struct EntityWriter<'a> {
     pub registry: &'a ContentRegistry,
     pub fog: bool,
 }
-pub struct EntityReader<'a> {
-    pub world: &'a World,
-    /// Original graphs constructed while the reader borrows content immutably.
-    /// The owning read entry transfers these bodies to World before returning.
-    pub power_graphs: &'a mut Vec<crate::world::blocks::power::PowerGraph>,
+pub struct EntityReader<'a, 'frame, 'services> {
+    pub world: &'a mut World,
     pub units: &'a mut UnitWorld,
+    pub frame: &'a mut UnitFrameContext<'frame, 'services>,
     pub registry: &'a ContentRegistry,
     pub header: &'a ContentHeader,
-    pub random: &'a mut Rand,
     pub time: f32,
 }
-impl EntityReader<'_> {
+pub(crate) fn with_entity_reader<T>(
+    logic: &mut Logic,
+    registry: &ContentRegistry,
+    header: &ContentHeader,
+    services: &mut RuntimeServices<'_>,
+    read: impl FnOnce(&mut EntityReader<'_, '_, '_>) -> io::Result<T>,
+) -> io::Result<T> {
+    let time = logic.time.time;
+    logic.with_frame(services, |world, units, _, frame| {
+        read(&mut EntityReader {
+            world,
+            units,
+            frame,
+            registry,
+            header,
+            time,
+        })
+    })
+}
+impl EntityReader<'_, '_, '_> {
     pub fn map(&self, kind: ContentType, id: ContentId) -> Option<ContentId> {
         self.header.map_id(self.registry, kind, id)
     }
@@ -188,6 +209,13 @@ impl EntityWriter<'_> {
         reference: &BuildingRef,
         scope: EntityWriteScope<'_>,
     ) -> crate::TilePosition {
+        self.building_in_scope(reference, scope).pos()
+    }
+    pub(crate) fn building_in_scope<'b>(
+        &'b self,
+        reference: &BuildingRef,
+        scope: EntityWriteScope<'b>,
+    ) -> &'b crate::world::Building {
         let payload = match scope {
             EntityWriteScope::Unit(unit) => {
                 crate::world::building_ref::find_in_unit(unit, reference)
@@ -197,8 +225,8 @@ impl EntityWriter<'_> {
             }
         };
         match payload {
-            Some(payload) => payload.build.pos(),
-            None => self.units.building(self.world, reference).pos(),
+            Some(payload) => &payload.build,
+            None => self.units.building(self.world, reference),
         }
     }
     pub fn class_id(&self, unit: &Unit) -> io::Result<u8> {
@@ -344,9 +372,9 @@ impl EntityWriter<'_> {
                 "Logic-controlled unit has no canonical LogicAI state at serialization",
             ));
         }
-        if let UnitControllerKind::Player(id) = &unit.controller {
+        if let UnitControllerKind::Player(player) = &unit.controller {
             out.write_u8(0)?;
-            return out.write_i32(*id);
+            return out.write_i32(player.id());
         }
         if let Some(ControllerState::Logic(ai)) = state {
             if let Some(reference) = ai.controller.as_ref() {
@@ -520,8 +548,8 @@ impl Default for UnitFields {
 enum SavedController {
     Other,
     Discarded(AIController),
-    Player(EntityId),
-    Logic(AIController, i32),
+    Player(EntityHandle),
+    Logic(AIController, Option<BuildingRef>),
     Command {
         base: AIController,
         target: Option<Vec2>,
@@ -532,7 +560,7 @@ enum SavedController {
         stances: Vec<ContentId>,
     },
 }
-impl EntityReader<'_> {
+impl EntityReader<'_, '_, '_> {
     pub fn read_unit(
         &mut self,
         input: &mut dyn Read,
@@ -541,8 +569,8 @@ impl EntityReader<'_> {
     ) -> io::Result<(Unit, Option<ControllerState>)> {
         // Generated constructor order: crawlTime, resupplyTime, then readController timers.
         let kind = class_kind(class)?;
-        let movement = Unit::new_move_components(kind, &self.world.blocks, self.random);
-        let resupply_time = self.random.random_max(10.0);
+        let movement = Unit::new_move_components(kind, &self.world.blocks, &mut self.world.rng);
+        let resupply_time = self.world.rng.random_max(10.0);
         let mut input = Reads::new(input);
         let revision = input.read_i16()?;
         let mut value = UnitFields::default();
@@ -673,9 +701,8 @@ impl EntityReader<'_> {
                 .map(|build| build.object_ref());
         }
         unit.after_read(&def);
-        unit.rule_health_multiplier = self.units.rules.unit_health(unit.team);
-        let controller = self.restore_controller(&mut unit, &def, value.controller)?;
-        Ok((unit, controller))
+        unit.rule_health_multiplier = self.frame.state.rules.unit_health(unit.team);
+        self.restore_controller(unit, &def, value.controller)
     }
     pub fn read_payload(&mut self, input: &mut dyn Read) -> io::Result<Option<Payload>> {
         let mut input = Reads::new(input);
@@ -709,18 +736,23 @@ impl EntityReader<'_> {
         id: EntityId,
     ) -> io::Result<SavedController> {
         Ok(match input.read_u8()? {
-            0 => SavedController::Player(input.read_i32()?),
+            0 => self
+                .frame
+                .players
+                .player_group
+                .get_by_id(input.read_i32()?)
+                .map_or(SavedController::Other, SavedController::Player),
             1 => {
                 input.read_i32()?;
                 SavedController::Other
             }
             3 => {
-                let position = input.read_i32()?;
-                SavedController::Logic(AIController::new(id, self.time, self.random), position)
+                let building = self.world.build_at(input.read_i32()?).map(|b| b.object_ref());
+                SavedController::Logic(AIController::new(id, self.time, &mut self.world.rng), building)
             }
-            5 => SavedController::Discarded(AIController::new(id, self.time, self.random)),
+            5 => SavedController::Discarded(AIController::new(id, self.time, &mut self.world.rng)),
             tag @ (4 | 6 | 7 | 8 | 9) => {
-                let base = AIController::new(id, self.time, self.random);
+                let base = AIController::new(id, self.time, &mut self.world.rng);
                 let has_attack = input.read_bool()?;
                 let has_pos = input.read_bool()?;
                 let target = if has_pos {
@@ -802,21 +834,33 @@ impl EntityReader<'_> {
                     stances,
                 }
             }
-            _ => SavedController::Discarded(AIController::new(id, self.time, self.random)),
+            _ => SavedController::Discarded(AIController::new(id, self.time, &mut self.world.rng)),
         })
     }
     fn restore_controller(
         &mut self,
-        unit: &mut Unit,
+        mut unit: Unit,
         def: &UnitType,
         saved: SavedController,
-    ) -> io::Result<Option<ControllerState>> {
-        // UnitComp.afterRead calls controller.unit(self()) before retaining saved AI.
-        let bind = |mut state: ControllerState, unit: &Unit| {
-            state.bind_sync_unit(unit, def, &self.units.rules);
-            Some(state)
-        };
-        Ok(match saved {
+    ) -> io::Result<(Unit, Option<ControllerState>)> {
+        let mut controller = match saved {
+            SavedController::Player(player) => {
+                // The player sees this exact Unit before its group insertion.
+                // UnitChangeEvent can itself assign a keepState controller.
+                unit.controller = UnitControllerKind::Player(player.clone());
+                let reference = unit.unit_ref();
+                self.units.retain_removed_with_controller(unit, None);
+                self.frame.set_player_unit(
+                    self.world,
+                    self.units,
+                    &player,
+                    Some(reference.clone()),
+                )?;
+                let controller = self.units.take_controller_ref(self.world, &reference);
+                (unit, _) = self.units.take_group_unit(&reference);
+                unit.local = false;
+                controller.map(|state| *state)
+            }
             SavedController::Command {
                 base,
                 target,
@@ -837,56 +881,38 @@ impl EntityReader<'_> {
                     ai.set_stance(&self.world.unit_stances.all[id as usize]);
                 }
                 unit.controller = UnitControllerKind::Command;
-                bind(ControllerState::Command(ai), unit)
+                let mut state = ControllerState::Command(ai);
+                state.bind_sync_unit(&unit, def, &self.frame.state.rules);
+                Some(state)
             }
-            SavedController::Logic(base, pos) => {
+            SavedController::Logic(base, building) => {
                 let mut ai = crate::ai::types::LogicAI::new(base);
-                ai.controller = self.world.build_at(pos).map(|build| build.object_ref());
+                ai.controller = building;
                 unit.controller = UnitControllerKind::Logic(ai.controller.clone());
-                bind(ControllerState::Logic(ai), unit)
+                let mut state = ControllerState::Logic(ai);
+                state.bind_sync_unit(&unit, def, &self.frame.state.rules);
+                Some(state)
             }
-            SavedController::Discarded(_base) => Some(
-                crate::ai::types::AiRuntime::loaded_controller(
-                    unit,
-                    def,
-                    &self.units.rules,
-                    self.time,
-                    self.random,
-                )
-                .map_err(|error| io::Error::new(io::ErrorKind::Unsupported, error.to_string()))?,
-            ),
-            SavedController::Player(_) | SavedController::Other => {
-                // A missing Player or removed formation leaves controller null. setType
-                // first installs its factory; afterRead only keeps keepState controllers.
-                let controller = crate::ai::types::AiRuntime::loaded_controller(
-                    unit,
-                    def,
-                    &self.units.rules,
-                    self.time,
-                    self.random,
-                )
-                .map_err(|error| io::Error::new(io::ErrorKind::Unsupported, error.to_string()))?;
-                if matches!(
-                    controller,
-                    ControllerState::Command(_) | ControllerState::Logic(_)
-                ) {
-                    Some(controller)
-                } else {
-                    Some(
-                        crate::ai::types::AiRuntime::loaded_controller(
-                            unit,
-                            def,
-                            &self.units.rules,
-                            self.time,
-                            self.random,
-                        )
-                        .map_err(|error| {
-                            io::Error::new(io::ErrorKind::Unsupported, error.to_string())
-                        })?,
-                    )
-                }
-            }
-        })
+            SavedController::Discarded(_base) => None,
+            // A missing Player or removed formation leaves the field null.
+            // setType installs its factory before the keepState check below.
+            SavedController::Other => Some(self.create_controller(&mut unit)?),
+        };
+        if !matches!(controller, Some(ControllerState::Command(_) | ControllerState::Logic(_))) {
+            controller = Some(self.create_controller(&mut unit)?);
+        }
+        Ok((unit, controller))
+    }
+    fn create_controller(&mut self, unit: &mut Unit) -> io::Result<ControllerState> {
+        let definition = self.units.unit_type(unit.type_id);
+        crate::ai::types::AiRuntime::loaded_controller(
+            unit,
+            definition,
+            &self.frame.state.rules,
+            self.time,
+            &mut self.world.rng,
+        )
+        .map_err(|error| io::Error::new(io::ErrorKind::Unsupported, error.to_string()))
     }
     pub fn read_status(&self, input: &mut Reads<&mut dyn Read>) -> io::Result<StatusEntry> {
         let effect = self.required(ContentType::Status, input.read_i16()?)?;
@@ -951,11 +977,55 @@ pub fn write_status<W: Write>(
 }
 
 #[cfg(test)]
+pub(super) fn with_test_services<T>(
+    registry: &ContentRegistry,
+    read: impl FnOnce(&mut RuntimeServices<'_>) -> io::Result<T>,
+) -> io::Result<T> {
+    use crate::{
+        arc::settings::Settings,
+        core::{net_server::NetServer, runtime_context::RuntimePlayerUnitResolver},
+        game::Universe,
+        net::{Net, administration::Administration},
+        service::AchievementContext,
+    };
+    let mut settings = Settings::new();
+    read(&mut RuntimeServices {
+        announcements: None,
+        announcement_text: None,
+        events: Default::default(),
+        script_runtime: None,
+        script_bundle: None,
+        net: &mut Net::default(),
+        net_server: &mut NetServer::new(Administration::load(&settings).unwrap(), false),
+        net_client: None,
+        planets: &mut [],
+        presets: &[],
+        universe: &mut Universe::new(&settings, 0),
+        registry,
+        settings: &mut settings,
+        service: None,
+        achievement: AchievementContext {
+            console_shown: false,
+            username: "",
+        },
+        regions: None,
+        blocks: None,
+        fog_renderer: None,
+        minimap: None,
+        player_units: &mut RuntimePlayerUnitResolver::new(),
+        local_player_id: None,
+        command_selection: None,
+        headless: true,
+        effect_viewport: None,
+    })
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
+        arc::math::Rand,
         content::Blocks,
-        core::Logic,
         game::team::SHARDED,
         world::{Block, BlockClass, BlockStore, Building},
     };
@@ -1007,21 +1077,19 @@ mod tests {
 
         logic.units.unit_types.insert(0, def.into());
         let mut input = bytes.as_slice();
-        let mut reader = EntityReader {
-            world,
-            units: &mut logic.units,
-            power_graphs: &mut vec![],
-            registry: &registry,
-            header: &ContentHeader {
-                entries: vec![],
-                mapped: None,
-            },
-            random: &mut Rand::new(42),
-            time: 20.0,
+        let header = ContentHeader {
+            entries: vec![],
+            mapped: None,
         };
+        logic.world.rng = Rand::new(42);
+        logic.time.time = 20.0;
+        let (loaded, payload) = with_test_services(&registry, |services| {
+            with_entity_reader(&mut logic, &registry, &header, services, |reader| {
+                Ok((reader.read_unit(&mut input, 46, 17)?, reader.read_payload(&mut input)?))
+            })
+        })?;
         let mut expected = Rand::new(42);
-        let (unit, Some(ControllerState::Command(ai))) = reader.read_unit(&mut input, 46, 17)?
-        else {
+        let (unit, Some(ControllerState::Command(ai))) = loaded else {
             panic!("saved CommandAI must survive afterRead")
         };
         assert_eq!(
@@ -1038,7 +1106,7 @@ mod tests {
         assert_eq!(ai.command, Some(UnitCommand::REPAIR));
         assert_eq!(ai.last_target_pos, Some(Vec2::new(8.0, 16.0)));
 
-        let Some(Payload::Unit(payload)) = reader.read_payload(&mut input)? else {
+        let Some(Payload::Unit(payload)) = payload else {
             panic!("saved naval payload must remain a unit")
         };
         let Some(ControllerState::Logic(ai)) = payload.controller_state.as_deref() else {
@@ -1055,7 +1123,7 @@ mod tests {
         assert_eq!(ai.base.bound_object, Some(unit.object_id));
         assert_eq!(ai.base.unit_id, Some(unit.id));
         assert_eq!(ai.controller, Some(owner));
-        assert_eq!(*reader.random, expected);
+        assert_eq!(logic.world.rng, expected);
         Ok(())
     }
 }

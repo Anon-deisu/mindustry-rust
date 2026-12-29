@@ -9,7 +9,7 @@ use crate::{
         math::{Mathf, geom::Geometry},
     },
     graphics::Pal,
-    input::{Binding, InputState, Key, KeyBindings},
+    input::{Binding, Gesture, InputState, Key, KeyBindings, TouchPhase},
     ui::grid_image::GridImage,
 };
 
@@ -41,6 +41,26 @@ fn square(list: &mut DrawList, x: f32, y: f32, radius: f32) {
 }
 
 impl MapEditorDialog {
+    pub fn touch_map_view(&mut self, id: u64, phase: TouchPhase, point: [f32; 2], time_ns: u64) {
+        let accepts = self.selection_active()
+            && self.tool == EditorTool::Zoom
+            && self.view_bounds().contains(point[0], point[1]);
+        for gesture in self.gestures.handle(id, phase, point, time_ns, accepts) {
+            if let Gesture::Zoom {
+                initial_distance,
+                distance,
+            } = gesture
+            {
+                self.zoom += (distance - initial_distance) / 10000.0 / self.scale * self.zoom;
+                self.zoom = self.zoom.clamp(0.2, 20.0);
+            }
+        }
+        if phase == TouchPhase::Cancel {
+            self.drawing = false;
+            self.editor.flush_op();
+        }
+    }
+
     pub(super) fn end_temporary_tool(&mut self) {
         if let Some((tool, mode)) = self.last_tool.take() {
             self.drawing = false;

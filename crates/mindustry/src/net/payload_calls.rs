@@ -1,9 +1,10 @@
 // Source: core/src/mindustry/input/InputHandler.java:requestItem,
 // transferInventory, requestUnitPayload, requestBuildPayload, requestDropPayload.
+// Source: annotations/src/main/java/mindustry/annotations/remote/CallGenerator.java
 // The player requests and the AI/logic paths share the server-authored
 // pickedUnitPayload, pickedBuildPayload, payloadDropped and unitEnteredPayload calls.
 use crate::{
-    EntityId,
+    ContentId, EntityId,
     arc::{
         graphics::Color,
         math::{Mathf, Vec2},
@@ -12,7 +13,7 @@ use crate::{
     core::{World, runtime_context::UnitFrameContext},
     entities::{
         CombatWorld, Unit, UnitCombatAccess, UnitRef, UnitWorld, comp::player_comp::Player,
-        sync_group::SyncEntity, units::weapon_mount::WeaponEvent,
+        entity_pool::EntityHandle, units::weapon_mount::WeaponEvent,
     },
     game::{Rules, Teams},
     input::InputHandler,
@@ -62,22 +63,117 @@ fn building(
         .map(|build| build.object_ref()))
 }
 
-// InputHandler.requestItem/transferInventory are packet bodies. Local input
-// sends the request separately; only the nested server Calls change inventory.
-fn request_item(
+#[derive(Clone, Copy)]
+enum ItemRequest {
+    Withdraw(Option<ContentId>, i32),
+    Deposit,
+}
+
+impl ItemRequest {
+    fn id(self) -> RpcId {
+        match self {
+            Self::Withdraw(..) => RpcId::RequestItem,
+            Self::Deposit => RpcId::TransferInventory,
+        }
+    }
+
+    fn packet(
+        self,
+        world: &World,
+        units: &UnitWorld,
+        player: Option<&EntityHandle>,
+        build: Option<&BuildingRef>,
+    ) -> io::Result<RpcPacket> {
+        RpcPacket::new(self.id(), |out| {
+            if let Some(player) = player {
+                out.write_i32(player.id())?;
+            }
+            out.write_i32(build.map_or(-1, |b| world.resolve_building_ref(units, b, None).pos()))?;
+            if let Self::Withdraw(item, amount) = self {
+                out.write_i16(item.unwrap_or(-1))?;
+                out.write_i32(amount)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn apply(
+        self,
+        frame: &mut UnitFrameContext<'_, '_>,
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        player: &EntityHandle,
+        build: Option<&BuildingRef>,
+    ) -> io::Result<()> {
+        match self {
+            Self::Withdraw(item, amount) => {
+                request_item(frame, world, units, player, build, item, amount)
+            }
+            Self::Deposit => transfer_inventory(frame, world, units, combat, player, build),
+        }
+    }
+
+    /// The host runs the body (including the nested inventory RPC and the
+    /// event) before writing its own request. Clients omit the Player field.
+    fn call(
+        self,
+        frame: &mut UnitFrameContext<'_, '_>,
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        player: &EntityHandle,
+        build: &BuildingRef,
+    ) -> io::Result<()> {
+        if frame.services.net.invokes_locally(self.id()) {
+            self.apply(frame, world, units, combat, player, Some(build))?;
+        }
+        let net = &mut *frame.services.net;
+        if net.transmits(self.id()) {
+            let packet = self.packet(world, units, net.server().then_some(player), Some(build))?;
+            net.send_rpc(&packet)?;
+        }
+        Ok(())
+    }
+}
+
+pub fn call_request_item(
     frame: &mut UnitFrameContext<'_, '_>,
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
-    player: EntityId,
+    player: &EntityHandle,
+    build: &BuildingRef,
+    item: ContentId,
+    amount: i32,
+) -> io::Result<()> {
+    ItemRequest::Withdraw(Some(item), amount).call(frame, world, units, combat, player, build)
+}
+
+pub fn call_transfer_inventory(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    player: &EntityHandle,
+    build: &BuildingRef,
+) -> io::Result<()> {
+    ItemRequest::Deposit.call(frame, world, units, combat, player, build)
+}
+
+fn request_item(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    player: &EntityHandle,
     build: Option<&BuildingRef>,
-    item: Option<crate::ContentId>,
+    item: Option<ContentId>,
     amount: i32,
 ) -> io::Result<()> {
     let (Some(build), Some(item)) = (build, item) else {
         return Ok(());
     };
-    let actor = frame.players.player(player);
+    let actor = frame.players.resolve_handle(player);
     let b = world.resolve_building_ref(units, build, None);
     if !Teams::can_interact(actor.team, b.team)
         || !Mathf::within(
@@ -92,37 +188,34 @@ fn request_item(
     {
         return Ok(());
     }
-    let bid = b.id;
     if frame.services.net.server() {
-        let mut a = PlayerAction::new(Some(player), ActionType::WithdrawItem);
+        let mut a = PlayerAction::new(Some(player.id()), ActionType::WithdrawItem);
         a.tile = Some(b.tile);
         a.item = Some(item);
         a.item_amount = amount;
         if !allow_action(frame, &a, world.time)? {
             return Err(ValidateException::io(
-                player,
+                player.id(),
                 "Player cannot request items.",
             ));
         }
     }
     if frame.services.net.invokes_locally(RpcId::TakeItems) {
-        let reference = frame.players.player(player).unit.as_ref().unwrap();
-        let (mut unit, occupied) = units.take_group_unit(reference);
+        let reference = frame.players.resolve_handle(player).unit.clone().unwrap();
+        let unit = units.resolve_ref(world, &reference, None);
         let accepted = unit
             .max_accepted(item, units.unit_type(unit.type_id))
             .min(amount);
-        let result = crate::net::item_transfer_calls::take_items(
-            world, units, combat, frame, build, item, accepted, &mut unit,
-        );
-        units.restore_updated_unit(unit, occupied);
-        result?;
+        crate::net::item_transfer_calls::take_items_ref(
+            world, units, frame, build, item, accepted, &reference, None,
+        )?;
     }
     frame.fire_event(
         world,
         units,
         &mut crate::game::event_type::WithdrawEvent {
-            tile: bid,
-            player,
+            tile: build.clone(),
+            player: player.clone(),
             item,
             amount,
         },
@@ -147,13 +240,13 @@ fn transfer_inventory(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
-    player: EntityId,
+    player: &EntityHandle,
     build: Option<&BuildingRef>,
 ) -> io::Result<()> {
     let Some(build) = build else {
         return Ok(());
     };
-    let actor = frame.players.player_mut(player);
+    let actor = frame.players.resolve_handle_mut(player);
     let b = world.resolve_building_ref(units, build, None);
     if !Mathf::within(
         actor.x,
@@ -167,7 +260,6 @@ fn transfer_inventory(
     {
         return Ok(());
     }
-    let bid = b.id;
     let unit = actor.unit(world, units).unwrap();
     let (item, amount, team, x, y) = (
         unit.stack.item,
@@ -177,7 +269,7 @@ fn transfer_inventory(
         unit.y,
     );
     if frame.services.net.server() {
-        let mut a = PlayerAction::new(Some(player), ActionType::DepositItem);
+        let mut a = PlayerAction::new(Some(player.id()), ActionType::DepositItem);
         a.tile = Some(b.tile);
         a.item = Some(item);
         a.item_amount = amount;
@@ -187,7 +279,7 @@ fn transfer_inventory(
             || !allow_action(frame, &a, world.time)?
         {
             return Err(ValidateException::io(
-                player,
+                player.id(),
                 "Player cannot transfer an item.",
             ));
         }
@@ -206,20 +298,17 @@ fn transfer_inventory(
         None,
     );
     if frame.services.net.invokes_locally(RpcId::TransferItemTo) {
-        let reference = frame.players.player(player).unit.as_ref().unwrap();
-        let (mut unit, occupied) = units.take_group_unit(reference);
-        let result = crate::net::item_transfer_calls::transfer_item_to(
-            world, units, combat, frame, &mut unit, item, accepted, x, y, build,
-        );
-        units.restore_updated_unit(unit, occupied);
-        result?;
+        let reference = frame.players.resolve_handle(player).unit.clone().unwrap();
+        crate::net::item_transfer_calls::transfer_item_to_ref(
+            world, units, combat, frame, &reference, item, accepted, x, y, build, None,
+        )?;
     }
     frame.fire_event(
         world,
         units,
         &mut crate::game::event_type::DepositEvent {
-            tile: bid,
-            player,
+            tile: build.clone(),
+            player: player.clone(),
             item,
             amount: accepted,
         },
@@ -236,65 +325,32 @@ fn read_item_request(
     connection: Option<ConnectionId>,
     packet: &RpcPacket,
 ) -> io::Result<()> {
-    let (player, build, withdrawal) = packet.read(|input| {
+    let (player, build, request) = packet.read(|input| {
         let player = match connection {
-            Some(id) => player_from_connection(frame, id),
-            None => match world.sync_entities.get_by_id(input.read_i32()?) {
-                Some(SyncEntity::Player(handle)) => Some(handle.id()),
-                None => None,
-                Some(_) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "Groups.sync entity is not a Player",
-                    ));
-                }
-            },
+            Some(id) => player_from_connection(frame, id)
+                .map(|id| frame.players.player(id).reference.clone()),
+            None => super::rpc::read_player_handle(input, world)?,
         };
         let build = building(world, input)?;
-        let withdrawal = if packet.id == RpcId::RequestItem {
+        let request = if packet.id == RpcId::RequestItem {
             let item = world
                 .items
                 .get(input.read_i16()? as usize)
                 .map(|item| item.id);
-            Some((item, input.read_i32()?))
+            ItemRequest::Withdraw(item, input.read_i32()?)
         } else {
-            None
+            ItemRequest::Deposit
         };
-        Ok((player, build, withdrawal))
+        Ok((player, build, request))
     })?;
     let Some(player) = player else {
         return Ok(());
     };
-    if let Some((item, amount)) = withdrawal {
-        request_item(
-            frame,
-            world,
-            units,
-            combat,
-            player,
-            build.as_ref(),
-            item,
-            amount,
-        )?;
-    } else {
-        transfer_inventory(frame, world, units, combat, player, build.as_ref())?;
-    }
+    request.apply(frame, world, units, combat, &player, build.as_ref())?;
     // CallGenerator forwards after normal returns (including null targets),
     // but never after a validation exception or a client packet replay.
     if let Some(sender) = connection {
-        let forwarded = RpcPacket::new(packet.id, |out| {
-            out.write_i32(player)?;
-            out.write_i32(
-                build
-                    .as_ref()
-                    .map_or(-1, |b| world.resolve_building_ref(units, b, None).pos()),
-            )?;
-            if let Some((item, amount)) = withdrawal {
-                out.write_i16(item.unwrap_or(-1))?;
-                out.write_i32(amount)?;
-            }
-            Ok(())
-        })?;
+        let forwarded = request.packet(world, units, Some(&player), build.as_ref())?;
         frame.services.net.forward_rpc(sender, &forwarded)?;
     }
     Ok(())
@@ -1066,7 +1122,7 @@ mod tests {
                 .events
                 .on(&EventListener::<SimulationEvents, WithdrawEvent>::new(
                     move |_, _, event| {
-                        assert_eq!((event.tile, event.player, event.item), (42, player, 0));
+                        assert_eq!((event.tile.id(), event.player.id(), event.item), (42, player, 0));
                         log.borrow_mut().push(("withdraw", event.amount));
                         Ok(())
                     },
@@ -1077,7 +1133,7 @@ mod tests {
                 .events
                 .on(&EventListener::<SimulationEvents, DepositEvent>::new(
                     move |_, _, event| {
-                        assert_eq!((event.tile, event.player, event.item), (42, player, 0));
+                        assert_eq!((event.tile.id(), event.player.id(), event.item), (42, player, 0));
                         log.borrow_mut().push(("deposit", event.amount));
                         Ok(())
                     },

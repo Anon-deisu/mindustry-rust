@@ -119,15 +119,7 @@ pub trait SaveRuntimeHooks: MetaWriteHooks {
     fn random_uuid(&mut self) -> String;
     fn data_patch_load_event(&mut self, assets: &mut Vec<Asset>) -> io::Result<()>;
 }
-pub trait CustomChunk {
-    fn should_write(&self, logic: &Logic) -> bool;
-    /// SaveFileReader.CustomChunk.writeNet defaults to true in the original API.
-    fn write_net(&self) -> bool {
-        true
-    }
-    fn write(&mut self, output: &mut dyn Write, logic: &Logic) -> io::Result<()>;
-    fn read(&mut self, input: &mut dyn Read, logic: &mut Logic) -> io::Result<()>;
-}
+pub use super::save_file_reader::CustomChunk;
 pub struct CustomChunks {
     entries: Vec<(String, Box<dyn CustomChunk>)>,
 }
@@ -145,25 +137,10 @@ impl CustomChunks {
         logic: &Logic,
         network: bool,
     ) -> io::Result<()> {
-        let mut chunks = Vec::new();
-        for (name, chunk) in &mut self.entries {
-            if chunk.should_write(logic) && (!network || chunk.write_net()) {
-                let mut bytes = Vec::new();
-                chunk.write(&mut bytes, logic)?;
-                chunks.push((name.clone(), bytes));
-            }
-        }
-        save_version::write_custom_chunks(output, &chunks)
+        save_version::write_custom_chunks(output, &mut self.entries, logic, network)
     }
     pub fn read<R: Read>(&mut self, input: &mut Reads<R>, logic: &mut Logic) -> io::Result<()> {
-        for (name, bytes) in save_version::read_custom_chunks(input)? {
-            if let Some((_, chunk)) = self.entries.iter_mut().find(|(key, _)| *key == name) {
-                let mut chunk_input = Reads::new(bytes.as_slice());
-                chunk.read(&mut chunk_input, logic)?;
-                region_consumed("custom", chunk_input.position(), bytes.len())?;
-            }
-        }
-        Ok(())
+        save_version::read_custom_chunks(input, &mut self.entries, logic)
     }
     /// OrderedMap.put replaces an existing handler without moving its key.
     pub fn register(&mut self, name: String, chunk: Box<dyn CustomChunk>) {
@@ -638,6 +615,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                 |sector, rules| self.hooks.apply_planet_rules(sector, rules, self.registry),
             )?;
         }
+        self.logic.state.rules.objectives.bind_texture_buildings(&self.logic.world);
         self.logic.units.rules = self.logic.state.rules.clone();
         let header = match early_header {
             Some(header) => header,
@@ -715,7 +693,8 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
         self.logic.refresh_team_stats();
         if document.version >= 8 {
             let mut markers = Reads::new(region(document, "markers"));
-            self.logic.state.markers = MapMarkers::read(&mut markers, self.registry)?;
+            self.logic.state.markers =
+                MapMarkers::read(&mut markers, self.registry, &self.logic.world)?;
             region_consumed(
                 "markers",
                 markers.position(),

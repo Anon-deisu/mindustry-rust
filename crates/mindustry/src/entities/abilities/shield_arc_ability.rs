@@ -243,6 +243,7 @@ impl ShieldArcAbility {
                             },
                         );
                     } else {
+                        world.active_ability(unit).data_mut().data = self.base.data;
                         world.absorb_bullet(unit, &handle)?;
                         let bullet = world.shield_bullet(&handle);
                         world.effect(unit, "absorb", bullet.x, bullet.y, 0.0, None);
@@ -290,6 +291,7 @@ impl ShieldArcAbility {
                     )
                 {
                     if other.missile && self.missile_unit_multiplier >= 0.0 {
+                        world.active_ability(unit).data_mut().data = self.base.data;
                         world.missile_safe_death(unit, &other.reference)?;
                         let other = world.arc_unit(unit, &other.reference);
                         world.effect(unit, "absorb", other.x, other.y, 0.0, None);

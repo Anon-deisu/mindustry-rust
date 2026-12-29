@@ -39,6 +39,7 @@ impl BlockOption {
 }
 #[derive(Clone, Debug)]
 pub enum FilterOption {
+    Code,
     Slider {
         name: &'static str,
         value: f32,
@@ -59,6 +60,7 @@ pub enum FilterOption {
 impl FilterOption {
     pub fn name(&self) -> &'static str {
         match self {
+            Self::Code => "code",
             Self::Slider { name, .. } | Self::Block { name, .. } | Self::Toggle { name, .. } => {
                 name
             }
@@ -417,7 +419,7 @@ impl Filter {
                 value: filter.amount as f32,
                 min: 1.0,
                 max: 10.0,
-                step: 1.00000,
+                step: 0.00001,
             }],
             FilterKind::SpawnPath(filter) => vec![
                 FilterOption::Slider {
@@ -433,10 +435,13 @@ impl Filter {
                     selection: BlockOption::WallsOnly,
                 },
             ],
-            FilterKind::Logic(filter) => vec![FilterOption::Toggle {
-                name: "loop",
-                value: filter.looping,
-            }],
+            FilterKind::Logic(filter) => vec![
+                FilterOption::Code,
+                FilterOption::Toggle {
+                    name: "loop",
+                    value: filter.looping,
+                },
+            ],
             FilterKind::RandomItem(_) => vec![],
         }
     }

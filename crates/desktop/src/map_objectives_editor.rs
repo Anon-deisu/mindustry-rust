@@ -35,14 +35,14 @@ impl Application {
                         .ui
                         .editor
                         .objectives
-                        .receive_clipboard_all(&text, &self.content),
+                        .receive_clipboard_all(&text, &self.content, &self.logic.world),
                     None => Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "Clipboard is empty",
                     )),
                 };
                 if let Err(error) = result {
-                    eprintln!("[MapObjectives] {error}");
+                    crate::native_log::error!("[MapObjectives] {error}");
                     self.ui
                         .show_error_message(self.ui.bundle.resolve("@waves.invalid").to_owned());
                 }
@@ -52,7 +52,7 @@ impl Application {
                     self.ui
                         .editor
                         .objectives
-                        .receive_clipboard_one(&text, &self.content)?;
+                        .receive_clipboard_one(&text, &self.content, &self.logic.world)?;
                 }
             }
             MapObjectivesCommand::EditLogic(code) => {
@@ -62,7 +62,7 @@ impl Application {
                     &self.logic.world.processors.globals,
                 ) {
                     // LogicDialog.show already runs the original parse-error/empty-canvas branch.
-                    eprintln!("[LogicDialog] {error}");
+                    crate::native_log::error!("[LogicDialog] {error}");
                 }
                 self.ui.logic_dialog.in_editor = true;
                 self.refresh_logic_clipboard()?;

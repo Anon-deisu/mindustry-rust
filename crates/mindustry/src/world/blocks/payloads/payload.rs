@@ -1,4 +1,6 @@
 // Source: core/src/mindustry/world/blocks/payloads/Payload.java
+// Source: core/src/mindustry/world/blocks/payloads/BuildPayload.java
+// Source: core/src/mindustry/entities/comp/BuildingComp.java (updatePayload)
 use super::{BuildPayload, UnitPayload};
 use crate::{
     ContentId,
@@ -23,6 +25,11 @@ impl std::ops::Deref for PayloadRequirements<'_> {
 pub enum Payload {
     Unit(UnitPayload),
     Build(BuildPayload),
+}
+enum SharedTileUpdate {
+    Transport,
+    Processor,
+    TileableDisplay,
 }
 impl Payload {
     pub fn requirements<'a>(
@@ -206,7 +213,47 @@ impl Payload {
                         delta,
                         detached_unit,
                     ) {
-                        Ok(()) => Ok(Self::Build(payload)),
+                        Ok(None) => Ok(Self::Build(payload)),
+                        Ok(Some(update)) => {
+                            use crate::world::blocks::logic::runtime::LogicRuntime;
+                            // Resolve the same building and subtype state through
+                            // BuildingRef throughout synchronous tile callbacks.
+                            let receiver = payload.build.object_ref();
+                            let object = payload.build.object_id;
+                            world.retired_buildings.insert(object, payload);
+                            let result = match update {
+                                SharedTileUpdate::Transport => world
+                                    .update_logistics_tile_ref(
+                                        receiver,
+                                        delta,
+                                        combat,
+                                        &mut crate::entities::UnitCombatAccess::new(units),
+                                        frame,
+                                    )
+                                    .map_err(|error| error.to_string()),
+                                SharedTileUpdate::Processor => {
+                                    LogicRuntime::update_processor_payload(
+                                        world, units, combat, frame, &receiver, delta,
+                                    )
+                                    .map_err(|error| error.to_string())
+                                }
+                                SharedTileUpdate::TileableDisplay => {
+                                    LogicRuntime::update_tileable_payload(world, units, &receiver);
+                                    Ok(())
+                                }
+                            };
+                            let payload = world.retired_buildings.remove(&object).unwrap();
+                            match result {
+                                Ok(()) => Ok(Self::Build(payload)),
+                                Err(error) => Err((
+                                    super::runtime::PayloadRuntimeError::Event {
+                                        block: payload.build.block.id(),
+                                        error,
+                                    },
+                                    Self::Build(payload),
+                                )),
+                            }
+                        }
                         Err(error) => Err((error, Self::Build(payload))),
                     }
                 }
@@ -224,7 +271,7 @@ impl Payload {
         payload: &mut BuildPayload,
         delta: f32,
         mut detached_unit: Option<&mut crate::entities::Unit>,
-    ) -> Result<(), super::runtime::PayloadRuntimeError> {
+    ) -> Result<Option<SharedTileUpdate>, super::runtime::PayloadRuntimeError> {
         use super::runtime::PayloadRuntimeError;
         use crate::world::{
             BlockClass,
@@ -235,38 +282,83 @@ impl Payload {
             },
             consumers::{ConsumerContext, ConsumptionState},
         };
+        let shared = match (payload.logistics.as_deref(), payload.logic.as_deref()) {
+            (
+                Some(
+                    LogisticsState::Conveyor(_)
+                    | LogisticsState::StackConveyor(_)
+                    | LogisticsState::StackRouter(_)
+                    | LogisticsState::Router(_)
+                    | LogisticsState::Junction(_)
+                    | LogisticsState::Duct(_)
+                    | LogisticsState::DuctJunction(_)
+                    | LogisticsState::DuctRouter(_)
+                    | LogisticsState::OverflowDuct(_)
+                    | LogisticsState::DuctBridge(_)
+                    | LogisticsState::ItemBridge(_)
+                    | LogisticsState::BufferedItemBridge(_)
+                    | LogisticsState::LiquidBridge(_)
+                    | LogisticsState::DirectionLiquidBridge(_)
+                    | LogisticsState::Unloader(_)
+                    | LogisticsState::DirectionalUnloader(_)
+                    | LogisticsState::MassDriver(_)
+                    | LogisticsState::LaunchPad(_)
+                    | LogisticsState::LandingPad(_)
+                    | LogisticsState::Accelerator(_),
+                ),
+                _,
+            ) => Some(SharedTileUpdate::Transport),
+            (_, Some(LogicState::Processor(_))) => Some(SharedTileUpdate::Processor),
+            (_, Some(LogicState::TileableDisplay(_))) => Some(SharedTileUpdate::TileableDisplay),
+            _ => None,
+        };
+        let mut consumption = ConsumptionState::base(&payload.build);
+        if payload.logistics.is_some() {
+            consumption.should_consume = payload.power_should_consume(world, units, frame.state)?;
+        }
         let build = &mut payload.build;
+        if let Some(LogisticsState::LandingPad(_)) = payload.logistics.as_deref() {
+            let definition = world.logistics.definition(&build.block).unwrap();
+            let LogisticsBlock::LandingPad(config) = &*definition else {
+                unreachable!()
+            };
+            config.prepare_consumption(world.blocks.resolve_mut(&build.block));
+        }
         let block = world.resolve_block(&build.block);
-        let supported = matches!(
-            payload.logistics.as_deref(),
-            Some(
-                LogisticsState::BeamNode(_)
-                    | LogisticsState::ItemSource(_)
-                    | LogisticsState::ItemVoid(_)
-                    | LogisticsState::LiquidSource(_)
-                    | LogisticsState::LiquidVoid
-                    | LogisticsState::LiquidBlock
-                    | LogisticsState::LiquidRouter
-                    | LogisticsState::LiquidJunction
-                    | LogisticsState::Conduit(_)
-                    | LogisticsState::DirectionBridge(_)
-                    | LogisticsState::OverflowGate
-                    | LogisticsState::Sorter(_)
-                    | LogisticsState::Storage { .. }
-                    | LogisticsState::PowerNode
-                    | LogisticsState::PowerVoid
-                    | LogisticsState::Battery
+        let supported = shared.is_some()
+            || payload.construction.is_some()
+            || matches!(
+                payload.logistics.as_deref(),
+                Some(
+                    LogisticsState::BeamNode(_)
+                        | LogisticsState::ItemSource(_)
+                        | LogisticsState::ItemVoid(_)
+                        | LogisticsState::LiquidSource(_)
+                        | LogisticsState::LiquidVoid
+                        | LogisticsState::LiquidBlock
+                        | LogisticsState::LiquidRouter
+                        | LogisticsState::LiquidJunction
+                        | LogisticsState::Conduit(_)
+                        | LogisticsState::DirectionBridge(_)
+                        | LogisticsState::OverflowGate
+                        | LogisticsState::Sorter(_)
+                        | LogisticsState::Storage { .. }
+                        | LogisticsState::PowerNode
+                        | LogisticsState::PowerVoid
+                        | LogisticsState::Battery
+                )
             )
-        ) || matches!(
-            payload.logic.as_deref(),
-            Some(
-                LogicState::Memory(_)
-                    | LogicState::Message(_)
-                    | LogicState::Display(_)
-                    | LogicState::Canvas(_)
-                    | LogicState::Light(_)
+            || matches!(
+                payload.logic.as_deref(),
+                Some(
+                    LogicState::Memory(_)
+                        | LogicState::Message(_)
+                        | LogicState::Display(_)
+                        | LogicState::Canvas(_)
+                        | LogicState::Light(_)
+                )
             )
-        ) || block.switch.is_some()
+            || block.switch.is_some()
             || block.legacy.is_some()
             || world.blocks.class(&build.block) == BlockClass::Block;
         if !supported {
@@ -279,7 +371,6 @@ impl Payload {
         };
         let mut access = crate::entities::UnitCombatAccess::new(units);
         build.update_time_scale(delta);
-        let mut consumption = ConsumptionState::base(build);
         consumption.cheating = frame.state.rules.teams.get(build.team).cheat;
         if let Some(pass) = build.update_consumption(
             block,
@@ -301,7 +392,21 @@ impl Payload {
             .map_err(event)?;
         }
         if !build.enabled && world.resolve_block(&build.block).no_update_disabled {
-            return Ok(());
+            return Ok(None);
+        }
+        if shared.is_some() {
+            return Ok(shared);
+        }
+        if let Some(state) = payload.construction.as_deref() {
+            if state.current == world.block_ref(crate::content::Blocks::AIR) {
+                payload.remove(world);
+            }
+            payload
+                .construction
+                .as_deref_mut()
+                .unwrap()
+                .update_tile(delta);
+            return Ok(None);
         }
         match payload.logistics.as_deref_mut() {
             Some(LogisticsState::LiquidRouter) => {
@@ -400,7 +505,7 @@ impl Payload {
             // The remaining supported classes inherit the empty updateTile.
             _ => {}
         }
-        Ok(())
+        Ok(None)
     }
     pub fn dump(
         self,

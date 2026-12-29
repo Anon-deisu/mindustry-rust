@@ -1,12 +1,11 @@
 //! Borrowed views of the one projectile state used by walls and force projectors.
 use super::{Bullet, BulletContext, BulletType};
 use crate::world::blocks::defense::{force_projector::ShieldBullet, wall::WallBullet};
-use crate::{EntityId, TeamId};
+use crate::{TeamId, world::BuildingRef};
 
 pub struct WallBulletRef<'a> {
     pub bullet: &'a mut Bullet,
     pub definition: &'a BulletType,
-    pub owner_building: crate::world::BuildingRef,
 }
 impl WallBullet for WallBulletRef<'_> {
     fn position(&self) -> (f32, f32) {
@@ -32,10 +31,8 @@ impl WallBullet for WallBulletRef<'_> {
         self.bullet.vel.x = x;
         self.bullet.vel.y = y;
     }
-    fn set_owner(&mut self, owner: EntityId) {
-        self.bullet.owner = Some(owner);
-        self.bullet.owner_unit = None;
-        self.bullet.owner_building = Some(self.owner_building.clone());
+    fn set_owner(&mut self, owner: BuildingRef) {
+        self.bullet.owner = Some(owner.into());
     }
     fn set_team(&mut self, team: TeamId) {
         self.bullet.team = team;

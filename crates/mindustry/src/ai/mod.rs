@@ -29,7 +29,7 @@ pub use pathfinder::{
 };
 pub use rts_ai::{RtsAI, RtsContext, RtsDebugEvent, RtsError};
 pub use unit_command::UnitCommand;
-pub use unit_group::UnitGroup;
+pub use unit_group::{UnitGroup, UnitGroupRef};
 pub use unit_stance::{StanceBits, UnitStance, UnitStanceEntry, UnitStances};
 pub use unit_wave_spawn_host::{UnitWaveSpawnHost, WaveFrame, WaveSpawnEvent, WaveVisualTask};
 pub use wave_spawner::{WaveSpawnHost, WaveSpawnUnit, WaveSpawner, WaveTask};

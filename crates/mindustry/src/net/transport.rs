@@ -25,7 +25,10 @@ use std::{
     net::{
         IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket,
     },
-    sync::mpsc::{self, Receiver},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -606,7 +609,7 @@ impl ArcNetProvider {
             })
         };
         if let Err(error) = result {
-            eprintln!("Error sending packet to {id}: {error}");
+            crate::arc::util::log::error!("Error sending packet to {id}: {error}");
             self.disconnect(id, DisconnectReason::Error)?;
         }
         Ok(())
@@ -670,7 +673,7 @@ impl ArcNetProvider {
         let bytes = match bytes {
             Ok(bytes) => bytes,
             Err(error) => {
-                eprintln!("Error serializing broadcast: {error}");
+                crate::arc::util::log::error!("Error serializing broadcast: {error}");
                 return Ok(());
             }
         };
@@ -697,7 +700,7 @@ impl ArcNetProvider {
                 )
             };
             if let Err(error) = result {
-                eprintln!("Error sending broadcast to {id}: {error}");
+                crate::arc::util::log::error!("Error sending broadcast to {id}: {error}");
                 self.disconnect(*id, DisconnectReason::Error)?;
             }
         }
@@ -781,7 +784,7 @@ impl ArcNetProvider {
             .client_udp_error_rate
             .allow(crate::net::net::now_millis(), 5000, 5)
         {
-            eprintln!("UDP network error: {error}");
+            crate::arc::util::log::error!("UDP network error: {error}");
             true
         } else {
             false
@@ -1147,9 +1150,11 @@ pub fn ping_host(address: SocketAddr) -> io::Result<Host> {
     let started = Instant::now();
     send_datagram(&socket, &[254, 1], address, 512)?;
     let mut buffer = [0; 512];
-    let (length, from) = socket.recv_from(&mut buffer)?;
+    let (_, from) = socket.recv_from(&mut buffer)?;
+    // Arc wraps the whole 512-byte DatagramPacket backing array. Older
+    // servers omit tail fields such as port, which then read as zero.
     let mut host = network_io::read_server_data(
-        &mut Reads::new(&buffer[..length]),
+        &mut Reads::new(buffer.as_slice()),
         started.elapsed().as_millis() as i32,
         from.ip().to_string(),
     )?;
@@ -1159,79 +1164,121 @@ pub fn ping_host(address: SocketAddr) -> io::Result<Host> {
 #[derive(Debug)]
 pub enum DiscoveryEvent {
     Host(Host),
-    Error(io::Error),
     Done,
 }
-/// Broadcast and multicast discovery share a response socket; events are consumed
-/// on the application thread, matching Core.app.post in ArcNetProvider.
-pub fn discover_servers(port: u16, timeout: Duration) -> io::Result<Receiver<DiscoveryEvent>> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-    socket.set_broadcast(true)?;
-    send_datagram(
-        &socket,
-        &[254, 1],
-        SocketAddr::from((Ipv4Addr::BROADCAST, port)),
-        512,
-    )?;
-    send_datagram(
-        &socket,
-        &[254, 1],
-        SocketAddr::from((MULTICAST_GROUP, MULTICAST_PORT)),
-        512,
-    )?;
-    let (sender, receiver) = mpsc::channel();
-    thread::Builder::new()
-        .name("Discover Mindustry servers".into())
-        .spawn(move || {
-            let started = Instant::now();
-            let mut addresses = Vec::new();
-            let mut buffer = [0; 512];
-            while let Some(remaining) = timeout
-                .checked_sub(started.elapsed())
-                .filter(|duration| !duration.is_zero())
-            {
-                if let Err(error) = socket.set_read_timeout(Some(remaining)) {
-                    let _ = sender.send(DiscoveryEvent::Error(error));
-                    break;
-                }
-                match socket.recv_from(&mut buffer) {
-                    Ok((length, from)) => {
-                        if addresses.contains(&from.ip()) {
-                            continue;
-                        }
-                        match network_io::read_server_data(
-                            &mut Reads::new(&buffer[..length]),
-                            started.elapsed().as_millis() as i32,
-                            from.ip().to_string(),
-                        ) {
-                            Ok(host) => {
-                                addresses.push(from.ip());
-                                if sender.send(DiscoveryEvent::Host(host)).is_err() {
-                                    return;
-                                }
-                            }
-                            Err(error) => {
-                                if sender.send(DiscoveryEvent::Error(error)).is_err() {
-                                    return;
-                                }
-                            }
-                        }
+
+#[derive(Default)]
+struct DiscoveryResults {
+    addresses: Vec<IpAddr>,
+    done: bool,
+}
+
+struct Discovery {
+    started: Instant,
+    interfaces: Vec<if_addrs::Interface>,
+    results: Mutex<DiscoveryResults>,
+    sender: mpsc::Sender<DiscoveryEvent>,
+}
+
+enum DiscoveryRoute {
+    Broadcast(u16),
+    Multicast,
+}
+
+impl Discovery {
+    fn is_local(&self, ip: IpAddr) -> bool {
+        ip.is_unspecified()
+            || ip.is_loopback()
+            || self.interfaces.iter().any(|interface| interface.ip() == ip)
+    }
+
+    fn receive(&self, route: DiscoveryRoute, timeout: Duration) -> io::Result<()> {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+        let discover = [super::FRAMEWORK_PACKET_ID, 1];
+        match route {
+            DiscoveryRoute::Broadcast(port) => {
+                socket.set_broadcast(true)?;
+                for interface in &self.interfaces {
+                    if !interface.is_oper_up() || interface.is_loopback() || interface.is_p2p() {
+                        continue;
                     }
-                    Err(error)
-                        if matches!(
-                            error.kind(),
-                            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-                        ) =>
-                    {
-                        break;
-                    }
-                    Err(error) => {
-                        let _ = sender.send(DiscoveryEvent::Error(error));
-                        break;
+                    if let if_addrs::IfAddr::V4(addr) = &interface.addr {
+                        if let Some(broadcast) = addr.broadcast {
+                            send_datagram(&socket, &discover, (broadcast, port).into(), 512)?;
+                        }
                     }
                 }
             }
-            let _ = sender.send(DiscoveryEvent::Done);
-        })?;
+            DiscoveryRoute::Multicast => {
+                let address = SocketAddr::from((MULTICAST_GROUP, MULTICAST_PORT));
+                send_datagram(&socket, &discover, address, 512)?;
+            }
+        }
+        // DatagramSocket.setSoTimeout applies to each receive, not to the
+        // lifetime of the search. A reply restarts just this route's timeout.
+        socket.set_read_timeout(Some(timeout))?;
+        loop {
+            let mut buffer = [0; 512];
+            let (_, from) = match socket.recv_from(&mut buffer) {
+                Ok(packet) => packet,
+                Err(error) if matches!(
+                    error.kind(),
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                ) => return Ok(()),
+                Err(error) => return Err(error),
+            };
+            let ip = from.ip();
+            let mut results = self.results.lock().unwrap();
+            if results.addresses.iter().any(|&address| {
+                address == ip || (self.is_local(address) && self.is_local(ip))
+            }) {
+                continue;
+            }
+            match network_io::read_server_data(
+                &mut Reads::new(buffer.as_slice()),
+                self.started.elapsed().as_millis() as i32,
+                ip.to_string(),
+            ) {
+                Ok(host) => {
+                    if self.sender.send(DiscoveryEvent::Host(host)).is_err() {
+                        return Ok(());
+                    }
+                    results.addresses.push(ip);
+                }
+                Err(error) => crate::arc::util::log::error!("Error reading server data: {error}"),
+            }
+        }
+    }
+
+    fn finish(&self) {
+        let mut results = self.results.lock().unwrap();
+        if !results.done {
+            results.done = true;
+            let _ = self.sender.send(DiscoveryEvent::Done);
+        }
+    }
+}
+
+/// Client.discoverHosts races two independent sockets. The first completed
+/// route posts done once; replies on the other socket still reach the UI.
+pub fn discover_servers(port: u16, timeout: Duration) -> io::Result<Receiver<DiscoveryEvent>> {
+    let (sender, receiver) = mpsc::channel();
+    let discovery = Arc::new(Discovery {
+        started: Instant::now(),
+        interfaces: if_addrs::get_if_addrs()?,
+        results: Mutex::default(),
+        sender,
+    });
+    for route in [DiscoveryRoute::Broadcast(port), DiscoveryRoute::Multicast] {
+        let discovery = discovery.clone();
+        thread::Builder::new()
+            .name("Discover Mindustry servers".into())
+            .spawn(move || {
+                if let Err(error) = discovery.receive(route, timeout) {
+                    crate::arc::util::log::debug!("Server discovery: {error}");
+                }
+                discovery.finish();
+            })?;
+    }
     Ok(receiver)
 }

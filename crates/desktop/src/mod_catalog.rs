@@ -2,6 +2,8 @@
 // Source: core/src/mindustry/ui/dialogs/ModsDialog.java
 //! HTTP workers return owned bytes; Mods, settings and GPU resources stay on the app thread.
 use mindustry::{
+    core::logic::LogicEvent,
+    game::event_type::Trigger,
     graphics::{draw::RegionSource, unit_icons::RgbaImage},
     modding::ModListing,
     ui::dialogs::mod_browser_dialog::{BrowserRelease, ModBrowserCommand},
@@ -92,6 +94,43 @@ impl Default for NativeModCatalog {
 }
 
 impl super::Application {
+    pub(super) fn import_installed_mod(
+        &mut self,
+        file: &Path,
+        force_enable: bool,
+    ) -> Result<String, Box<dyn Error>> {
+        let name = self
+            .mods
+            .import_mod(file, force_enable, &mut self.ui.settings.settings)?;
+        self.fire_native_trigger(Trigger::ImportMod)?;
+        if self.scripts.is_some() {
+            self.logic
+                .events
+                .push(LogicEvent::Trigger(Trigger::ImportMod));
+            self.pump_script_events()?;
+        }
+        self.dispose_mod_icon(&name);
+        let renderer = &mut self.native.as_mut().unwrap().renderer;
+        renderer.load_mod_icon(self.mods.get_mod(&name).unwrap());
+        let region = format!("mod-icon:{name}");
+        if RegionSource::has_region(renderer, &region) {
+            self.ui
+                .mods
+                .set_icon(name.clone(), RegionSource::region(renderer, &region));
+        }
+        Ok(name)
+    }
+
+    pub(super) fn dispose_mod_icon(&mut self, name: &str) {
+        if self.ui.mods.clear_icon(name) {
+            self.native
+                .as_mut()
+                .unwrap()
+                .renderer
+                .remove_generated_texture(&format!("mod-icon:{name}"));
+        }
+    }
+
     pub(super) fn refresh_installed_mod_updates(&mut self) -> Result<(), Box<dyn Error>> {
         if let Some(listings) = self
             .ui
@@ -231,7 +270,7 @@ impl super::Application {
                 }
             }
             ModBrowserCommand::ExitForReload => {
-                eprintln!("[Mods] Exiting to reload mods.");
+                crate::native_log::info!("[Mods] Exiting to reload mods.");
                 self.ui.settings.settings.force_save()?;
                 self.ui_actions.exit_requested = true;
             }
@@ -455,11 +494,7 @@ impl super::Application {
                 }
                 match outcome {
                     DownloadResult::File(path) => {
-                        let name = self.mods.import_mod(
-                            &path,
-                            request.force_enable,
-                            &mut self.ui.settings.settings,
-                        )?;
+                        let name = self.import_installed_mod(&path, request.force_enable)?;
                         self.mods
                             .get_mod(&name)
                             .unwrap()
@@ -497,7 +532,7 @@ impl super::Application {
                         .mod_browser
                         .set_icon(repo, RegionSource::region(renderer, &name));
                 }
-                Err(message) => eprintln!("[Mod browser icon] {repo}: {message}"),
+                Err(message) => crate::native_log::error!("[Mod browser icon] {repo}: {message}"),
             },
         }
         Ok(())
@@ -523,7 +558,7 @@ fn fetch_catalog() -> Result<Vec<ModListing>, (bool, String)> {
                     .map_err(|error| (false, error.to_string()));
             }
             Err(error) if index + 1 == CATALOG_URLS.len() => return Err((true, error.to_string())),
-            Err(error) => eprintln!("[Mod catalog] {url}: {error}"),
+            Err(error) => crate::native_log::error!("[Mod catalog] {url}: {error}"),
         }
     }
     unreachable!()
@@ -642,7 +677,8 @@ fn stream_mod_download(
         None => None,
     };
     fs::create_dir_all(directory)?;
-    let path = directory.join(format!("{}.zip", repo.replace('/', "")));
+    let name = mindustry::arc::util::strings::sanitize_filename(&repo.replace('/', ""));
+    let path = directory.join(format!("{name}.zip"));
     let mut file = fs::File::create(&path)?;
     let mut stream = response.body_mut().as_reader();
     let mut buffer = [0; 4096];
@@ -688,7 +724,7 @@ fn fetch_icon(listing: &ModListing, directory: &Path) -> Result<RgbaImage, Box<d
             Ok(response) => response,
             Err(error @ ureq::Error::StatusCode(404)) => return Err(error.into()),
             Err(error) => {
-                eprintln!("[Mod icon] {url}: {error}");
+                crate::native_log::error!("[Mod icon] {url}: {error}");
                 ureq::get(&format!(
                     "https://cdn.jsdelivr.net/gh/anuken/mindustrymods/icons/{file}"
                 ))

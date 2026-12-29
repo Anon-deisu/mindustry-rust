@@ -1,6 +1,5 @@
 // Source: core/src/mindustry/maps/filters/MedianFilter.java
-use super::{FilterContent, GenerateFilter, GenerateInput};
-use crate::world::Tiles;
+use super::{FilterContent, GenerateFilter, GenerateInput, TileProvider};
 
 #[derive(Clone, Debug)]
 pub struct MedianFilter {
@@ -20,7 +19,12 @@ impl GenerateFilter for MedianFilter {
     fn is_buffered(&self) -> bool {
         true
     }
-    fn apply_tile(&self, input: &mut GenerateInput, tiles: &Tiles, content: &impl FilterContent) {
+    fn apply_tile(
+        &self,
+        input: &mut GenerateInput,
+        tiles: &impl TileProvider,
+        content: &impl FilterContent,
+    ) {
         let radius = self.radius as i32;
         let mut floors = Vec::new();
         let mut blocks = Vec::new();
@@ -30,8 +34,8 @@ impl GenerateFilter for MedianFilter {
                     continue;
                 }
                 let tile = input.tile(tiles, (input.x + x) as f32, (input.y + y) as f32);
-                blocks.push(content.block_id(&tile.block));
-                floors.push(content.block_id(&tile.floor));
+                blocks.push(content.block_id(tile.block));
+                floors.push(content.block_id(tile.floor));
             }
         }
         floors.sort_unstable();

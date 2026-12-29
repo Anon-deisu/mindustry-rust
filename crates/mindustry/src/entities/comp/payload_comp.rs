@@ -153,13 +153,13 @@ impl Unit {
     /// their updates. Graph membership retains each original building reference.
     pub fn update_payload_power(
         &mut self,
-        world: &World,
+        world: &mut World,
         units: &UnitWorld,
         game: &GameState,
         delta: f32,
     ) -> Result<(), PayloadRuntimeError> {
-        if let Some(graph) = &mut self.payload_power {
-            graph.clear();
+        if let Some(id) = self.payload_power {
+            world.power_graph_mut(id).clear();
         }
         let rules = &game.rules;
         let mut values = BTreeMap::new();
@@ -228,9 +228,12 @@ impl Unit {
             );
         }
         if !values.is_empty() && self.payload_power.is_none() {
-            self.payload_power = Some(PowerGraph::without_updater());
+            let graph = PowerGraph::without_updater();
+            self.payload_power = Some(graph.id());
+            world.logistics.graphs.insert(graph.id(), graph);
         }
-        if let Some(graph) = &mut self.payload_power {
+        if let Some(id) = self.payload_power {
+            let mut graph = world.take_power_graph(id);
             let mut adapter = CarriedPowerWorld {
                 world,
                 rules,
@@ -249,6 +252,7 @@ impl Unit {
                 graph.add(&mut adapter, &reference);
             }
             graph.update(&mut adapter, delta);
+            world.logistics.graphs.insert(id, graph);
         }
         Ok(())
     }
@@ -510,8 +514,8 @@ impl UnitWorld {
         let unit = self.resolve_ref(world, reference, None);
         let source_position = (unit.x, unit.y);
         frame.emit_position_effect(world, "spawn", unit.x, unit.y, 0.0, Color::WHITE);
-        if let crate::entities::units::UnitControllerKind::Player(player) = unit.controller {
-            let player = frame.players.player(player).reference.clone();
+        if let crate::entities::units::UnitControllerKind::Player(player) = &unit.controller {
+            let player = player.clone();
             frame.set_player_unit(world, self, &player, None)?;
         }
         let mut payload = self.remove_as_payload(world, combat, frame, reference);

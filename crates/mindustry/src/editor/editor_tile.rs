@@ -26,10 +26,9 @@ impl EditorTile {
         in_game: bool,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) {
+    ) -> std::io::Result<()> {
         if in_game || editor.is_loading() || world.is_generating() {
-            world.set_floor_ref_with_context(x, y, floor, access, frame);
-            return;
+            return world.set_floor_ref_with_context(x, y, floor, access, frame);
         }
         let previous = world.tiles.getn(x, y).floor.clone();
         if world.resolve_block(&floor).is_overlay() {
@@ -39,12 +38,12 @@ impl EditorTile {
                 .has_surface(world.resolve_block(&previous))
                 || !world.floor(&floor).unwrap().needs_surface;
             if allowed {
-                Self::set_overlay(editor, world, x, y, floor, in_game, access, frame);
+                return Self::set_overlay(editor, world, x, y, floor, in_game, access, frame);
             }
-            return;
+            return Ok(());
         }
         if previous == floor {
-            return;
+            return Ok(());
         }
         editor.add_tile_op(TileOp::get(
             x,
@@ -56,7 +55,8 @@ impl EditorTile {
         // the in-game floor/indexer change path.
         world.floor_changes = world.floor_changes.wrapping_add(1);
         world.tiles.getn_mut(x, y).floor = floor;
-        EnvironmentRuntime::floor_changed(world, x, y);
+        EnvironmentRuntime::floor_changed(world, x, y, frame.services.headless);
+        Ok(())
     }
 
     pub fn set_overlay(
@@ -68,10 +68,9 @@ impl EditorTile {
         in_game: bool,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) {
+    ) -> std::io::Result<()> {
         if in_game || editor.is_loading() || world.is_generating() {
-            world.set_overlay_ref_with_context(x, y, overlay, access, frame);
-            return;
+            return world.set_overlay_ref_with_context(x, y, overlay, access, frame);
         }
         let tile = world.tiles.getn(x, y);
         let disallowed = {
@@ -83,11 +82,8 @@ impl EditorTile {
                     || !floor.supports_overlay
                     || !target.supports_being_overlaid)
         };
-        if disallowed {
-            return;
-        }
-        if tile.overlay == overlay {
-            return;
+        if disallowed || tile.overlay == overlay {
+            return Ok(());
         }
         editor.add_tile_op(TileOp::get(
             x,
@@ -95,10 +91,11 @@ impl EditorTile {
             OperationType::Overlay,
             world.resolve_block(&tile.overlay).id as i32,
         ));
-        world.set_overlay_ref_with_context(x, y, overlay, access, frame);
+        world.set_overlay_ref_with_context(x, y, overlay, access, frame)?;
         world.floor_changes = world.floor_changes.wrapping_add(1);
         let tile_ref = world.tiles.getn(x, y).object_ref();
-        EnvironmentRuntime::overlay_changed_on_tile(world, &tile_ref);
+        EnvironmentRuntime::overlay_changed_on_tile(world, &tile_ref, frame.services.headless);
+        Ok(())
     }
 
     pub fn set_block(
@@ -193,7 +190,7 @@ impl EditorTile {
         }
         editor.invalidations.invalidate_linked_ref(world, tile_ref);
         world.tile_changes = world.tile_changes.wrapping_add(1);
-        EnvironmentRuntime::block_changed_on_tile(world, tile_ref);
+        EnvironmentRuntime::block_changed_on_tile(world, tile_ref, frame.services.headless);
         Ok(())
     }
 

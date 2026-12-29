@@ -2,6 +2,7 @@
 
 use crate::TeamId;
 use crate::{arc::math::Rand, game::GameState, world::meta::BlockFlag};
+use std::cell::{RefCell, RefMut};
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -482,7 +483,7 @@ pub struct Pathfinder {
     pub width: i32,
     pub height: i32,
     pub tiles: Vec<PathTile>,
-    pub fields: BTreeMap<(TeamId, PathCost, u8), Flowfield>,
+    pub fields: RefCell<BTreeMap<(TeamId, PathCost, u8), Flowfield>>,
     pub needs_refresh: bool,
     pub last_refresh_time: u64,
 }
@@ -493,7 +494,7 @@ impl Pathfinder {
             width: world.width(),
             height: world.height(),
             tiles: vec![PathTile(0); (world.width() * world.height()) as usize],
-            fields: BTreeMap::new(),
+            fields: RefCell::new(BTreeMap::new()),
             needs_refresh: false,
             last_refresh_time: 0,
         };
@@ -627,6 +628,7 @@ impl Pathfinder {
     ) {
         let field = self
             .fields
+            .get_mut()
             .get_mut(&(team, cost, field_type))
             .expect("The flowfield is registered before querying its target");
         if field.refresh_rate > 0
@@ -640,22 +642,24 @@ impl Pathfinder {
         }
     }
 
+    /// The first query records the field's actual targets. Registration and
+    /// frontier work happen in the next pathfinder update, or during preload.
     pub fn get_field(
-        &mut self,
+        &self,
         team: TeamId,
         cost: PathCost,
         field_type: u8,
-        targets: impl IntoIterator<Item = i32>,
+        targets: impl FnOnce() -> Vec<i32>,
         now_ms: u64,
-    ) -> &mut Flowfield {
-        self.fields
-            .entry((team, cost, field_type))
-            .or_insert_with(|| {
+    ) -> RefMut<'_, Flowfield> {
+        RefMut::map(self.fields.borrow_mut(), |fields| {
+            fields.entry((team, cost, field_type)).or_insert_with(|| {
                 let mut field = Flowfield::new(self.width, self.height, 1, team, cost);
-                field.replace_targets(targets);
-                field.register(now_ms);
+                field.replace_targets(targets());
+                field.last_update_time = now_ms;
                 field
             })
+        })
     }
 
     pub fn refresh_targets(
@@ -668,7 +672,10 @@ impl Pathfinder {
         }
         self.last_refresh_time = now_ms;
         self.needs_refresh = false;
-        for (&(team, cost, kind), field) in &mut self.fields {
+        for (&(team, cost, kind), field) in self.fields.get_mut() {
+            if !field.initialized {
+                continue;
+            }
             if field.needs_refresh() {
                 field.replace_targets(positions(team, cost, kind));
             }
@@ -677,7 +684,10 @@ impl Pathfinder {
     }
 
     pub fn update(&mut self, budget: Option<Duration>) {
-        for field in self.fields.values_mut() {
+        for field in self.fields.get_mut().values_mut() {
+            if !field.initialized {
+                field.register(field.last_update_time);
+            }
             if field.dirty && field.frontier.is_empty() {
                 field.update_targets();
                 field.dirty = false;

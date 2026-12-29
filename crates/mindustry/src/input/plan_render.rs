@@ -952,8 +952,13 @@ mod tests {
                 width: 80.0,
                 height: 80.0,
             };
-            let mut renderer =
-                PlanRenderer::new(&self.world, &Atlas, PlanRenderOptions::default(), "remote");
+            let mut renderer = PlanRenderer::new(
+                &self.world,
+                &self.units,
+                &Atlas,
+                PlanRenderOptions::default(),
+                "remote",
+            );
             let mut draw = DrawList::new();
             InputHandler::draw_other_build_plans(
                 &context,
@@ -1255,7 +1260,7 @@ mod tests {
             height: 80.0,
         };
         let mut renderer =
-            PlanRenderer::new(&world, &Atlas, PlanRenderOptions::default(), "placement");
+            PlanRenderer::new(&world, &units, &Atlas, PlanRenderOptions::default(), "placement");
         let mut draw = DrawList::new();
         input.draw_bottom(
             &context,

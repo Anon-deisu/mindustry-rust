@@ -34,13 +34,13 @@ impl ContentLoader {
     pub fn create_base_content(&mut self) -> Result<BaseContent, DuplicateContentName> {
         let mut commands = crate::ai::unit_command::UnitCommand::load_all(&mut self.registry)?;
         let items = Items::load(&mut self.registry)?;
-        let mut stances = crate::ai::unit_stance::UnitStance::load_all(
+        let stances = crate::ai::unit_stance::UnitStance::load_all(
             &mut self.registry,
             &mut commands,
             &items.all,
         )?;
-        let mut statuses = StatusEffects::load(&mut self.registry)?;
-        let mut liquids = Liquids::load(&mut self.registry)?;
+        let statuses = StatusEffects::load(&mut self.registry)?;
+        let liquids = Liquids::load(&mut self.registry)?;
         crate::content::UnitTypes::register_names(&mut self.registry)?;
         let blocks = Blocks::load(&mut self.registry, &items.all, &liquids.all)?;
         let weathers = crate::content::Weathers::load(&mut self.registry)?;
@@ -49,9 +49,8 @@ impl ContentLoader {
         }
         self.weather_defs = weathers.all;
         let planets = crate::content::Planets::load(&mut self.registry, items.all.len())?;
-        statuses.init();
-        liquids.init();
-        stances.init_all();
+        // The shared init pass runs after deferred mod reads. At this point
+        // even a built-in status can still have its init block replaced.
         let mut world = blocks.into_world(items.all, liquids.all);
         world.unit_commands = commands;
         world.unit_stances = stances;

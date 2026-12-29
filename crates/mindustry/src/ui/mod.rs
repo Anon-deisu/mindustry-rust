@@ -373,8 +373,15 @@ impl Ui {
         }
         self.difficulty_guide.input(event, &self.bundle, metrics)
     }
-    pub fn prepare(&mut self, metrics: &impl element::TextMetrics) {
+    pub fn prepare(
+        &mut self,
+        metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
+    ) {
         self.logic_dialog.prepare(metrics);
+        if self.paused_dialog.shown {
+            self.paused_dialog.prepare(metrics, assets);
+        }
     }
     pub fn input_editor_maps(
         &mut self,
@@ -671,15 +678,17 @@ impl Ui {
         }
         let mut text_commands = Vec::new();
         let choices = self.menus.input(event.clone(), metrics, &mut text_commands)?;
-        Ok(Some(text_commands.into_iter()
-            .map(UiAction::TextFieldCommand)
-            .chain(choices.into_iter().map(UiAction::MenuCommand))
-            .collect()))
+        Ok(Some(
+            text_commands.into_iter()
+                .map(UiAction::TextFieldCommand)
+                .chain(choices.into_iter().map(UiAction::MenuCommand))
+                .collect(),
+        ))
     }
     pub fn input_editor_selection(
         &mut self,
         event: &UiInput,
-        world: &crate::core::World,
+        world: &mut crate::core::World,
         metrics: &impl element::TextMetrics,
         assets: &impl menu_builder::MenuAssetSource,
     ) -> std::io::Result<Option<Vec<UiAction>>> {
@@ -769,14 +778,14 @@ impl Ui {
         planets: &mut crate::content::Planets,
         presets: &crate::content::SectorPresets,
         tree: &crate::content::tech_tree::TechTree,
-        saves: &crate::game::Saves,
-    ) -> Vec<UiAction> {
+        metrics: &impl element::TextMetrics,
+    ) -> std::io::Result<Vec<UiAction>> {
         if let Some(actions) = self.input_overlay(&event) {
-            return actions;
+            return Ok(actions);
         }
         if self.planet_dialog.campaign_rules.shown {
             let id = self.planet_dialog.campaign_rules.planet.unwrap();
-            return self
+            return Ok(self
                 .planet_dialog
                 .campaign_rules
                 .input(event, &mut planets.all[id as usize])
@@ -786,7 +795,7 @@ impl Ui {
                     )
                 })
                 .into_iter()
-                .collect();
+                .collect());
         }
         let view = dialogs::research_dialog::CampaignView {
             logic,
@@ -796,18 +805,18 @@ impl Ui {
             bundle: &self.bundle,
         };
         if self.research_dialog.shown {
-            return self
+            return Ok(self
                 .research_dialog
                 .input(event, &view)
                 .map(UiAction::ResearchCommand)
                 .into_iter()
-                .collect();
+                .collect());
         }
-        self.planet_dialog
-            .input(event, &view, saves)
-            .map(UiAction::PlanetCommand)
-            .into_iter()
-            .collect()
+        let mut actions = self.planet_dialog.input_search(&event, &view, metrics)?;
+        if let Some(command) = self.planet_dialog.input(event, &view, &mut self.menus) {
+            actions.push(UiAction::PlanetCommand(command));
+        }
+        Ok(actions)
     }
     pub fn draw_campaign(
         &mut self,
@@ -831,7 +840,7 @@ impl Ui {
         list.z = crate::graphics::Layer::MAX + 1.0;
         if self.planet_dialog.shown {
             self.planet_dialog
-                .draw(list, &view, saves, &self.styles, atlas, icons);
+                .draw(list, &view, saves, &self.styles, atlas, icons, metrics);
         }
         if self.research_dialog.shown {
             self.research_dialog
@@ -844,12 +853,15 @@ impl Ui {
                 &planets.all[id as usize],
                 &self.bundle,
                 &self.styles,
+                metrics,
+                atlas,
             );
         }
     }
     pub fn update_logic_dialog(&mut self, logic: &crate::core::Logic, delta_ticks: f32) {
         self.message_config.update(&logic.world, &logic.units);
         if self.logic_dialog.shown {
+            self.logic_dialog.canvas.refresh_pickers(logic);
             self.logic_dialog
                 .refresh_world_variables(&logic.world, &logic.units, delta_ticks);
         }
@@ -871,7 +883,8 @@ impl Ui {
                 }
             };
             if actions.iter().any(|action| {
-                matches!(action, UiAction::SettingsChanged(change) if change.name == "uiEdgePadding")
+                matches!(action, UiAction::SettingsChanged(change)
+                    if matches!(change.name.as_str(), "uiEdgePadding" | "macnotch"))
             }) {
                 self.update_margins();
             }
@@ -939,10 +952,10 @@ impl Ui {
         Self {
             tooltips,
             hand_cursor: Default::default(),
+            menu: MenuFragment::new(version, &bundle, settings.settings.get_int("uiscale")),
             bundle,
             styles,
             announcements: announcements::Announcements::default(),
-            menu: MenuFragment::new(version),
             menus: menus::Menus::default(),
             minimap: minimap::Minimap::default(),
             labels: crate::entities::world_labels::WorldLabelUi::default(),
@@ -1022,9 +1035,16 @@ impl Ui {
         platform.margin_right = (right + horizontal) as f32;
         platform.margin_top = (top + vertical) as f32;
         platform.margin_bottom = (bottom + vertical) as f32;
+        // Vars.macNotchHeight is in unscaled scene units, unlike the safe insets.
+        platform.mac_notch_height = if self.settings.settings.get_bool("macnotch") {
+            32.0
+        } else {
+            0.0
+        };
         self.hud.set_mobile_platform(*platform);
         self.placement.set_margins(*platform);
         self.chat.mobile = platform.mobile;
+        self.paused_dialog.resize(width, height, self.scale, *platform);
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.viewport = [width, height];
@@ -1051,9 +1071,13 @@ impl Ui {
         self.wave_info.resize(width, height, scale);
         self.logic_dialog.resize(width, height, scale);
         self.effects.resize(width, height, scale);
+        self.planet_dialog.mobile = self.menu.platform.mobile;
         self.planet_dialog.resize(width, height, scale);
         self.research_dialog.resize(width, height, scale);
         self.schematics.resize(width, height, scale);
+        self.join.mobile = self.menu.platform.mobile;
+        self.host.mobile = self.menu.platform.mobile;
+        self.host.steam = self.menu.platform.steam;
         self.join.resize(width, height, scale);
         self.host.resize(width, height, scale);
         self.admins.resize(width, height, scale);
@@ -1080,7 +1104,6 @@ impl Ui {
         self.discord.resize(width, height, scale);
         self.settings.resize(width, height, scale);
         self.language.resize(width, height, scale);
-        self.paused_dialog.resize(width, height, scale);
         self.load_dialog.resize(width, height, scale);
         self.save_dialog.resize(width, height, scale);
         self.loading.resize(width, height, scale);
@@ -1103,13 +1126,18 @@ impl Ui {
         self.custom.play.custom_rules.set_planets(planets);
         self.game_rules.set_planets(planets);
     }
-    pub fn apply_rules_planet(&mut self, id: crate::ContentId, planets: &crate::content::Planets) {
+    pub fn apply_rules_planet(
+        &mut self,
+        id: crate::ContentId,
+        planets: &crate::content::Planets,
+        registry: &crate::content::ContentRegistry,
+    ) -> Result<(), String> {
         let planet = &planets.all[id as usize];
         if self.game_rules.shown {
             self.game_rules
-                .apply_planet(self.game_rules_value.as_mut().unwrap(), planet);
+                .apply_planet(self.game_rules_value.as_mut().unwrap(), planet, registry)
         } else {
-            self.custom.play.apply_rules_planet(planet);
+            self.custom.play.apply_rules_planet(planet, registry)
         }
     }
     pub fn set_rules_clipboard_available(&mut self, text: Option<&str>) {
@@ -1179,6 +1207,7 @@ impl Ui {
         self.game_rules_value.take().unwrap()
     }
     pub fn load_persistent_ui(&mut self) {
+        self.hud.editor_blocks.load_favorites(&self.settings.settings);
         self.custom.list.settings = self.settings.settings.get_json(
             "editormapviewsettings",
             dialogs::map_list_dialog::MapViewSettings::default,
@@ -1186,7 +1215,7 @@ impl Ui {
         self.editor_maps.list.settings = self.custom.list.settings.clone();
     }
     pub fn set_game_state(&mut self, menu: bool, paused: bool) {
-        self.menu.visible = menu;
+        self.menu.visible = menu && !self.editor.shown;
         self.paused = paused;
     }
     pub fn sync_game(&mut self, state: &crate::game::GameState) {
@@ -1202,10 +1231,13 @@ impl Ui {
             .set_world_size(world.width(), world.height());
     }
     pub fn has_dialog(&self) -> bool {
-        self.editor.shown || self.has_other_dialog()
+        self.editor.shown || self.paused_dialog.shown || self.has_other_dialog()
     }
     pub fn editor_selection_active(&self) -> bool {
-        self.editor.selection_active() && !self.has_other_dialog()
+        self.editor.selection_active() && !self.paused_dialog.shown && !self.has_other_dialog()
+    }
+    pub fn pause_active(&self) -> bool {
+        self.paused_dialog.shown && !self.editor.shown && !self.has_other_dialog()
     }
     fn has_other_dialog(&self) -> bool {
         self.content_info.shown
@@ -1219,7 +1251,6 @@ impl Ui {
             || self.language.shown
             || self.settings.shown
             || self.settings.confirming_scale()
-            || self.paused_dialog.shown
             || self.about.shown
             || self.custom.shown()
             || self.game_rules.shown
@@ -1249,6 +1280,7 @@ impl Ui {
             || self.game_data.shown
             || self.controls.shown
             || self.building_color.shown
+            || self.hud.editor_blocks.color_picker.shown
             || self.message_config.shown
             || self.planet_dialog.campaign_rules.shown
             || self.planet_dialog.loadouts.shown
@@ -1316,90 +1348,63 @@ impl Ui {
         event: UiInput,
         logic: &mut crate::core::Logic,
         saves: &crate::game::Saves,
-    ) -> (
+        metrics: &impl element::TextMetrics,
+    ) -> std::io::Result<(
         Vec<UiAction>,
         Vec<(
             dialogs::load_dialog::SaveDialogKind,
             dialogs::load_dialog::SaveDialogCommand,
         )>,
-    ) {
-        use dialogs::load_dialog::SaveDialogKind;
+    )> {
         use dialogs::paused_dialog::PauseCommand;
         if let Some(actions) = self.input_overlay(&event) {
-            return (actions, Vec::new());
+            return Ok((actions, Vec::new()));
         }
-        if self.save_dialog.shown {
-            let commands = self
-                .save_dialog
-                .input(event, saves, &mut self.settings.settings, &self.bundle)
-                .into_iter()
-                .map(|command| (SaveDialogKind::Save, command))
-                .collect();
-            if let Some(label) = self.save_dialog.loading_label() {
-                self.loading.show(label);
-            }
-            return (Vec::new(), commands);
-        }
-        if self.load_dialog.shown {
-            let commands = self
-                .load_dialog
-                .input(event, saves, &mut self.settings.settings, &self.bundle)
-                .into_iter()
-                .map(|command| (SaveDialogKind::Load, command))
-                .collect();
-            if let Some(label) = self.load_dialog.loading_label() {
-                self.loading.show(label);
-            }
-            return (Vec::new(), commands);
+        if self.save_dialog.shown || self.load_dialog.shown {
+            let dialog = if self.save_dialog.shown {
+                &mut self.save_dialog.dialog
+            } else {
+                &mut self.load_dialog
+            };
+            let (actions, command) = dialog.input(
+                event,
+                saves,
+                &mut self.settings.settings,
+                &mut self.menus,
+                &mut self.error_message,
+                metrics,
+            )?;
+            return Ok((actions, command.into_iter().map(|c| (dialog.kind, c)).collect()));
         }
         let mut actions = self.input_game(event, logic);
         actions.retain(|action| match action {
             UiAction::LoadGame | UiAction::PauseCommand(PauseCommand::LoadGame) => {
-                self.load_dialog.show();
+                self.load_dialog.show(self.menu.platform.mobile);
                 false
             }
             UiAction::PauseCommand(PauseCommand::SaveGame) => {
-                self.save_dialog.show();
+                self.save_dialog.show(self.menu.platform.mobile);
                 false
             }
             _ => true,
         });
-        (actions, Vec::new())
+        Ok((actions, Vec::new()))
     }
-    pub fn enter_saves(
+    pub fn begin_save_command(
         &mut self,
-        saves: &crate::game::Saves,
-    ) -> Vec<(
-        dialogs::load_dialog::SaveDialogKind,
-        dialogs::load_dialog::SaveDialogCommand,
-    )> {
-        use dialogs::load_dialog::SaveDialogKind;
-        if self.error_message.shown() || self.loading.captures_input() {
-            return Vec::new();
+        kind: dialogs::load_dialog::SaveDialogKind,
+        command: &dialogs::load_dialog::SaveDialogCommand,
+    ) {
+        use dialogs::load_dialog::{SaveDialogCommand, SaveDialogKind};
+        match kind {
+            SaveDialogKind::Save => self.save_dialog.begin(command),
+            SaveDialogKind::Load => self.load_dialog.begin(command),
         }
-        let commands = if self.save_dialog.shown {
-            self.save_dialog
-                .enter(saves, &mut self.settings.settings)
-                .into_iter()
-                .map(|command| (SaveDialogKind::Save, command))
-                .collect()
-        } else if self.load_dialog.shown {
-            self.load_dialog
-                .enter(saves, &mut self.settings.settings)
-                .into_iter()
-                .map(|command| (SaveDialogKind::Load, command))
-                .collect()
+        self.loading.show(if matches!(command, SaveDialogCommand::Load(_)) {
+            "@loading"
         } else {
-            Vec::new()
-        };
-        if let Some(label) = self
-            .save_dialog
-            .loading_label()
-            .or_else(|| self.load_dialog.loading_label())
-        {
-            self.loading.show(label);
-        }
-        commands
+            "@saving"
+        });
     }
     pub fn update_saves(&mut self, is_menu: bool) {
         self.save_dialog.update(is_menu);
@@ -1443,9 +1448,11 @@ impl Ui {
         self.loading.hide();
     }
     pub fn draw_saves(
-        &self,
+        &mut self,
         list: &mut DrawList,
         saves: &crate::game::Saves,
+        metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
         mut preview: impl FnMut(&crate::game::SaveSlot) -> Option<crate::graphics::draw::TextureRegion>,
         mut date: impl FnMut(i64) -> String,
     ) {
@@ -1456,6 +1463,9 @@ impl Ui {
                 &self.settings.settings,
                 &self.bundle,
                 &self.styles,
+                metrics,
+                assets,
+                self.menu.platform,
                 &mut preview,
                 &mut date,
             );
@@ -1467,6 +1477,9 @@ impl Ui {
                 &self.settings.settings,
                 &self.bundle,
                 &self.styles,
+                metrics,
+                assets,
+                self.menu.platform,
                 &mut preview,
                 &mut date,
             );
@@ -1615,7 +1628,7 @@ impl Ui {
             return actions;
         }
         if self.paused_dialog.shown {
-            let actions = self.paused_dialog.input(event);
+            let actions = self.paused_dialog.input(event, &mut self.menus);
             if actions.contains(&UiAction::Settings) {
                 self.settings.show();
                 return actions
@@ -1693,7 +1706,9 @@ impl Ui {
                 .into_iter()
                 .map(UiAction::JoinCommand),
         );
-        self.menu.update(delta_seconds);
+        if self.menu.visible {
+            self.menu.update(delta_seconds);
+        }
         self.hud.update(delta_seconds);
         for info in &mut self.info_fades {
             info.elapsed += delta_seconds;
@@ -1731,8 +1746,14 @@ impl Ui {
         metrics: &impl element::TextMetrics,
     ) {
         list.z = crate::graphics::Layer::MAX + 1.0;
-        self.menus
-            .draw(list, &self.bundle, &self.styles, atlas, metrics, self.menu.platform);
+        self.menus.draw(
+            list,
+            &self.bundle,
+            &self.styles,
+            atlas,
+            metrics,
+            self.menu.platform,
+        );
     }
     pub fn show_player_color(&mut self, color: crate::arc::graphics::Color) {
         self.player_palette.show(color);
@@ -1768,8 +1789,16 @@ impl Ui {
         self.error_message.show_exception(self.bundle.resolve(text), error);
     }
     pub fn show_info_fade(&mut self, text: impl Into<String>) {
+        self.show_info_fade_duration(text, 7.0);
+    }
+    pub fn show_info_fade_duration(&mut self, text: impl Into<String>, duration: f32) {
+        let margin_top = if self.menu.visible {
+            0.0
+        } else {
+            self.hud.core_info_preferred_height() / 2.0
+        };
         self.info_fades
-            .push(notifications::InfoFade::new(text, 7.0));
+            .push(notifications::InfoFade::new(text, duration, margin_top));
     }
     /// Recomputes canonical production/logistics stats on every show, as ContentInfoDialog requires.
     pub fn show_block_info(
@@ -1827,6 +1856,7 @@ impl Ui {
         };
         let block = world.resolve_block(reference);
         world.logistics.append_stats(reference, block, &mut stats);
+        world.processors.append_stats(block, &mut stats);
         let stat_planet = if self.planet_dialog.shown {
             Some(self.planet_dialog.state.planet)
         } else {
@@ -2063,8 +2093,32 @@ impl Ui {
     ) {
         list.z = crate::graphics::Layer::MAX + 1.0;
         list.reset();
-        self.menu.draw(list, &self.bundle, &self.styles);
+        self.draw_menu(list, metrics, assets);
+        self.draw_paused(list, metrics, assets);
         self.draw_dialogs(list, metrics, assets);
+    }
+    pub fn draw_menu(
+        &self,
+        list: &mut DrawList,
+        metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
+    ) {
+        self.menu.draw(
+            list, &self.bundle, &self.styles, metrics, assets, !self.has_dialog(),
+        );
+    }
+    pub fn draw_paused(
+        &self,
+        list: &mut DrawList,
+        metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
+    ) {
+        if self.paused_dialog.shown {
+            list.z = crate::graphics::Layer::MAX + 1.0;
+            self.paused_dialog.draw(
+                list, &self.bundle, &self.styles, metrics, assets, self.pause_active(),
+            );
+        }
     }
     pub fn draw_dialogs(
         &mut self,
@@ -2078,9 +2132,6 @@ impl Ui {
         }
         if self.custom.shown() {
             self.custom.draw(list, &self.bundle, &self.styles);
-        }
-        if self.paused_dialog.shown {
-            self.paused_dialog.draw(list, &self.bundle, &self.styles);
         }
         if self.game_rules.shown {
             self.game_rules.draw(
@@ -2101,10 +2152,10 @@ impl Ui {
             self.discord.draw(list, &self.bundle, &self.styles);
         }
         if self.join.shown {
-            self.join.draw(list, &self.bundle, &self.styles);
+            self.join.draw(list, &self.bundle, &self.styles, metrics, assets);
         }
         if self.host.shown {
-            self.host.draw(list, &self.bundle, &self.styles);
+            self.host.draw(list, &self.bundle, &self.styles, metrics, assets);
         }
         if self.admins.shown {
             self.admins.draw(list, &self.bundle, &self.styles);
@@ -2119,7 +2170,7 @@ impl Ui {
             self.traces.draw(list, &self.bundle, &self.styles);
         }
         if self.mods.shown {
-            self.mods.draw(list, &self.bundle, &self.styles);
+            self.mods.draw(list, &self.bundle, &self.styles, metrics, assets);
         }
         if self.mod_browser.shown {
             self.mod_browser
@@ -2140,6 +2191,15 @@ impl Ui {
     }
     /// Draw exactly once, after all context-backed dialogs, so global modal overlays are not
     /// composited repeatedly or covered by an editor/campaign child.
+    fn scene_bounds(&self) -> element::Bounds {
+        let p = self.menu.platform;
+        element::Bounds::new(
+            p.margin_left,
+            p.margin_bottom,
+            self.viewport[0] - p.margin_left - p.margin_right,
+            self.viewport[1] - p.margin_bottom - p.margin_top,
+        )
+    }
     pub fn draw_announcements(
         &self,
         list: &mut DrawList,
@@ -2148,9 +2208,19 @@ impl Ui {
     ) {
         if in_menu {
             self.announcements.clear_messages();
-        } else if self.hud.shown {
+        } else {
             self.announcements
-                .draw(list, metrics, &self.bundle, self.viewport, self.scale);
+                .set_core_info_margin(self.hud.core_info_preferred_height() / 2.0);
+            if self.hud.shown {
+                self.announcements.draw(
+                    list,
+                    metrics,
+                    &self.bundle,
+                    self.viewport,
+                    self.scene_bounds(),
+                    self.scale,
+                );
+            }
         }
     }
     pub fn draw_overlays(
@@ -2169,7 +2239,7 @@ impl Ui {
             self.viewport, self.scale, self.menu.platform,
         );
         for info in &self.info_fades {
-            info.draw(list, &self.bundle, self.viewport, self.scale);
+            info.draw(list, &self.bundle, self.scene_bounds(), self.scale);
         }
     }
 }

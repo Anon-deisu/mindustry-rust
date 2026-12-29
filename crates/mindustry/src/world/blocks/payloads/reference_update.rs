@@ -32,6 +32,9 @@ pub(crate) fn needs_reference_update(payload: &Payload, world: &World) -> Option
                 LogisticsBlock::LongPowerNode(_)
                     | LogisticsBlock::SolarGenerator(_)
                     | LogisticsBlock::PowerGenerator(_)
+                    | LogisticsBlock::PowerDiode(_)
+                    | LogisticsBlock::NuclearReactor(_)
+                    | LogisticsBlock::ImpactReactor(_)
                     | LogisticsBlock::VariableReactor(_)
                     | LogisticsBlock::ConsumeGenerator(_)
                     | LogisticsBlock::HeaterGenerator(_)
@@ -77,6 +80,9 @@ pub(crate) fn update_power_payload_ref(
     match kind {
         LogisticsBlockKind::SolarGenerator
         | LogisticsBlockKind::LongPowerNode
+        | LogisticsBlockKind::PowerDiode
+        | LogisticsBlockKind::NuclearReactor
+        | LogisticsBlockKind::ImpactReactor
         | LogisticsBlockKind::PowerGenerator => {
             crate::world::blocks::power::payload::update_power_payload(
                 world,

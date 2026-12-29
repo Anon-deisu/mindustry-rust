@@ -4,6 +4,7 @@ use crate::{
     arc::{
         math::Rand,
         settings::{SettingValue, Settings},
+        util::{Timekeeper, log, strings::format_byte_count},
     },
     content::ContentRegistry,
     core::{Logic, Version},
@@ -53,9 +54,9 @@ pub struct NetClient {
     pub last_sent: i32,
     removed: HashSet<EntityId>,
     asset_results: Option<Receiver<io::Result<Option<Vec<u8>>>>>,
-    last_player_sync: i64,
-    last_ping: i64,
-    last_plan_sync: i64,
+    player_sync_time: Timekeeper,
+    ping_time: Timekeeper,
+    plan_sync_time: Timekeeper,
     custom_packet_handlers: HashMap<String, ClientPacketHandlers>,
     custom_binary_packet_handlers: HashMap<String, ClientBinaryPacketHandlers>,
 }
@@ -76,9 +77,9 @@ impl NetClient {
             last_sent: 0,
             removed: HashSet::new(),
             asset_results: None,
-            last_player_sync: 0,
-            last_ping: 0,
-            last_plan_sync: 0,
+            player_sync_time: Timekeeper::of_millis(66),
+            ping_time: Timekeeper::of_seconds(1.0),
+            plan_sync_time: Timekeeper::of_seconds(0.5),
             custom_packet_handlers: HashMap::new(),
             custom_binary_packet_handlers: HashMap::new(),
         }
@@ -176,8 +177,11 @@ impl NetClient {
     pub fn begin_connecting(&mut self) {
         self.connecting = true;
     }
-    pub fn world_data_begin(&mut self, net: &mut Net) {
+    /// WorldDataBegin clears used IDs after Groups.clear and before ResetEvent.
+    pub fn clear_removed_entities(&mut self) {
         self.removed.clear();
+    }
+    pub fn world_data_begin(&mut self, net: &mut Net) {
         self.connecting = true;
         self.asset_results = None;
         net.set_client_loaded(false);
@@ -200,10 +204,15 @@ impl NetClient {
     pub fn received_snapshot(&mut self) {
         self.last_snapshot_timestamp = now_millis();
     }
-    pub fn disconnect_quietly(&mut self, net: &mut Net) -> io::Result<()> {
-        self.quiet = true;
+    /// The Disconnect listener ends the pending load without changing whether
+    /// the caller asked for a quiet disconnect. update() closes Net in the menu.
+    pub fn finish_disconnected(&mut self) {
         self.connecting = false;
         self.asset_results = None;
+    }
+    pub fn disconnect_quietly(&mut self, net: &mut Net) -> io::Result<()> {
+        self.quiet = true;
+        self.finish_disconnected();
         net.disconnect()
     }
     pub fn disconnect_no_reset(&mut self, net: &mut Net) -> io::Result<()> {
@@ -214,7 +223,7 @@ impl NetClient {
     }
     pub fn reset(&mut self, net: &mut Net) {
         net.set_client_loaded(false);
-        self.removed.clear();
+        self.clear_removed_entities();
         self.timeout_time = 0.0;
         self.connecting = true;
         self.quiet_reset = false;
@@ -237,10 +246,12 @@ impl NetClient {
         system_locale: &str,
         clear_groups: impl FnOnce(&mut NetClient, &mut Net, &mut Logic, &mut Settings) -> io::Result<()>,
     ) -> io::Result<()> {
+        log::info!("Connecting to server: {address}");
         logic.players.player_mut(local_player).admin = false;
         self.reset(net);
         clear_groups(self, net, logic, settings)?;
         if !net.client() {
+            log::info!("Connection canceled.");
             return self.disconnect_quietly(net);
         }
         let configured_locale = settings.get_string_or("locale", "default");
@@ -289,6 +300,10 @@ impl NetClient {
             &mut C,
         ) -> io::Result<()>,
     ) -> io::Result<RpcPacket> {
+        log::info!(
+            "Received world data: {}",
+            format_byte_count(stream.stream.get_ref().len() as i64 - stream.stream.position() as i64)
+        );
         let mut input = ZlibDecoder::new(stream.stream);
         load_world(self, logic, net, &mut input, context)?;
         for entity in logic.world.all_entities.copy() {
@@ -322,6 +337,7 @@ impl NetClient {
             .filter(|(_, hash)| cache.get_bytes(hash).is_none())
             .map(|(index, _)| index as i16)
             .collect::<Vec<_>>();
+        log::info!("Requesting {} asset(s) from the server.", missing.len());
         net.send_rpc(&RpcPacket::new(RpcId::RequestAssets, |out| {
             type_io::write_shorts(out, &missing)
         })?)
@@ -381,6 +397,7 @@ impl NetClient {
         registry: &ContentRegistry,
     ) -> io::Result<()> {
         logic.state.rules = packet.read(|input| type_io::read_rules(input, registry))?;
+        logic.state.rules.objectives.bind_texture_buildings(&logic.world);
         Ok(())
     }
     // NetClient.setRule reads a single field into the live Rules object. A
@@ -400,10 +417,14 @@ impl NetClient {
             logic
                 .state
                 .rules
-                .read_json_fields(&serde_json::json!({ (name): value }), registry)
+                .read_named_json_field(&name, &value, registry)?;
+            if name == "objectives" {
+                logic.state.rules.objectives.bind_texture_buildings(&logic.world);
+            }
+            Ok::<_, String>(())
         };
         if let Err(error) = read() {
-            eprintln!("Failed to read rule: {error}");
+            crate::arc::util::log::error!("Failed to read rule: {error}");
         }
         Ok(())
     }
@@ -415,6 +436,7 @@ impl NetClient {
     ) -> io::Result<()> {
         logic.state.rules.objectives =
             packet.read(|input| type_io::read_objectives(input, registry))?;
+        logic.state.rules.objectives.bind_texture_buildings(&logic.world);
         Ok(())
     }
 
@@ -501,16 +523,18 @@ impl NetClient {
         Ok(())
     }
     pub fn block_snapshot(
-        &mut self,
         world: &mut crate::core::World,
-        registry: &ContentRegistry,
-        header: &crate::io::save_version::ContentHeader,
-        rules: &crate::game::Rules,
+        units: &mut crate::entities::UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         packet: &RpcPacket,
-        mut entities: Option<&mut crate::io::map_io::MapEntityContext<'_>>,
+        time: f32,
     ) -> io::Result<()> {
         let (amount, bytes) =
             packet.read(|input| Ok((input.read_i16()?, type_io::read_bytes(input)?)))?;
+        let registry = frame.services.registry;
+        let header = crate::io::save_runtime::content_header(registry);
+        let mut access = crate::entities::UnitCombatAccess::new(units);
         let mut input = Reads::new(bytes.as_slice());
         for _ in 0..amount {
             let position = input.read_i32()?;
@@ -518,23 +542,33 @@ impl NetClient {
             // Java logs and breaks on a missing building, discarding the
             // remainder of this unreliable batch while keeping the connection.
             let Some(building) = world.build_at(position) else {
+                let tile = world.tile_at(position).map_or_else(
+                    || "null".to_owned(),
+                    |tile| format!("[{},{}]", tile.x, tile.y),
+                );
+                log::warn!("Missing entity at {tile}. Skipping block snapshot.");
                 break;
             };
             let actual_block_id = world.resolve_block(&building.block).id;
             if actual_block_id != block {
-                // Java handles a mismatch the same way as a missing entity.
+                let tile = world.tile_at(position).unwrap();
+                log::warn!(
+                    "Block ID mismatch at [{},{}]: {actual_block_id} != {block}. Skipping block snapshot.",
+                    tile.x, tile.y,
+                );
                 break;
             }
             let id = building.id;
-            crate::io::building_sync::read_building_sync(
-                &mut input,
+            let mut reader = crate::io::entity_save::EntityReader {
                 world,
+                units: &mut *access.world,
+                frame,
                 registry,
-                header,
-                rules,
-                id,
-                entities.as_deref_mut(),
-            )?;
+                header: &header,
+                time,
+            };
+            crate::io::building_sync::read_building_sync(&mut input, &mut reader, id)?;
+            world.update_conveyor_after_read(id, combat, &mut access, frame)?;
         }
         Ok(())
     }
@@ -561,15 +595,25 @@ impl NetClient {
         }
         Ok(())
     }
-    pub fn hidden_snapshot(&mut self, logic: &mut Logic, ids: &[EntityId]) {
+    // Source: core/src/mindustry/entities/comp/UnitComp.java:handleSyncHidden
+    pub fn hidden_snapshot(
+        world: &mut crate::core::World,
+        units: &mut crate::entities::UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        ids: &[EntityId],
+    ) {
         for &id in ids {
             if let Some(crate::entities::sync_group::SyncEntity::Unit(reference)) =
-                logic.world.sync_entities.get_by_id(id)
+                world.sync_entities.get_by_id(id)
             {
-                logic
-                    .units
-                    .remove_ref(&mut logic.world, &mut logic.combat, &reference, None);
-                self.clear_removed_entity(reference.id());
+                units.remove_ref_with_frame(world, combat, frame, &reference, None);
+                frame
+                    .services
+                    .net_client
+                    .as_mut()
+                    .unwrap()
+                    .clear_removed_entity(reference.id());
             }
         }
     }
@@ -592,9 +636,7 @@ impl NetClient {
         if !net.client() || !logic.state.is_game() || self.connecting {
             return Ok(());
         }
-        let now = now_millis();
-        if now - self.last_player_sync > 66 {
-            self.last_player_sync = now;
+        if self.player_sync_time.poll() {
             crate::net::client_snapshot::send_client_snapshot(
                 net,
                 logic,
@@ -605,12 +647,10 @@ impl NetClient {
                 &mut self.last_sent,
             )?;
         }
-        if now - self.last_ping > 1000 {
-            self.last_ping = now;
+        if self.ping_time.poll() {
             self.send_ping(net)?;
         }
-        if now - self.last_plan_sync > 500 {
-            self.last_plan_sync = now;
+        if self.plan_sync_time.poll() {
             let player = logic.players.player_mut(local_player);
             player.last_preview_plan_group = player.last_preview_plan_group.wrapping_add(1);
             let group = player.last_preview_plan_group;
@@ -663,6 +703,7 @@ impl NetClient {
                 && self.last_snapshot_timestamp > 0
                 && now_millis() - self.last_snapshot_timestamp > ENTITY_SNAPSHOT_TIMEOUT
             {
+                log::error!("Timed out after not received UDP snapshots.");
                 self.quiet = true;
                 net.disconnect()?;
                 self.last_snapshot_timestamp = 0;
@@ -673,6 +714,7 @@ impl NetClient {
         } else {
             self.timeout_time += logic.time.delta;
             if self.timeout_time > DATA_TIMEOUT {
+                log::error!("Failed to load data!");
                 self.quiet = true;
                 net.disconnect()?;
                 self.timeout_time = 0.0;

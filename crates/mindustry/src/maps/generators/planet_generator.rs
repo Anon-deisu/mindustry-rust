@@ -3,6 +3,7 @@ use crate::{
     ContentId,
     arc::{
         math::{Rand, Vec3},
+        structs::ObjectMap,
         util::noise::Simplex,
     },
     content::{Blocks, Liquids, Weathers},
@@ -12,7 +13,7 @@ use crate::{
     type_::{Planet, Sector, SectorId, SectorRect, Weather, WeatherEntry},
     world::{Tile, TileGen, WorldParams},
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 /// State shared by the concrete procedural planet generators. The terrain passes
 /// operate on World directly; no parallel tile world is retained here.
@@ -143,7 +144,10 @@ impl PlanetGenerator {
             |sector: &Sector| sector.has_base(state) && !sector.is_attacked(state, network_client);
         if let Some(required) = required_loadout {
             if let Some(selected) = selected {
-                if valid(selected) && items(selected).has_seq(required) {
+                if selected.has_base(state)
+                    && items(selected).has_seq(required)
+                    && !selected.is_attacked(state, network_client)
+                {
                     return Some(selected.key);
                 }
             }
@@ -218,8 +222,7 @@ impl PlanetGenerator {
         world: &World,
         darkness: &impl Fn(&World, i32, i32) -> f32,
     ) -> Vec<ContentId> {
-        let mut counts: HashMap<ContentRef, i32> = HashMap::new();
-        let mut first_seen = Vec::new();
+        let mut counts = ObjectMap::<ContentRef, i32>::new();
         let mut content = HashSet::<ContentKey>::new();
         for tile in &world.tiles {
             if darkness(world, tile.x as i32, tile.y as i32) >= 3.0 {
@@ -252,16 +255,18 @@ impl PlanetGenerator {
                 .into_iter()
                 .flatten()
                 {
-                    if !counts.contains_key(&block) {
-                        first_seen.push(block.clone());
-                    }
-                    *counts.entry(block).or_insert(0) += 1;
+                    *counts.get_or_insert_with(block, || 0) += 1;
                 }
             }
         }
-        first_seen.sort_by_key(|block| -counts[block]);
-        first_seen.retain(|block| counts[block] >= 30);
-        let Some(dominant) = first_seen.first() else {
+        // ObjectIntMap.entries walks the backing slots. Java's stable sort
+        // retains this order, not tile order, when floor counts tie.
+        let Some((dominant, _)) = counts
+            .iter()
+            .map(|(block, count)| (block, *count.unwrap()))
+            .filter(|(_, count)| *count >= 30)
+            .min_by_key(|(_, count)| -*count)
+        else {
             return Vec::new();
         };
         let name = &world.resolve_block(dominant).name;

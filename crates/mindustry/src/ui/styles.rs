@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/ui/Styles.java
 use super::{
     element::{Bounds, WHITE, rgba},
-    fonts::icon_code,
+    fonts::{Cursor, icon_code},
 };
 use crate::{
     arc::graphics::Color,
@@ -18,6 +18,8 @@ pub enum Drawable {
     Icon(&'static str),
     Glyph(char),
     Region(crate::graphics::draw::TextureRegion),
+    /// The immediate scene lays out the background at the actor's bounds.
+    Actor(Cursor, Box<Drawable>),
 }
 
 impl Drawable {
@@ -36,6 +38,10 @@ impl Drawable {
         let mut color = tint;
         color.a *= parent_alpha;
         match self {
+            Self::Actor(cursor, drawable) => {
+                list.cursor_hit(bounds.rect(), *cursor);
+                drawable.draw_tinted(list, bounds, scale, tint, parent_alpha);
+            }
             Self::Glyph(code) => {
                 list.color = color;
                 list.glyph_drawable(*code, FontKind::Icon, bounds.rect());
@@ -226,6 +232,24 @@ impl Styles {
         ]);
         let mut styles = BTreeMap::new();
         Self::load_entries(&drawables, &mut styles);
+        // Arc's Button and Slider install listeners on the actor, not its
+        // label or glyph. A modal backdrop covers all older actors.
+        for style in styles.values_mut() {
+            for (&property, value) in &mut style.properties {
+                let StyleValue::Drawable(drawable) = value else { continue };
+                let cursor = match (style.kind, property) {
+                    ("DialogStyle", "stageBackground") => Cursor::Arrow,
+                    ("TextFieldStyle", "background" | "focusedBackground" | "invalidBackground" | "disabledBackground") => Cursor::Ibeam,
+                    ("ButtonStyle" | "TextButtonStyle" | "ImageButtonStyle", "up" | "over" | "down" | "checked" | "checkedOver")
+                    | ("SliderStyle", "background" | "knob" | "knobOver" | "knobDown")
+                    | ("CheckBoxStyle", "checkboxOn" | "checkboxOff" | "checkboxOnOver" | "checkboxOver") => Cursor::Hand,
+                    ("ButtonStyle" | "TextButtonStyle" | "ImageButtonStyle", "disabled")
+                    | ("CheckBoxStyle", "checkboxOnDisabled" | "checkboxOffDisabled") => Cursor::Arrow,
+                    _ => continue,
+                };
+                *drawable = Drawable::Actor(cursor, Box::new(drawable.clone()));
+            }
+        }
         Self { drawables, styles }
     }
 }
