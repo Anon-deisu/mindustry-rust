@@ -59,8 +59,10 @@ impl ShootAlternate {
         mut increment: Option<&mut dyn FnMut()>,
     ) -> Result<(), E> {
         for i in 0..self.base.shots {
-            let index = (total_shots.wrapping_add(i).wrapping_add(self.barrel_offset)
-                % self.barrels) as f32
+            let index = total_shots
+                .wrapping_add(i)
+                .wrapping_add(self.barrel_offset)
+                .wrapping_rem(self.barrels) as f32
                 - self.barrels.wrapping_sub(1) as f32 / 2.0;
             handler(
                 Shot::new(
