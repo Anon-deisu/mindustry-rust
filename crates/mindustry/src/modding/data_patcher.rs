@@ -1,10 +1,11 @@
 // Source: core/src/mindustry/mod/DataPatcher.java
 use super::{
     data::{ContentAsset, PatchAsset},
-    patch_fields::{Field, RequirementFieldIdentity, Stored, string},
+    patch_fields::{Field, PatchObject, RequirementFieldIdentity, Stored, string},
 };
 use crate::{
     ContentId,
+    ai::{UnitCommand, UnitStance},
     content::{ContentRegistry, Planets, SectorPresets},
     core::{Logic, World},
     ctype::{ContentKey, ContentRef, ContentType},
@@ -23,6 +24,48 @@ pub const MAX_IMAGE_SIZE: i32 = 2000;
 pub const PATCH_FORMAT_VERSION: i32 = 2;
 
 pub use crate::ctype::ContentValue as PatchTarget;
+
+// UnitCommand and UnitStance inherit MappableContent rather than UnlockableContent.
+// Content and MappableContent declare their identity fields under @NoPatch.
+fn mappable_field_error(name: &str) -> String {
+    match name {
+        "id" | "minfo" | "removed" | "name" => {
+            format!("Field '{name}' cannot be edited (@NoPatch)")
+        }
+        _ => format!("Unknown or not-yet-mapped typed field '{name}'"),
+    }
+}
+
+impl PatchObject for UnitCommand {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "switchToMove" => Field::Bool(&mut self.switch_to_move),
+            "drawTarget" => Field::Bool(&mut self.draw_target),
+            "resetTarget" => Field::Bool(&mut self.reset_target),
+            "snapToBuilding" => Field::Bool(&mut self.snap_to_building),
+            "exactArrival" => Field::Bool(&mut self.exact_arrival),
+            "refreshOnSelect" => Field::Bool(&mut self.refresh_on_select),
+            "extraStances" => Field::ContentVec(&mut self.extra_stances, ContentType::UnitStance),
+            _ => return Err(mappable_field_error(name)),
+        })
+    }
+}
+
+impl PatchObject for UnitStance {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "icon" => Field::Text(&mut self.icon),
+            "toggle" => Field::Bool(&mut self.toggle),
+            "incompatibleCommands" => {
+                Field::ContentVec(&mut self.incompatible_commands, ContentType::UnitCommand)
+            }
+            "incompatibleStances" => {
+                Field::ContentVec(&mut self.incompatible_stances, ContentType::UnitStance)
+            }
+            _ => return Err(mappable_field_error(name)),
+        })
+    }
+}
 
 /// A synchronous host borrows application services separately from content
 /// mutation, then binds the current registry for each original Tile.remove.
@@ -101,6 +144,20 @@ impl<'a> PatchContext<'a> {
                     .ok_or("Unit patches require the live UnitWorld owner")?;
                 Field::Object(units.canonical_unit_type_mut(key.id)?)
             }
+            ContentType::UnitCommand => Field::Object(
+                self.world
+                    .unit_commands
+                    .get_mut(index)
+                    .ok_or("Unit command exists in registry but has no live definition")?,
+            ),
+            ContentType::UnitStance => Field::Object(
+                &mut **self
+                    .world
+                    .unit_stances
+                    .all
+                    .get_mut(index)
+                    .ok_or("Unit stance exists in registry but has no live definition")?,
+            ),
             ContentType::Status => Field::Object(
                 self.units
                     .as_deref_mut()
@@ -372,6 +429,9 @@ impl<'a> PatchContext<'a> {
                     .unlockable
                     .after_patch();
             }
+            // Both inherit Content.afterPatch (empty). Only UnitStance.init
+            // populates compatibility bits from the two convenience lists.
+            ContentType::UnitCommand | ContentType::UnitStance => {}
             kind => return Err(format!("afterPatch for {} is not implemented", kind.name())),
         }
         Ok(())
@@ -1569,6 +1629,67 @@ mod block_tests {
             submissions: Default::default(),
         };
         (logic, registry, planets, presets)
+    }
+
+    #[test]
+    fn command_and_stance_patches_follow_live_references_and_rollback() {
+        let (mut logic, mut registry, mut planets, mut presets) = owners();
+        let world = &mut logic.world;
+        world.unit_commands = UnitCommand::load_all(&mut registry).unwrap();
+        world.unit_stances =
+            UnitStance::load_all(&mut registry, &mut world.unit_commands, &world.items).unwrap();
+        world.unit_stances.init_all();
+        let copper = registry.id(ContentType::UnitStance, "item-copper").unwrap() as usize;
+        let mut patches = vec![PatchAsset::new(
+            r#"{
+                "unitcommand.move.drawTarget": false,
+                "unitcommand.move.extraStances.+": "patrol",
+                "unitcommand.move.extraStances.0.toggle": false,
+                "unitstance.patrol.incompatibleCommands": ["mine"],
+                "unitstance.item-copper.icon": "star",
+                "unitcommand.move.name": "other"
+            }"#
+            .into(),
+            || "command-stance".into(),
+        )];
+        let mut patcher = DataPatcher::default();
+        let mut context = PatchContext::from_logic(
+            &mut logic,
+            &mut registry,
+            (&mut planets, &mut presets),
+            true,
+        );
+        let report = patcher.apply(&mut patches, &mut [], &mut context).unwrap();
+        assert_eq!(report.assignments, 5, "{report:?}");
+        assert!(report.unimplemented.is_empty(), "{report:?}");
+        assert_eq!(report.warnings.len(), 1, "{report:?}");
+        assert!(report.warnings[0].contains("@NoPatch"));
+        let command = &context.world.unit_commands[UnitCommand::MOVE as usize];
+        assert_eq!(command.name, "move");
+        assert!(!command.draw_target);
+        assert_eq!(command.extra_stances, [UnitStance::PATROL]);
+        let patrol = &context.world.unit_stances.all[UnitStance::PATROL as usize];
+        assert!(!patrol.toggle);
+        assert_eq!(patrol.incompatible_commands, [UnitCommand::MINE]);
+        assert!(!patrol.incompatible_command_bits.get(UnitCommand::MINE));
+        assert!(patrol.incompatible_command_bits.get(UnitCommand::REPAIR));
+        assert_eq!(context.world.unit_stances.all[copper].icon, "star");
+
+        patcher.unapply(&mut context).unwrap();
+        let command = &context.world.unit_commands[UnitCommand::MOVE as usize];
+        assert!(command.draw_target);
+        assert!(command.extra_stances.is_empty());
+        let patrol = &context.world.unit_stances.all[UnitStance::PATROL as usize];
+        assert!(patrol.toggle);
+        assert_eq!(
+            patrol.incompatible_commands,
+            [
+                UnitCommand::REPAIR,
+                UnitCommand::ASSIST,
+                UnitCommand::REBUILD
+            ]
+        );
+        assert_eq!(context.world.unit_stances.all[copper].icon, "item-copper");
     }
 
     #[test]
