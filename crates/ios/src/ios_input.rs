@@ -59,14 +59,9 @@ impl IosInput {
                     (slot, ArcPhase::Drag)
                 } else {
                     self.touches[slot] = None;
-                    (
-                        slot,
-                        if phase == TouchPhase::Ended {
-                            ArcPhase::Up
-                        } else {
-                            ArcPhase::Cancel
-                        },
-                    )
+                    // IOSInput.processEvents sends touchUp for both Ended
+                    // and Cancelled. Scene deactivation cancels separately.
+                    (slot, ArcPhase::Up)
                 }
             }
         };
@@ -208,7 +203,7 @@ mod tests {
             .unwrap();
         assert_eq!((drag.phase, drag.pointer), (ArcPhase::Drag, 1));
         let cancel = input.touch(sample(0x34cd, Cancelled)).unwrap();
-        assert_eq!((cancel.phase, cancel.pointer), (ArcPhase::Cancel, 1));
+        assert_eq!((cancel.phase, cancel.pointer), (ArcPhase::Up, 1));
         assert_eq!(cancel.time_ns, drag.time_ns);
         input.cancel();
         assert_eq!(input.touch(sample(0x56ef, Ended)), None);

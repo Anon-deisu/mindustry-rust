@@ -39,6 +39,7 @@ enum Message {
     Selected,
     Cancel,
     TextInputResult,
+    DocumentError,
 }
 
 #[repr(C)]
@@ -63,7 +64,6 @@ unsafe extern "C" {
     fn mi_share(path: *const c_char);
     fn mi_force_landscape(force: bool);
     fn mi_is_portrait() -> bool;
-    fn mi_landscape_overlay(visible: bool);
     fn mi_show_keyboard(visible: bool);
     fn mi_text_input(
         title: *const c_char,
@@ -191,10 +191,6 @@ impl UIKitHost {
         unsafe { mi_is_portrait() }
     }
 
-    pub fn show_landscape_overlay(&mut self, visible: bool) {
-        unsafe { mi_landscape_overlay(visible) }
-    }
-
     pub fn show_keyboard(&mut self, visible: bool) {
         unsafe { mi_show_keyboard(visible) }
     }
@@ -222,14 +218,17 @@ impl UIKitHost {
     }
 }
 
-enum Event {
-    Touch(Touch),
-    Key(i32, bool),
+enum KeyboardEvent {
+    Key(i32, bool, Option<String>),
     Text(String),
+}
+
+enum Event {
     Import(PathBuf),
     Selected(PathBuf, bool),
     Cancel,
     TextInputResult(Option<String>),
+    DocumentError(String),
 }
 
 struct Application {
@@ -237,6 +236,8 @@ struct Application {
     // UIKit may send touchesCancelled synchronously while presenting a sheet.
     // Buffer independently from the client that currently owns the framebuffer.
     events: RefCell<Vec<Event>>,
+    touches: RefCell<Vec<Touch>>,
+    keyboard: RefCell<Vec<KeyboardEvent>>,
 }
 
 impl Application {
@@ -251,14 +252,10 @@ impl Application {
             Tick::Connect => unreachable!(),
             Tick::Draw => {
                 launcher.drawable_size_changed(drawable)?;
-                launcher.run_app_tasks()?;
                 let mut files = Vec::new();
                 let events = self.events.take();
                 for event in events {
                     match event {
-                        Event::Touch(touch) => launcher.touch(touch)?,
-                        Event::Key(usage, down) => launcher.key(usage, down)?,
-                        Event::Text(text) => launcher.insert_text(&text)?,
                         Event::Import(path) => launcher.open_url(path),
                         Event::Selected(path, last) => {
                             files.push(path);
@@ -268,14 +265,28 @@ impl Application {
                         }
                         Event::Cancel => launcher.cancel_file_chooser()?,
                         Event::TextInputResult(result) => launcher.text_input_result(result)?,
+                        Event::DocumentError(message) => launcher.document_error(message),
+                    }
+                }
+                // IOSGraphics.update drains application tasks, then
+                // IOSInput.processEvents drains touches before hardware keys.
+                launcher.run_app_tasks(now_ns)?;
+                for touch in self.touches.take() {
+                    launcher.touch(touch)?;
+                }
+                for event in self.keyboard.take() {
+                    match event {
+                        KeyboardEvent::Key(usage, down, characters) => {
+                            launcher.key(usage, down, characters.as_deref())?
+                        }
+                        KeyboardEvent::Text(text) => launcher.insert_text(&text)?,
                     }
                 }
                 launcher.frame(now_ns)
             }
             Tick::ResignActive => {
-                self.events.borrow_mut().retain(|event| {
-                    !matches!(event, Event::Touch(_) | Event::Key(..) | Event::Text(_))
-                });
+                self.touches.borrow_mut().clear();
+                self.keyboard.borrow_mut().clear();
                 launcher.scene_will_resign_active(now_ns)
             }
             Tick::BecomeActive => launcher.scene_did_become_active(),
@@ -304,7 +315,7 @@ unsafe extern "C" fn tick(
 
 unsafe extern "C" fn touch(context: *const c_void, touch: Touch) {
     let application = unsafe { &*context.cast::<Application>() };
-    application.events.borrow_mut().push(Event::Touch(touch));
+    application.touches.borrow_mut().push(touch);
 }
 
 unsafe extern "C" fn message(
@@ -316,15 +327,28 @@ unsafe extern "C" fn message(
     let application = unsafe { &*context.cast::<Application>() };
     let text = || unsafe { CStr::from_ptr(value) }.to_str().unwrap();
     let event = match kind {
-        Message::KeyDown => Event::Key(code, true),
-        Message::KeyUp => Event::Key(code, false),
-        Message::Text => Event::Text(text().to_owned()),
+        Message::KeyDown | Message::KeyUp => {
+            application.keyboard.borrow_mut().push(KeyboardEvent::Key(
+                code,
+                matches!(kind, Message::KeyDown),
+                (!value.is_null()).then(|| text().to_owned()),
+            ));
+            return;
+        }
+        Message::Text => {
+            application
+                .keyboard
+                .borrow_mut()
+                .push(KeyboardEvent::Text(text().to_owned()));
+            return;
+        }
         Message::Import => Event::Import(PathBuf::from(text())),
         Message::Selected => Event::Selected(PathBuf::from(text()), code != 0),
         Message::Cancel => Event::Cancel,
         Message::TextInputResult => {
             Event::TextInputResult((!value.is_null()).then(|| text().to_owned()))
         }
+        Message::DocumentError => Event::DocumentError(text().to_owned()),
     };
     application.events.borrow_mut().push(event);
 }
@@ -351,6 +375,8 @@ pub unsafe extern "C" fn mindustry_ios_main(argc: i32, argv: *mut *mut c_char) -
     let application = Application {
         launcher: RefCell::new(None),
         events: RefCell::new(Vec::new()),
+        touches: RefCell::new(Vec::new()),
+        keyboard: RefCell::new(Vec::new()),
     };
     let delegate = Delegate {
         context: std::ptr::from_ref(&application).cast(),

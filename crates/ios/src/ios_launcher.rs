@@ -129,9 +129,10 @@ impl IosLauncher {
         Ok(())
     }
 
-    pub fn run_app_tasks(&mut self) -> io::Result<()> {
+    pub fn run_app_tasks(&mut self, now_ns: u64) -> io::Result<()> {
         if self.client_loaded && matches!(self.scene, Scene::Active(_)) {
             self.client.run_app_tasks()?;
+            self.process_posted(now_ns)?;
         }
         Ok(())
     }
@@ -145,11 +146,22 @@ impl IosLauncher {
         Ok(())
     }
 
-    pub fn key(&mut self, usage: i32, down: bool) -> io::Result<()> {
+    pub fn key(&mut self, usage: i32, down: bool, characters: Option<&str>) -> io::Result<()> {
+        use mindustry::input::Key;
         if self.accepts_input() {
             if let Some(key) = hid_key(usage) {
                 self.input.key(key, down);
                 self.client.key(key, down)?;
+                if let Some(text) = characters {
+                    let typed = match key {
+                        Key::Del => "\u{8}",
+                        Key::ForwardDel => "\u{7f}",
+                        Key::Enter => "\r",
+                        _ if text.encode_utf16().count() == 1 => text,
+                        _ => return Ok(()),
+                    };
+                    self.client.text(typed)?;
+                }
             }
         }
         Ok(())
@@ -176,9 +188,6 @@ impl IosLauncher {
         let Some(delta_seconds) = self.scene.frame_delta(now_ns) else {
             return Ok(());
         };
-        if self.client_loaded {
-            self.process_posted(now_ns)?;
-        }
         for request in self
             .client
             .frame(now_ns, delta_seconds, self.drawable.framebuffer)?
@@ -229,7 +238,7 @@ impl IosLauncher {
             if visible {
                 self.release_input(now_ns)?;
             }
-            self.host.show_landscape_overlay(visible);
+            self.client.set_landscape_overlay(visible);
             self.overlay_visible = visible;
         }
         Ok(())
@@ -264,6 +273,10 @@ impl IosLauncher {
     pub fn did_pick_documents(&mut self, files: Vec<PathBuf>) {
         self.chooser = None;
         self.posted.push_back(Posted::Chosen(files));
+    }
+
+    pub fn document_error(&mut self, message: String) {
+        self.client.show_exception(&io::Error::other(message));
     }
 
     pub fn cancel_file_chooser(&mut self) -> io::Result<()> {

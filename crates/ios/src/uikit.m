@@ -19,7 +19,7 @@
 typedef enum : int32_t { MIConnect, MIDraw, MIResignActive, MIBecomeActive, MITerminate } MITick;
 typedef enum : int32_t { MIBegan, MIMoved, MIEnded, MICancelled } MIPhase;
 typedef enum : int32_t {
-    MIKeyDown, MIKeyUp, MIText, MIImport, MISelected, MICancel, MITextInputResult
+    MIKeyDown, MIKeyUp, MIText, MIImport, MISelected, MICancel, MITextInputResult, MIDocumentError
 } MIMessage;
 typedef struct {
     uintptr_t identity;
@@ -49,7 +49,6 @@ static UIInterfaceOrientationMask orientations = UIInterfaceOrientationMaskAll;
 @property(nonatomic, strong) UIWindow *window;
 @property(nonatomic, strong) MIGameView *game;
 @property(nonatomic, strong) CADisplayLink *displayLink;
-@property(nonatomic, strong) UILabel *rotationPrompt;
 @property(nonatomic) BOOL initialized;
 - (void)terminate;
 @end
@@ -157,6 +156,8 @@ static __weak MIScene *currentScene;
 - (void)insertText:(NSString *)text {
     if ([text isEqualToString:@"\n"]) {
         [self resignFirstResponder];
+        // IOSInput.shouldReturn emits Enter down, then the typed CR.
+        client.message(client.context, MIKeyDown, UIKeyboardHIDUsageKeyboardReturnOrEnter, NULL);
         text = @"\r";
     }
     client.message(client.context, MIText, 0, text.UTF8String);
@@ -177,41 +178,18 @@ static __weak MIScene *currentScene;
     [super viewDidAppear:animated];
     self.view.contentScaleFactor = self.view.window.windowScene.screen.nativeScale;
 }
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    UILabel *prompt = currentScene.rotationPrompt;
-    if (prompt) {
-        prompt.frame = self.view.bounds;
-        prompt.font = [UIFont systemFontOfSize:MAX(18.0, self.view.bounds.size.width / 42.0)
-            weight:UIFontWeightSemibold];
-    }
-}
 - (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-    for (UIPress *press in presses) {
-        if (press.key) client.message(client.context, MIKeyDown, (int32_t)press.key.keyCode, NULL);
-    }
+    UIKey *key = presses.anyObject.key;
+    if (key) client.message(client.context, MIKeyDown, (int32_t)key.keyCode, NULL);
     [super pressesBegan:presses withEvent:event];
 }
 - (void)pressesEnded:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-    for (UIPress *press in presses) {
-        UIKey *key = press.key;
-        if (!key) continue;
-        client.message(client.context, MIKeyUp, (int32_t)key.keyCode, NULL);
-        // UIKeyInput handles text, Return and Backspace while editing. These
-        // controls have no UIKeyInput callback and still arrive as HID keys.
-        if (!self.view.isFirstResponder || key.keyCode == UIKeyboardHIDUsageKeyboardDeleteForward
-                || key.keyCode == UIKeyboardHIDUsageKeyboardTab) {
-            NSString *text = key.characters;
-            switch (key.keyCode) {
-                case UIKeyboardHIDUsageKeyboardDeleteOrBackspace: text = @"\b"; break;
-                case UIKeyboardHIDUsageKeyboardDeleteForward: text = @"\x7f"; break;
-                case UIKeyboardHIDUsageKeyboardReturnOrEnter:
-                case UIKeyboardHIDUsageKeypadEnter: text = @"\r"; break;
-                case UIKeyboardHIDUsageKeyboardTab: text = @"\t"; break;
-                default: break;
-            }
-            if (text.length == 1) client.message(client.context, MIText, 0, text.UTF8String);
-        }
+    UIKey *key = presses.anyObject.key;
+    if (key) {
+        // UIKeyInput supplies text while active. Otherwise the matching
+        // key-up creates the typed event after Rust's IOSKeymap conversion.
+        const char *text = self.view.isFirstResponder ? NULL : key.characters.UTF8String;
+        client.message(client.context, MIKeyUp, (int32_t)key.keyCode, text);
     }
     [super pressesEnded:presses withEvent:event];
 }
@@ -230,8 +208,9 @@ static MIDrawable drawable(GLKView *view) {
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
     return (MIDrawable){
         (int32_t)view.drawableWidth, (int32_t)view.drawableHeight,
-        {(int32_t)(insets.left * scale), (int32_t)(insets.right * scale),
-         (int32_t)(insets.top * scale), (int32_t)(insets.bottom * scale)},
+        // IOSGraphics.updateSafeInsets truncates UIKit points before scaling.
+        {(int32_t)((int32_t)insets.left * scale), (int32_t)((int32_t)insets.right * scale),
+         (int32_t)((int32_t)insets.top * scale), (int32_t)((int32_t)insets.bottom * scale)},
         (uint32_t)framebuffer
     };
 }
@@ -241,7 +220,7 @@ static bool tick(MITick kind, GLKView *view) {
     return client.tick(client.context, kind, NSProcessInfo.processInfo.systemUptime, drawable(view));
 }
 
-static NSString *copyDocument(NSURL *url) {
+static NSString *copyDocument(NSURL *url, BOOL fromBrowser) {
     BOOL scoped = [url startAccessingSecurityScopedResource];
     __block NSString *result;
     __block NSError *copyError;
@@ -265,17 +244,15 @@ static NSString *copyDocument(NSURL *url) {
     if (!result) {
         NSError *error = coordinationError ?: copyError;
         NSLog(@"Import %@: %@", url, error);
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:url.lastPathComponent
-            message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
-        UIViewController *root = currentScene.window.rootViewController;
-        [root presentViewController:alert animated:YES completion:nil];
+        if (fromBrowser) {
+            client.message(client.context, MIDocumentError, 0, error.localizedDescription.UTF8String);
+        }
     }
     return result;
 }
 
 static void importDocument(NSURL *url) {
-    NSString *path = copyDocument(url);
+    NSString *path = copyDocument(url, NO);
     if (path) client.message(client.context, MIImport, 0, path.UTF8String);
 }
 
@@ -356,7 +333,7 @@ static void importDocument(NSURL *url) {
     [controller dismissViewControllerAnimated:YES completion:^{
         NSMutableArray<NSString *> *files = [NSMutableArray array];
         for (NSURL *url in urls) {
-            NSString *path = copyDocument(url);
+            NSString *path = copyDocument(url, YES);
             if (path) [files addObject:path];
         }
         for (NSUInteger i = 0; i < files.count; ++i) {
@@ -571,26 +548,6 @@ void mi_force_landscape(bool force) {
 
 bool mi_is_portrait(void) {
     return UIInterfaceOrientationIsPortrait(currentScene.window.windowScene.interfaceOrientation);
-}
-
-void mi_landscape_overlay(bool visible) {
-    if (!visible) {
-        [currentScene.rotationPrompt removeFromSuperview];
-        currentScene.rotationPrompt = nil;
-        return;
-    }
-    UIView *root = currentScene.game;
-    UILabel *label = [[UILabel alloc] initWithFrame:root.bounds];
-    label.backgroundColor = [UIColor colorWithWhite:0 alpha:0.9];
-    label.textColor = UIColor.whiteColor;
-    label.textAlignment = NSTextAlignmentCenter;
-    label.numberOfLines = 0;
-    label.userInteractionEnabled = YES;
-    label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    label.text = @"Rotate the device to landscape orientation to use the editor.";
-    currentScene.rotationPrompt = label;
-    [root addSubview:label];
-    [root setNeedsLayout];
 }
 
 void mi_show_keyboard(bool visible) {
