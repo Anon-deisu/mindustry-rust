@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/core/Control.java
 use mindustry::{
     core::{
+        State,
         runtime_context::{RuntimeServices, UnitFrameContext},
         simulation_events::{
             CombatEventScope, ControlEventHandler, ControlEventScope, SimulationEventContext,
@@ -143,7 +144,69 @@ impl ControlEventHandler for NativeControlHost<'_> {
         )
     }
 }
+// Source: Arc/backends/backend-sdl/src/arc/backend/sdl/SdlApplication.java
+// Window focus events invoke Control.pause/resume independently of dialogs.
+#[derive(Default)]
+pub(super) struct BackgroundPause {
+    active: bool,
+    was_paused: bool,
+}
+
+impl BackgroundPause {
+    fn focus(&mut self, focused: bool, allowed: bool, state: State) -> Option<State> {
+        if focused {
+            self.active = false;
+            (state == State::Paused && !self.was_paused && allowed).then_some(State::Playing)
+        } else if allowed {
+            self.active = true;
+            self.was_paused = state == State::Paused;
+            (state == State::Playing).then_some(State::Paused)
+        } else {
+            None
+        }
+    }
+
+    fn during_game(&self, state: State, allowed: bool) -> bool {
+        self.active && allowed && state == State::Playing
+    }
+}
+
 impl crate::Application {
+    fn background_pause_allowed(&self) -> bool {
+        self.ui
+            .settings
+            .settings
+            .get_bool_or("backgroundpause", true)
+            && !self.net.active()
+            && !self.logic.state.rules.pause_disabled
+    }
+
+    pub(super) fn change_window_focus(&mut self, focused: bool) -> io::Result<()> {
+        let allowed = self.background_pause_allowed();
+        if let Some(state) =
+            self.background_pause
+                .focus(focused, allowed, self.logic.state.get_state())
+        {
+            self.with_simulation(|logic, services| logic.set_state(state, services))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn update_background_pause(&mut self) -> io::Result<()> {
+        // A map can finish loading in the background. Control.update keeps it
+        // paused, then lets the launch/landing cutscene advance as in Java.
+        if self.background_pause.during_game(
+            self.logic.state.get_state(),
+            self.background_pause_allowed(),
+        ) {
+            self.with_simulation(|logic, services| logic.set_state(State::Paused, services))?;
+        }
+        if self.logic.state.is_paused() && self.native_launch.renderer.is_cutscene() {
+            self.with_simulation(|logic, services| logic.set_state(State::Playing, services))?;
+        }
+        Ok(())
+    }
+
     pub(super) fn fire_native_control(&mut self, hosting: bool) -> io::Result<()> {
         let size = self.native.as_ref().unwrap().window.inner_size();
         let viewport = self.camera.view(size.width, size.height);
@@ -211,5 +274,36 @@ impl crate::Application {
         } else {
             events.fire_trigger(&mut context, Trigger::NewGame)
         }
+    }
+}
+
+#[cfg(test)]
+mod focus_tests {
+    use super::*;
+
+    #[test]
+    fn window_focus_resumes_a_running_game_but_preserves_a_manual_pause() {
+        let mut pause = BackgroundPause::default();
+        assert_eq!(
+            pause.focus(false, true, State::Playing),
+            Some(State::Paused)
+        );
+        assert_eq!(pause.focus(true, true, State::Paused), Some(State::Playing));
+        assert!(!pause.during_game(State::Playing, true));
+        assert_eq!(pause.focus(false, true, State::Paused), None);
+        assert_eq!(pause.focus(true, true, State::Paused), None);
+    }
+
+    #[test]
+    fn window_focus_tracks_background_loads_and_rechecks_pause_permission() {
+        let mut pause = BackgroundPause::default();
+        assert_eq!(pause.focus(false, false, State::Playing), None);
+        assert!(!pause.during_game(State::Playing, true));
+        assert_eq!(pause.focus(false, true, State::Menu), None);
+        assert!(!pause.during_game(State::Menu, true));
+        assert!(pause.during_game(State::Playing, true));
+        assert!(!pause.during_game(State::Playing, false));
+        assert_eq!(pause.focus(true, false, State::Paused), None);
+        assert!(!pause.during_game(State::Playing, true));
     }
 }

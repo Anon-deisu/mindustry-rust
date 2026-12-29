@@ -459,6 +459,7 @@ impl DesktopInput {
             sun_id,
         };
         let environment = &build_environment;
+        self.conveyor_pathfinding = frame.services.settings.get_bool("conveyorpathfinding");
         let block_replace = frame.services.settings.get_bool("blockreplace");
         let unlock_context = RuntimeUnlockContext {
             state: frame.state,

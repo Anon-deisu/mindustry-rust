@@ -116,6 +116,7 @@ struct Application {
     version: Version,
     ui: Ui,
     native: Option<NativeWindow>,
+    background_pause: native_control::BackgroundPause,
     input: InputState,
     last_frame: Instant,
     native_text_modifiers: winit::keyboard::ModifiersState,
@@ -636,6 +637,7 @@ impl Application {
             version,
             ui,
             native: None,
+            background_pause: native_control::BackgroundPause::default(),
             input: InputState::default(),
             last_frame: Instant::now(),
             native_text_modifiers: winit::keyboard::ModifiersState::empty(),
@@ -2758,6 +2760,7 @@ impl Application {
         self.update_input(delta, event_loop)?;
         self.sync_native_player_list();
         self.sync_native_modal_pause()?;
+        self.update_background_pause()?;
         self.update_campaign_building_actions();
         self.update_simulation_with_capture_save(delta)?;
         self.pump_script_events()?;
@@ -3639,7 +3642,14 @@ impl ApplicationHandler for Application {
                 }
             }
             WindowEvent::Occluded(_) => self.performance_overlay.reset_frames(),
-            WindowEvent::Focused(false) => {
+            WindowEvent::Focused(focused) => {
+                if let Err(error) = self.change_window_focus(focused) {
+                    self.fail(event_loop, error);
+                    return;
+                }
+                if focused {
+                    return;
+                }
                 self.performance_overlay.cancel_pointer(&mut self.ui.settings.settings);
                 self.leave_native_tooltips();
                 self.ui.editor.set_pick_shortcut(false);
