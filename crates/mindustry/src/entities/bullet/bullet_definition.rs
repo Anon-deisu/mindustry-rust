@@ -137,6 +137,7 @@ impl BulletDefinition {
     }
     pub fn initialize(&mut self) {
         self.deref_mut().init();
+        self.load_parts();
         match self {
             Self::Base(_)
             | Self::Fire(_)
@@ -172,7 +173,6 @@ impl BulletDefinition {
         &self,
         bullet: &Bullet,
         draw: &mut DrawList,
-        region_exists: &impl Fn(&str) -> bool,
         liquids: &[crate::type_::Liquid],
         environment_heat: f32,
         time: f32,
@@ -182,31 +182,38 @@ impl BulletDefinition {
         data_position: Option<crate::arc::math::Vec2>,
     ) {
         match self {
-            Self::Base(base) => base.draw_trail(bullet, draw),
-            Self::Basic(basic) => basic.draw(bullet, draw, region_exists),
-            Self::Bomb(b) => b.basic.draw(bullet, draw, region_exists),
-            Self::Missile(b) => b.basic.draw(bullet, draw, region_exists),
-            Self::LaserBolt(b) => b.draw(bullet, draw, region_exists),
-            Self::Artillery(b) => b.basic.draw(bullet, draw, region_exists),
+            Self::Base(_)
+            | Self::Lightning(_)
+            | Self::Empty(_)
+            | Self::Explosion(_)
+            | Self::Continuous(_)
+            | Self::Rail(_)
+            | Self::Point(_)
+            | Self::Multi(_) => self.deref().draw(bullet, draw, regions, time),
+            Self::Basic(basic) => basic.draw(bullet, draw, regions, time),
+            Self::Bomb(b) => b.basic.draw(bullet, draw, regions, time),
+            Self::Missile(b) => b.basic.draw(bullet, draw, regions, time),
+            Self::LaserBolt(b) => b.draw(bullet, draw, regions, time),
+            Self::Artillery(b) => b.basic.draw(bullet, draw, regions, time),
             Self::Fire(b) => b.draw(bullet, draw),
             Self::SpaceLiquid(b) => b.draw(
                 bullet,
                 draw,
+                regions,
+                time,
                 bullet.data_liquid.map(|id| &liquids[id as usize]),
             ),
-            Self::Lightning(b) => b.base.draw_trail(bullet, draw),
             Self::Laser(b) => b.draw(bullet, draw),
             Self::Liquid(b) => b.draw(
                 bullet,
                 draw,
+                regions,
+                time,
                 &liquids[b.liquid.unwrap() as usize],
                 environment_heat,
             ),
-            Self::Flak(b) => b.basic.draw(bullet, draw, region_exists),
-            Self::Empty(b) => b.base.draw_trail(bullet, draw),
-            Self::Explosion(b) => b.base.draw_trail(bullet, draw),
+            Self::Flak(b) => b.basic.draw(bullet, draw, regions, time),
             Self::Shrapnel(b) => b.draw(bullet, draw),
-            Self::Continuous(b) => b.base.draw_trail(bullet, draw),
             Self::ContinuousLaser(b) => {
                 let length = b.find_draw_length(bullet, query);
                 b.draw(bullet, draw, time, length);
@@ -215,13 +222,10 @@ impl BulletDefinition {
                 let length = b.find_draw_length(bullet, query);
                 b.draw(bullet, draw, time, length);
             }
-            Self::Rail(b) => b.base.draw_trail(bullet, draw),
-            Self::Interceptor(b) => b.basic.draw(bullet, draw, region_exists),
-            Self::Emp(b) => b.basic.draw(bullet, draw, region_exists),
-            Self::MassDriver(b) => b.basic.draw(bullet, draw, region_exists),
-            Self::Point(b) => b.base.draw_trail(bullet, draw),
+            Self::Interceptor(b) => b.basic.draw(bullet, draw, regions, time),
+            Self::Emp(b) => b.basic.draw(bullet, draw, regions, time),
+            Self::MassDriver(b) => b.basic.draw(bullet, draw, regions, time),
             Self::PointLaser(b) => b.draw(bullet, draw, time, regions, lod),
-            Self::Multi(b) => b.base.draw_trail(bullet, draw),
             Self::Sap(b) => {
                 if let Some(endpoint) = data_position {
                     b.draw(bullet, draw, endpoint, regions, lod);

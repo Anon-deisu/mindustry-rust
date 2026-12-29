@@ -62,9 +62,10 @@ impl BasicBulletType {
         &self,
         bullet: &Bullet,
         draw: &mut DrawList,
-        region_exists: &impl Fn(&str) -> bool,
+        regions: &dyn crate::graphics::draw::RegionSource,
+        time: f32,
     ) {
-        self.base.draw_trail(bullet, draw);
+        self.base.draw(bullet, draw, regions, time);
         let shrink = (self.shrink_interp)(1.0 - bullet.fin());
         let height = self.height * ((1.0 - self.shrink_y) + self.shrink_y * shrink);
         let width = self.width * ((1.0 - self.shrink_x) + self.shrink_x * shrink);
@@ -78,7 +79,7 @@ impl BasicBulletType {
         let mut mix = self.mix_color_from;
         mix.lerp(self.mix_color_to, bullet.fin());
         draw.mix = mix;
-        if region_exists(&self.back_region) {
+        if regions.has_region(&self.back_region) {
             draw.color = self.back_color;
             draw.sprite(
                 &self.back_region,

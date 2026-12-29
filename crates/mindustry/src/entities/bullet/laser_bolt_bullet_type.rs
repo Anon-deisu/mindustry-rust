@@ -38,9 +38,10 @@ impl LaserBoltBulletType {
         &self,
         bullet: &Bullet,
         draw: &mut DrawList,
-        region_exists: &impl Fn(&str) -> bool,
+        regions: &dyn crate::graphics::draw::RegionSource,
+        time: f32,
     ) {
-        self.basic.draw(bullet, draw, region_exists);
+        self.basic.draw(bullet, draw, regions, time);
         draw.color = self.back_color;
         draw.stroke = self.width;
         self.draw_line(bullet, draw, self.height);

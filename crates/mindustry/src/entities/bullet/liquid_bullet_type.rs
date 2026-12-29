@@ -50,10 +50,12 @@ impl LiquidBulletType {
         &self,
         bullet: &Bullet,
         draw: &mut DrawList,
+        regions: &dyn crate::graphics::draw::RegionSource,
+        time: f32,
         liquid: &Liquid,
         environment_heat: f32,
     ) {
-        self.base.draw_trail(bullet, draw);
+        self.base.draw(bullet, draw, regions, time);
         draw.color = liquid.color;
         let radius = if liquid.will_boil(environment_heat) {
             let mut gas = liquid.gas_color;

@@ -3,7 +3,8 @@
 //! homing, splash/status application and polymorphic hit hooks are supplied by BulletContext.
 use crate::arc::graphics::Color;
 use crate::entities::comp::bullet_comp::Bullet;
-use crate::graphics::{Pal, Trail, draw::DrawList, layer::Layer};
+use crate::entities::part::{DrawPart, PartParams};
+use crate::graphics::{Pal, Trail, draw::{DrawList, RegionSource}, layer::Layer};
 use crate::{
     ContentId,
     arc::math::{Mathf, Rand, Vec2},
@@ -19,6 +20,7 @@ pub struct BulletType {
     pub damage: f32,
     pub hit_size: f32,
     pub draw_size: f32,
+    pub parts: Vec<DrawPart>,
     pub drag: f32,
     pub accel: f32,
     pub pierce: bool,
@@ -201,6 +203,7 @@ impl Default for BulletType {
             damage: 1.0,
             hit_size: 4.0,
             draw_size: 40.0,
+            parts: Vec::new(),
             drag: 0.0,
             accel: 0.0,
             pierce: false,
@@ -532,6 +535,29 @@ impl BulletType {
                         0.0
                     });
             trail.update_width(bullet.x, bullet.y, width, delta);
+        }
+    }
+    pub fn load_parts(&mut self) {
+        for part in &mut self.parts {
+            part.turret_shading = false;
+            // RegionPart.load(null) uses Java's "null" + suffix for unnamed parts.
+            part.load("null");
+        }
+    }
+    pub fn draw(&self, bullet: &Bullet, draw: &mut DrawList, regions: &dyn RegionSource, time: f32) {
+        self.draw_trail(bullet, draw);
+        if !self.parts.is_empty() {
+            let params = PartParams {
+                warmup: bullet.fin(),
+                life: bullet.fin(),
+                x: bullet.x,
+                y: bullet.y,
+                rotation: bullet.rotation(),
+                ..PartParams::default()
+            };
+            for part in &self.parts {
+                part.draw(&params, regions, draw, time);
+            }
         }
     }
     pub fn draw_trail(&self, bullet: &Bullet, draw: &mut DrawList) {

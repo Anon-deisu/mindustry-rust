@@ -124,6 +124,11 @@ fn read_fields(
         if name == "type" || name == "research" {
             continue;
         }
+        if name == "parts" {
+            combat.bullet_types[id as usize].parts =
+                super::block_content::draw_part::read_parts(value, registry, warnings)?;
+            continue;
+        }
         // Constructing a child can relocate the bullet table. Release the
         // field borrow and reacquire it by the original registration ID.
         let name = name.replace(' ', "_");

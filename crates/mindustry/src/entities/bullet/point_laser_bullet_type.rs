@@ -93,7 +93,7 @@ impl PointLaserBulletType {
         regions: &impl RegionSource,
         lod: &Lod,
     ) {
-        self.base.draw_trail(bullet, draw);
+        self.base.draw(bullet, draw, regions, time);
         draw.color = self.color;
         Drawf::laser_edge(
             draw,

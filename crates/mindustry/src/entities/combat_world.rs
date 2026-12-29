@@ -1915,7 +1915,6 @@ impl CombatWorld {
                 definition.draw(
                     bullet,
                     draw,
-                    &|name| regions.has_region(name),
                     &world.liquids,
                     self.environment.heat,
                     world.time,
@@ -1929,7 +1928,6 @@ impl CombatWorld {
             definition.draw(
                 bullet,
                 draw,
-                &|name| regions.has_region(name),
                 &world.liquids,
                 self.environment.heat,
                 world.time,

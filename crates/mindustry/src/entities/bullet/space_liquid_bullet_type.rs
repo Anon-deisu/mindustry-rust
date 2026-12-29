@@ -28,8 +28,15 @@ impl Default for SpaceLiquidBulletType {
 
 impl SpaceLiquidBulletType {
     /// The optional liquid is the canonical registry lookup of Bullet.data.
-    pub fn draw(&self, bullet: &Bullet, draw: &mut DrawList, liquid: Option<&Liquid>) {
-        self.base.draw_trail(bullet, draw);
+    pub fn draw(
+        &self,
+        bullet: &Bullet,
+        draw: &mut DrawList,
+        regions: &dyn crate::graphics::draw::RegionSource,
+        time: f32,
+        liquid: Option<&Liquid>,
+    ) {
+        self.base.draw(bullet, draw, regions, time);
         let Some(liquid) = liquid else {
             return;
         };
