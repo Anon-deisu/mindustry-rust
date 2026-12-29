@@ -2,7 +2,7 @@
 use crate::{
     ContentId, EntityId, TeamId,
     ai::types::{ControllerState, command_ai::CommandError},
-    arc::graphics::Color,
+    arc::{graphics::Color, math::geom::QuadTree},
     core::World,
     entities::{
         UnitWorld,
@@ -22,6 +22,13 @@ pub enum PlayerEvent {
         player: EntityId,
         unit: Option<UnitRef>,
     },
+}
+
+/// Arc's tree retains the indexed objects after previewPlansCurrent is replaced.
+/// The indices address the live group until it is detached by a network commit.
+pub(crate) struct PreviewPlanTree {
+    pub index: QuadTree<usize>,
+    pub detached: Option<Vec<BuildPlan>>,
 }
 
 /// The player owns a reference to a canonical live unit, never a second unit.
@@ -60,6 +67,7 @@ pub struct Player {
     pub receiving_new_plan_group: bool,
     pub preview_plans_current: Vec<BuildPlan>,
     pub preview_plans_assembling: Vec<BuildPlan>,
+    pub(crate) preview_plan_tree: Option<PreviewPlanTree>,
     pub preview_plans_dirty: bool,
     pub events: Vec<PlayerEvent>,
     pub(crate) last_updated: i64,
@@ -112,6 +120,7 @@ impl Player {
             receiving_new_plan_group: false,
             preview_plans_current: Vec::new(),
             preview_plans_assembling: Vec::new(),
+            preview_plan_tree: None,
             preview_plans_dirty: false,
             events: Vec::new(),
             last_updated: 0,
@@ -480,6 +489,7 @@ impl Player {
         self.last_preview_plan_timestamp = 0;
         self.last_preview_plan_group = -1;
         self.last_preview_plan_group_server = -1;
+        self.preview_plan_tree = None;
         self.preview_plans_current.clear();
         self.preview_plans_assembling.clear();
         self.receiving_new_plan_group = false;
@@ -510,11 +520,20 @@ impl Player {
                 .extend_from_slice(&plans[..added]);
         }
     }
+    pub(crate) fn clear_preview_plans(&mut self) {
+        if let Some(tree) = &mut self.preview_plan_tree {
+            // Multiple commits may precede the next draw. Keep the group the
+            // tree actually indexes, not an intermediate unrendered packet.
+            tree.detached
+                .get_or_insert_with(|| std::mem::take(&mut self.preview_plans_current));
+        }
+        self.preview_plans_current.clear();
+    }
     pub fn preview_plans(&mut self, now_millis: i64) -> &[BuildPlan] {
         if now_millis - self.last_preview_plan_timestamp >= 100 && self.receiving_new_plan_group {
             self.receiving_new_plan_group = false;
             self.preview_plans_dirty = true;
-            self.preview_plans_current.clear();
+            self.clear_preview_plans();
             self.preview_plans_current
                 .append(&mut self.preview_plans_assembling);
         }

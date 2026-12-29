@@ -1,17 +1,19 @@
 // Source: core/src/mindustry/graphics/OverlayRenderer.java (drawBottom)
-// Source: core/src/mindustry/input/InputHandler.java (drawBuildPlans, drawOverPlan, drawArrow)
+// Source: core/src/mindustry/input/InputHandler.java (drawOtherBuildPlans, drawBuildPlans, drawOverPlan, drawArrow)
 // Source: core/src/mindustry/input/DesktopInput.java (drawBottom, drawTop)
 // Source: core/src/mindustry/input/InputHandler.java (drawBreakSelection, drawRebuildSelection, drawSelection)
 // Source: Arc/arc-core/src/arc/graphics/g2d/Lines.java (rect)
 use super::{DesktopInput, InputHandler, PlaceMode, placement::Placement};
 use crate::{
+    EntityId,
     arc::{
         graphics::Color,
         math::geom::{Geometry, QuadTree, Rect, Vec2},
+        util::Time,
     },
     entities::{
-        Unit,
-        comp::Player,
+        PlayerWorld, Unit,
+        comp::{Player, player_comp::PreviewPlanTree},
         units::{BuildPlan, BuildPlanRef},
     },
     graphics::{
@@ -25,6 +27,148 @@ use crate::{
         draw::sprite,
     },
 };
+
+impl PreviewPlanTree {
+    fn refill(&mut self, plans: &mut [BuildPlan], world: &crate::core::World) {
+        if let Some(previous) = self.detached.take() {
+            for plan in plans.iter_mut() {
+                // sameQuadPlanFinder deliberately ignores rotation and config.
+                if let Some(i) = self.index.find(
+                    Rect::new(plan.draw_x(world), plan.draw_y(world), 1.0, 1.0),
+                    &mut |i| previous[i].hitbox(world),
+                    &mut |i| previous[i].block == plan.block && previous[i].same_pos(plan),
+                ) {
+                    plan.anim_scale = previous[i].anim_scale;
+                }
+            }
+        }
+        let indices: Vec<_> = (0..plans.len()).collect();
+        self.index.fill(&indices, &mut |i| plans[i].hitbox(world));
+    }
+}
+
+impl InputHandler {
+    /// OverlayRenderer draws this pass even when the local player has no unit.
+    pub fn draw_other_build_plans(
+        context: &BuildContext<'_>,
+        players: &mut PlayerWorld,
+        player_id: EntityId,
+        view: Viewport,
+        cursor: Vec2,
+        time: &Time,
+        now_millis: i64,
+        renderer: &mut PlanRenderer<'_>,
+        draw: &mut DrawList,
+        pixelate: bool,
+        measure: impl FnOnce(&str) -> [f32; 2],
+    ) {
+        let world = context.world;
+        let local = players.player(player_id);
+        let (local, team) = (local.reference.clone(), local.team);
+        let mut overlapping = None;
+        draw.reset();
+        draw.z = Layer::PLANS;
+        for owner in players.player_group.handles() {
+            let player = players.resolve_handle_mut(&owner);
+            player.preview_plans(now_millis);
+            if owner == local || player.team != team {
+                player.clear_preview_plans();
+                continue;
+            }
+
+            // The source compares the player's own position to the current
+            // order's tile coordinates, not each preview to that order.
+            let building = player.unit(world, context.units).is_some_and(|unit| {
+                let def = context.units.unit_type(unit.type_id);
+                unit.can_build(def)
+                    && unit.build_plan().is_some_and(|current| {
+                        player.x == current.x as f32
+                            && player.y == current.y as f32
+                            && unit.actively_building(
+                                def,
+                                world,
+                                &context.state.rules,
+                                context.state.is_editor(),
+                            )
+                    })
+            });
+            let tree = player
+                .preview_plan_tree
+                .get_or_insert_with(|| PreviewPlanTree {
+                    index: QuadTree::new(Rect::new(
+                        0.0,
+                        0.0,
+                        world.unit_width(),
+                        world.unit_height(),
+                    )),
+                    detached: None,
+                });
+            if player.preview_plans_dirty {
+                player.preview_plans_dirty = false;
+                tree.refill(&mut player.preview_plans_current, world);
+            }
+            if building {
+                continue;
+            }
+            let plans = tree
+                .detached
+                .as_mut()
+                .unwrap_or(&mut player.preview_plans_current);
+            if let Some(plan) =
+                renderer.draw_other_player_plans(&tree.index, plans, view, cursor, time, draw)
+            {
+                let block = world.resolve_block(plan.block.as_ref().unwrap());
+                overlapping = Some((owner, plan.x, plan.y, block));
+            }
+        }
+
+        // All hits receive hover opacity, but only the last hit in group/tree
+        // order owns the arrow, selection and non-underlined place text.
+        if let Some((owner, x, y, block)) = overlapping {
+            let player = players.resolve_handle(&owner);
+            let dx = x as f32 * TILE_SIZE + block.offset;
+            let dy = y as f32 * TILE_SIZE + block.offset;
+            let size = block.size as f32 * TILE_SIZE;
+            Drawf::arrow(
+                draw,
+                dx,
+                dy,
+                player.x,
+                player.y,
+                size * 0.6 + TILE_SIZE / 2.0,
+                2.0,
+                player.color,
+            );
+            Drawf::selected(
+                draw,
+                x,
+                y,
+                block.size,
+                block.offset,
+                player.color,
+                &renderer.regions.region("block-select"),
+            );
+            // Block.drawPlaceText(name, x, y, color, false).
+            if !pixelate {
+                let name = player.name.as_deref().unwrap();
+                let [_, height] = measure(name);
+                let integer = draw.text_integer_positions;
+                draw.text_integer_positions = false;
+                draw.color = player.color;
+                draw.text(
+                    name,
+                    [dx, dy + size / 2.0 + 3.0 + height + 1.0],
+                    0.25,
+                    0.0,
+                    align::CENTER | align::TOP,
+                    FontKind::Outline,
+                );
+                draw.text_integer_positions = integer;
+                draw.reset();
+            }
+        }
+    }
+}
 
 impl DesktopInput {
     /// Local player overlay. The block-specific drawPlace pass lives between the
@@ -744,6 +888,274 @@ mod tests {
         fn is_found(&self, region: &TextureRegion) -> bool {
             self.has_region(&region.name)
         }
+    }
+
+    struct PreviewScene {
+        world: World,
+        units: UnitWorld,
+        players: PlayerWorld,
+        state: GameState,
+        local: EntityId,
+        remote: EntityId,
+    }
+
+    impl PreviewScene {
+        fn new() -> Self {
+            let mut blocks = BlockStore::new();
+            blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+            for (id, name, size, offset) in [(1, "ghost", 2, 4.0), (2, "other", 1, 0.0)] {
+                let mut block = Block::new(id, name);
+                block.rotate = true;
+                block.size = size;
+                block.offset = offset;
+                block.full_icon = Some(Atlas.region(name));
+                blocks.declare(block, BlockClass::Block);
+            }
+            let mut world = World::new(blocks, 0, 0);
+            world.resize(24, 24);
+            let mut state = GameState::default();
+            let units = UnitWorld::new(
+                world.sync_entities.clone(),
+                world.draw_entities.clone(),
+                state.teams.unit_counts(),
+                1,
+            );
+            let mut players =
+                PlayerWorld::new(world.sync_entities.clone(), world.draw_entities.clone());
+            let local = players.create();
+            let remote = players.create();
+            players.add(local);
+            players.add(remote);
+            Self {
+                world,
+                units,
+                players,
+                state,
+                local,
+                remote,
+            }
+        }
+
+        fn render(&mut self, now: i64, cursor: Vec2, pixelate: bool) -> DrawList {
+            let context = BuildContext {
+                world: &self.world,
+                units: &self.units,
+                state: &self.state,
+                fog: &FogControl::default(),
+                visibility: &build_visibility_for(&self.world, &self.state, false),
+                advanced_launch_pad_unlocked: false,
+                sun_id: crate::content::Planets::SUN,
+            };
+            let view = Viewport {
+                x: 40.0,
+                y: 40.0,
+                width: 80.0,
+                height: 80.0,
+            };
+            let mut renderer =
+                PlanRenderer::new(&self.world, &Atlas, PlanRenderOptions::default(), "remote");
+            let mut draw = DrawList::new();
+            InputHandler::draw_other_build_plans(
+                &context,
+                &mut self.players,
+                self.local,
+                view,
+                cursor,
+                &Time::default(),
+                now,
+                &mut renderer,
+                &mut draw,
+                pixelate,
+                |_| {
+                    assert!(!pixelate);
+                    [12.0, 5.0]
+                },
+            );
+            draw
+        }
+    }
+
+    #[test]
+    fn remote_plans_commit_in_groups_and_retain_only_matching_block_positions() {
+        let mut scene = PreviewScene::new();
+        let remote = scene.remote;
+        let first = BuildPlan::new(3, 3, 0, scene.world.block(1));
+        let second = BuildPlan::new(6, 6, 0, scene.world.block(1));
+        let player = scene.players.player_mut(remote);
+        player.handle_preview_plans(1, Some(&[first.clone()]), 100);
+        player.handle_preview_plans(1, Some(&[second]), 170);
+        assert!(scene.render(199, Vec2::ZERO, false).commands.is_empty());
+        let draw = scene.render(200, Vec2::ZERO, false);
+        assert_eq!(draw.commands.len(), 2);
+        assert_eq!(draw.commands[0].color.a, 0.25);
+        assert_eq!(draw.commands[0].mix.a, 0.15 / 2.0);
+        assert!(matches!(
+            &draw.commands[0].primitive,
+            Primitive::Sprite {
+                center: [28.0, 28.0],
+                size: [1.6, 1.6],
+                ..
+            }
+        ));
+        let player = scene.players.player_mut(remote);
+        assert!(!player.preview_plans_dirty);
+        assert_eq!(player.preview_plans_current[0].anim_scale, 0.2);
+        player.handle_preview_plans(1, Some(&[first.clone()]), 210);
+        player.handle_preview_plans(2, None, 220);
+        // A server can commit more than one group before drawing again.
+        assert!(player.preview_plans(320).is_empty());
+        let mut turned = first;
+        turned.rotation = 1;
+        turned.config = Some(Rc::new(Object::Integer(7)));
+        let changed = BuildPlan::new(6, 6, 0, scene.world.block(2));
+        let moved = BuildPlan::new(4, 3, 0, scene.world.block(1));
+        player.handle_preview_plans(3, Some(&[turned, changed, moved]), 330);
+        assert_eq!(player.preview_plans(430).len(), 3);
+        let draw = scene.render(430, Vec2::ZERO, false);
+        assert_eq!(draw.commands.len(), 3);
+        assert!(matches!(
+            draw.commands[0].primitive,
+            Primitive::Sprite { rotation: 90.0, .. }
+        ));
+        let player = scene.players.player_mut(remote);
+        let scales: Vec<_> = player
+            .preview_plans_current
+            .iter()
+            .map(|plan| plan.anim_scale)
+            .collect();
+        assert_eq!(scales, [0.2 + 0.8 * 0.2, 0.2, 0.2]);
+        player.handle_preview_plans(4, None, 450);
+        assert_eq!(scene.render(549, Vec2::ZERO, false).commands.len(), 3);
+        assert!(scene.render(550, Vec2::ZERO, false).commands.is_empty());
+        scene
+            .players
+            .player_mut(remote)
+            .reset(&mut scene.world, &mut scene.units, &scene.state.rules)
+            .unwrap();
+        assert!(scene.players.player(remote).preview_plan_tree.is_none());
+    }
+
+    #[test]
+    fn remote_plans_filter_by_team_done_and_grown_camera_before_local_respawn() {
+        let mut scene = PreviewScene::new();
+        let enemy = scene.players.create();
+        scene.players.add(enemy);
+        scene.players.player_mut(enemy).team = 2;
+        let block = scene.world.block(2);
+        let visible = BuildPlan::new(11, 3, 0, block);
+        let outside = BuildPlan::new(12, 3, 0, block);
+        let done = BuildPlan::new(4, 3, 0, block);
+        scene
+            .world
+            .tile_mut(4, 3)
+            .unwrap()
+            .update_block_reference(done.block.clone().unwrap());
+        for id in [scene.local, enemy] {
+            scene
+                .players
+                .player_mut(id)
+                .handle_preview_plans(1, Some(&[visible.clone()]), 100);
+        }
+        scene.players.player_mut(scene.remote).handle_preview_plans(
+            1,
+            Some(&[visible, outside, done, BuildPlan::default()]),
+            100,
+        );
+        assert!(
+            scene
+                .players
+                .player(scene.local)
+                .dead(&scene.world, &scene.units)
+        );
+        let draw = scene.render(200, Vec2::ZERO, false);
+        assert_eq!(draw.commands.len(), 1);
+        assert!(matches!(
+            draw.commands[0].primitive,
+            Primitive::Sprite {
+                center: [88.0, 24.0],
+                ..
+            }
+        ));
+        for id in [scene.local, enemy] {
+            let player = scene.players.player(id);
+            assert!(player.preview_plans_current.is_empty());
+            assert!(!player.receiving_new_plan_group);
+            assert!(player.preview_plan_tree.is_none());
+        }
+        let plans = &scene.players.player(scene.remote).preview_plans_current;
+        assert_eq!(plans[0].anim_scale, 0.2);
+        assert!(plans[1..].iter().all(|plan| plan.anim_scale == 0.0));
+    }
+
+    #[test]
+    fn remote_plans_hover_uses_last_group_hit_and_suppresses_only_pixelated_text() {
+        let mut scene = PreviewScene::new();
+        // Insert a lower ID after the first owner to distinguish group order from map order.
+        let last = scene.players.create_pending(-101);
+        scene.players.add_pending(&last);
+        let player = scene.players.resolve_handle_mut(&last);
+        player.name = Some("[green]alice".into());
+        player.color = Color::CYAN;
+        (player.x, player.y) = (100.0, 28.0);
+        let plan = BuildPlan::new(3, 3, 0, scene.world.block(1));
+        player.handle_preview_plans(1, Some(&[plan.clone()]), 100);
+        scene
+            .players
+            .player_mut(scene.remote)
+            .handle_preview_plans(1, Some(&[plan]), 100);
+        let cursor = Vec2::new(36.0, 28.0);
+        let draw = scene.render(200, cursor, false);
+        assert_eq!(draw.commands.len(), 9);
+        assert!(draw.commands.iter().all(|c| c.z == Layer::PLANS));
+        assert!(draw.commands[..2].iter().all(|c| c.color.a == 0.7));
+        assert_eq!(draw.commands[2].color, Pal::GRAY);
+        assert!(
+            matches!(&draw.commands[3].primitive, Primitive::Polygon(points)
+            if points.len() == 3 && (points[0][0] - 43.6).abs() < 0.001)
+        );
+        assert!(draw.commands[3..].iter().all(|c| c.color == Color::CYAN));
+        assert!(draw.commands[4..8].iter().all(
+            |c| matches!(&c.primitive, Primitive::Sprite {region, ..} if region == "block-select")
+        ));
+        assert!(matches!(&draw.commands[8].primitive, Primitive::Text {
+            text, position: [28.0, 45.0], scale: 0.25, integer_positions: false,
+            font: FontKind::Outline, ..
+        } if text == "[green]alice"));
+        assert!(draw.text_integer_positions);
+        assert_eq!(draw.mix, Color::CLEAR);
+        let pixelated = scene.render(201, cursor, true);
+        assert_eq!(pixelated.commands.len(), 8);
+        let away = scene.render(202, Vec2::ZERO, false);
+        assert_eq!(away.commands.len(), 2);
+        assert!(away.commands.iter().all(|c| c.color.a == 0.25));
+    }
+
+    #[test]
+    fn remote_plans_compare_builder_position_with_current_order_tile_coordinates() {
+        let mut scene = PreviewScene::new();
+        let mut def = UnitType::new(0, "builder");
+        def.build_speed = 1.0;
+        def.build_range = 100.0;
+        let mut unit = Unit::new(88, &def, 1);
+        unit.added = true;
+        let block = scene.world.block(1);
+        unit.plans.push_back(BuildPlan::new(3, 3, 0, block).into());
+        let player = scene.players.player_mut(scene.remote);
+        player.unit = Some(unit.unit_ref());
+        (player.x, player.y) = (3.0, 3.0);
+        player.handle_preview_plans(1, Some(&[BuildPlan::new(5, 5, 0, block)]), 100);
+        scene.units.unit_types.insert(0, def.into());
+        scene.units.units.insert(unit.id, unit);
+        assert!(scene.render(200, Vec2::ZERO, false).commands.is_empty());
+        assert_eq!(
+            scene.players.player(scene.remote).preview_plans_current[0].anim_scale,
+            0.0
+        );
+        scene.players.player_mut(scene.remote).x = 24.0;
+        assert_eq!(scene.render(201, Vec2::ZERO, false).commands.len(), 1);
+        scene.players.player_mut(scene.remote).x = 3.0;
+        scene.units.units.get_mut(&88).unwrap().update_building = false;
+        assert_eq!(scene.render(202, Vec2::ZERO, false).commands.len(), 1);
     }
 
     #[test]

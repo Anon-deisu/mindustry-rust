@@ -4,12 +4,15 @@
 //! Plans borrow the canonical content definitions; no tiles or buildings are placed.
 use crate::{
     TeamId,
-    arc::math::Mat,
+    arc::{
+        math::{Mat, Mathf, Vec2, geom::QuadTree},
+        util::Time,
+    },
     core::World,
     entities::units::BuildPlan,
     game::{Schematic, SchematicHandle},
     graphics::{
-        DrawList, Lod,
+        DrawList, Lod, Viewport,
         draw::{RegionSource, TextureRegion},
         unit_icons::RgbaImage,
     },
@@ -375,7 +378,7 @@ impl<'a> PlanRenderer<'a> {
         global_time: f32,
         draw: &mut DrawList,
     ) {
-        use crate::arc::{graphics::Color, math::Mathf};
+        use crate::arc::graphics::Color;
         draw.mix = Color::WHITE;
         draw.mix.a = Mathf::absin(global_time, 6.0, 0.15);
         draw.color.a = alpha;
@@ -384,6 +387,54 @@ impl<'a> PlanRenderer<'a> {
         self.draw_plan_region(plan, plans, draw);
         draw.scale = previous;
         draw.reset();
+    }
+
+    /// InputHandler.drawOtherBuildPlans: the camera restricts submissions, not
+    /// the owner's QueryEachable. Offscreen neighbors still affect autotiling.
+    pub(crate) fn draw_other_player_plans<'p>(
+        &mut self,
+        tree: &QuadTree<usize>,
+        plans: &'p mut [BuildPlan],
+        view: Viewport,
+        cursor: Vec2,
+        time: &Time,
+        draw: &mut DrawList,
+    ) -> Option<&'p BuildPlan> {
+        let world = self.world;
+        let mut camera = view.bounds();
+        camera.grow(TILE_SIZE * 2.0);
+        let mut visible = tree.intersect(camera, &mut |i| plans[i].hitbox(world));
+        visible.retain(|&i| plans[i].block.is_some() && !plans[i].is_done(world));
+        for &i in &visible {
+            let plan = &mut plans[i];
+            plan.anim_scale = Mathf::lerp_delta(plan.anim_scale, 1.0, 0.2, time.delta);
+        }
+
+        // Borrow the same plans in tree order for both drawing and neighbor
+        // lookups. Several block implementations exclude themselves by identity.
+        let plans: &[BuildPlan] = plans;
+        let mut all = Vec::new();
+        tree.intersect_candidates(tree.bounds, &mut |i| {
+            if plans[i].block.is_some() {
+                all.push(&plans[i]);
+            }
+        });
+        let mut overlapping = None;
+        for i in visible {
+            let plan = &plans[i];
+            let hovered = plan.hitbox(world).contains_point(cursor);
+            if hovered {
+                overlapping = Some(plan);
+            }
+            self.draw_other_player_plan(
+                plan,
+                &all,
+                if hovered { 0.7 } else { 0.25 },
+                time.global_time,
+                draw,
+            );
+        }
+        overlapping
     }
 }
 

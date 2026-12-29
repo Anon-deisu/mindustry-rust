@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/graphics/OverlayRenderer.java (drawBottom)
+// Source: core/src/mindustry/input/InputHandler.java (drawOtherBuildPlans)
 // Source: core/src/mindustry/input/DesktopInput.java (drawBottom)
 // Source: core/src/mindustry/input/MobileInput.java (drawBottom, drawTop, drawOverSelect)
 use crate::renderer::Renderer;
@@ -12,7 +13,8 @@ use mindustry::{
         block_placement::BlockPlacement,
         schematic_renderer::{PlanRenderOptions, PlanRenderer},
     },
-    input::{DesktopInput, MobileInput},
+    input::{DesktopInput, InputHandler, MobileInput},
+    net::net::now_millis,
     ui::Ui,
     world::build::BuildEnvironment,
 };
@@ -45,10 +47,37 @@ pub fn draw_bottom(
         sun_id: Planets::SUN,
     };
     let world = &logic.world;
-    let player = logic.players.player(player_id);
     let access = UnitCombatAccess::new(&mut logic.units);
     let context = environment.context(world, &access);
     let mut plans = PlanRenderer::new(world, renderer, options, "input-preview");
+    let measure = |text: &str| {
+        renderer
+            .font_metrics()
+            .glyph_layout_metrics(FontKind::Outline, text, 0.25 / ui_scale)
+    };
+    if ui
+        .settings
+        .settings
+        .get_bool_or("showotherbuildplans", true)
+    {
+        let cursor = mobile
+            .as_ref()
+            .map_or(input.raw_cursor_world, |mobile| mobile.cursor_world);
+        InputHandler::draw_other_build_plans(
+            &context,
+            &mut logic.players,
+            player_id,
+            view,
+            cursor,
+            &logic.time,
+            now_millis(),
+            &mut plans,
+            draw,
+            pixelate,
+            measure,
+        );
+    }
+    let player = logic.players.player(player_id);
     let draw_place = |plan: &BuildPlan, draw: &mut DrawList| {
         let selected = ui
             .config
@@ -56,7 +85,6 @@ pub fn draw_bottom(
             .then(|| ui.config.selected_reference())
             .flatten()
             .map(|reference| world.resolve_building_ref(&access, reference, None));
-        let fonts = renderer.font_metrics();
         BlockPlacement {
             world,
             block: world.resolve_block(plan.block.as_ref().unwrap()),
@@ -66,7 +94,7 @@ pub fn draw_bottom(
             valid: plan.cached_valid,
             bundle: &ui.bundle,
             pixelate,
-            measure: &|text| fonts.glyph_layout_metrics(FontKind::Outline, text, 0.25 / ui_scale),
+            measure: &measure,
         }
         .draw_place(
             &context,
