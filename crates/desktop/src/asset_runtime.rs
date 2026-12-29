@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/mod/DataImagePacker.java
+// Source: core/src/mindustry/mod/data/ImageAsset.java
 // Source: core/src/mindustry/mod/DataAudioLoader.java
 // Source: core/src/mindustry/mod/DataBundleLoader.java
 // Source: Arc/arc-core/src/arc/graphics/g2d/PixmapPacker.java
@@ -84,25 +85,8 @@ impl TextureStreamer {
                 for task in incoming {
                     let update = match task {
                         TextureStreamTask::Add { name, png } => {
-                            match image::load_from_memory(&png) {
-                                Ok(image) => {
-                                    let image = image.to_rgba8();
-                                    if image.width() > MAX_IMAGE_SIZE as u32
-                                        || image.height() > MAX_IMAGE_SIZE as u32
-                                    {
-                                        eprintln!("Server-provided image '{name}' exceeds max size of {MAX_IMAGE_SIZE}");
-                                        TextureStreamUpdate::Rejected
-                                    } else {
-                                        TextureStreamUpdate::Add {
-                                            name,
-                                            image: RgbaImage {
-                                                width: image.width(),
-                                                height: image.height(),
-                                                pixels: image.into_raw(),
-                                            },
-                                        }
-                                    }
-                                }
+                            match read_png(&png, MAX_IMAGE_SIZE as u32, &name) {
+                                Ok(image) => TextureStreamUpdate::Add { name, image },
                                 Err(error) => {
                                     eprintln!("Invalid server-provided image data for '{name}': {error}");
                                     TextureStreamUpdate::Rejected
@@ -366,7 +350,10 @@ impl DataAssetRuntime for NativeAssetRuntime<'_> {
             let Some(path) = asset.base.cache_file(cache) else {
                 continue;
             };
-            let mut rgba = match decode_patch_image(path) {
+            let decoded = std::fs::read(path).and_then(|data| {
+                read_png(&data, ImageAsset::MAX_DECODE_SIZE, &asset.base.path)
+            });
+            let mut rgba = match decoded {
                 Ok(image) => image,
                 Err(error) => {
                     eprintln!("Invalid patch image '{}': {error}", asset.base.path);
@@ -423,12 +410,7 @@ impl DataAssetRuntime for NativeAssetRuntime<'_> {
 fn png_dimensions(path: &Path) -> io::Result<Option<(i32, i32)>> {
     let mut header = [0_u8; 24];
     File::open(path)?.read_exact(&mut header)?;
-    if header[..8] != *b"\x89PNG\r\n\x1a\n" || header[12..16] != *b"IHDR" {
-        return Ok(None);
-    }
-    let width = i32::from_be_bytes(header[16..20].try_into().unwrap());
-    let height = i32::from_be_bytes(header[20..24].try_into().unwrap());
-    Ok((width > 0 && height > 0).then_some((width, height)))
+    Ok(ImageAsset::png_dimensions(&header))
 }
 
 /// PixmapPacker's default GuillotineStrategy, with padding=2 and duplicateBorder.
@@ -761,11 +743,16 @@ pub(crate) fn nine_pads(image: &RgbaImage, splits: Option<[i32; 4]>) -> Option<[
     (Some(pads) != splits).then_some(pads)
 }
 
-fn decode_patch_image(path: &Path) -> Result<RgbaImage, Box<dyn std::error::Error>> {
-    let image = image::ImageReader::open(path)?
-        .with_guessed_format()?
-        .decode()?
-        .to_rgba8();
+pub(crate) fn read_png(data: &[u8], max: u32, path: &str) -> io::Result<RgbaImage> {
+    if !ImageAsset::is_png_within(data, max) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Image {path} is not a PNG of at most {max}x{max}"),
+        ));
+    }
+    let image = image::load_from_memory_with_format(data, image::ImageFormat::Png)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
+        .into_rgba8();
     Ok(RgbaImage {
         width: image.width(),
         height: image.height(),

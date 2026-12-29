@@ -5,6 +5,7 @@
 // Source: core/src/mindustry/type/weather/{ParticleWeather,RainWeather}.java (load)
 use crate::{
     Application,
+    asset_runtime::read_png,
     renderer::{
         Renderer,
         mod_atlas::{
@@ -12,7 +13,7 @@ use crate::{
         },
     },
 };
-use image::{ImageEncoder, ImageFormat, ImageReader, Limits};
+use image::ImageEncoder;
 use mindustry::{
     ctype::{ContentType, UnlockableContent},
     graphics::{
@@ -79,22 +80,11 @@ impl ContentIconPacker for ContentSpriteSaver<'_> {
         let Asset::Image(asset) = &self.assets[index] else {
             unreachable!("The saver input map indexes ImageAsset entries")
         };
-        let decoded = (|| -> Result<RgbaImage, Box<dyn Error>> {
-            // DataAssetCache stores PNGs under extensionless names.
-            let mut reader = ImageReader::open(asset.base.cache_file_required(self.cache)?)?;
-            reader.set_format(ImageFormat::Png);
-            let mut limits = Limits::default();
-            let max = (MAX_IMAGE_SIZE * 2) as u32;
-            limits.max_image_width = Some(max);
-            limits.max_image_height = Some(max);
-            reader.limits(limits);
-            let rgba = reader.decode()?.into_rgba8();
-            Ok(RgbaImage {
-                width: rgba.width(),
-                height: rgba.height(),
-                pixels: rgba.into_raw(),
-            })
-        })();
+        let decoded = asset
+            .base
+            .cache_file_required(self.cache)
+            .and_then(std::fs::read)
+            .and_then(|bytes| read_png(&bytes, ImageAsset::MAX_DECODE_SIZE, &asset.base.path));
         let image = match decoded {
             Ok(image) => image,
             Err(error) => {
