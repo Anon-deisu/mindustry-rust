@@ -1219,9 +1219,6 @@ impl UnitWorld {
                     return Err(error);
                 }
             }
-            if unit.entity_kind == UnitEntityKind::Tank {
-                unit.update_tank_state(def, world);
-            }
             let mut mining = std::mem::take(&mut self.mining);
             if unit.entity_kind == UnitEntityKind::Mech {
                 self.weapon_events.extend(unit.update_mech(
@@ -1309,7 +1306,10 @@ impl UnitWorld {
                 }
             }
             if unit.entity_kind == UnitEntityKind::Tank {
-                unit.update_treads(frame.services.net.client());
+                if let Err(error) = unit.update_tank_state(def, world, self, combat, frame, delta) {
+                    self.restore_updated_unit(unit, occupied_lookup);
+                    return Err(error);
+                }
             }
             if unit.entity_kind == UnitEntityKind::TargetDummy {
                 if let Err(error) = unit.update_target_dummy(world, self, combat, frame) {
