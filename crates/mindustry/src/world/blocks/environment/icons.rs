@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{
     ContentId,
+    arc::graphics::Color,
     core::World,
     ctype::ModOrigin,
     graphics::{
@@ -60,6 +61,75 @@ fn generate_ore_icon(base: &RgbaImage) -> RgbaImage {
         }
     }
     image.draw(base, 0, 0, true);
+    image
+}
+
+const CLIFF_SIZE: usize = 64;
+type CliffMask = [[u8; CLIFF_SIZE]; CLIFF_SIZE];
+
+/// Generators.cliffs chooses the closest single face in x-major order.
+/// A tie keeps the first pixel; the final search radius is 58.
+fn nearest_cliff_face(mask: &CliffMask, x: usize, y: usize) -> u8 {
+    for radius in (9..CLIFF_SIZE).step_by(7) {
+        let mut best = 3;
+        let mut distance = radius * radius + 1;
+        for cx in x.saturating_sub(radius)..=(x + radius).min(CLIFF_SIZE - 1) {
+            for cy in y.saturating_sub(radius)..=(y + radius).min(CLIFF_SIZE - 1) {
+                let face = mask[cx][cy];
+                if face == 1 || face == 2 {
+                    let dst = x.abs_diff(cx).pow(2) + y.abs_diff(cy).pow(2);
+                    if dst < distance {
+                        best = face;
+                        distance = dst;
+                    }
+                }
+            }
+        }
+        if best != 3 {
+            return best;
+        }
+    }
+    3
+}
+
+fn generate_cliff_mask(images: &[RgbaImage], bits: u8) -> RgbaImage {
+    // Java sign-extends the byte for the last diagonal's bit 8, except for 128.
+    let value = if bits == 128 { 128 } else { bits as i8 as i32 };
+    let mut mask: CliffMask = [[0; CLIFF_SIZE]; CLIFF_SIZE];
+    for (direction, image) in images.iter().enumerate() {
+        let active = |i: usize| value & (1 << i) != 0;
+        if !active(direction)
+            || (direction % 2 == 1 && active(direction + 1) != active(direction - 1))
+        {
+            continue;
+        }
+        for x in 0..image.width {
+            for y in 0..image.height {
+                let [red, _, _, alpha] = image.get_raw(x, y);
+                if alpha > 25 {
+                    mask[x as usize][y as usize] |= if red > 127 { 1 } else { 2 };
+                }
+            }
+        }
+    }
+    let dark = Color::new(0.5, 0.5, 0.6, 1.0).mul(0.98).rgba().to_be_bytes();
+    let mid = Color::LIGHT_GRAY.rgba().to_be_bytes();
+    let mut image = RgbaImage::new(CLIFF_SIZE as u32, CLIFF_SIZE as u32);
+    for x in 0..CLIFF_SIZE {
+        for y in 0..CLIFF_SIZE {
+            let face = match mask[x][y] {
+                0 => continue,
+                3 => nearest_cliff_face(&mask, x, y),
+                face => face,
+            };
+            let color = match face {
+                1 => [255; 4],
+                2 => dark,
+                _ => mid,
+            };
+            image.set_raw(x as u32, y as u32, color);
+        }
+    }
     image
 }
 
@@ -121,6 +191,24 @@ impl EnvironmentRuntime {
                 continue;
             };
             let definition = definition.borrow();
+            if let EnvironmentBlock::Cliff(_) = &*definition {
+                let faces = (0..8)
+                    .map(|i| {
+                        let region = format!("cliff{i}");
+                        read(&region).ok_or_else(|| MissingIconRegion {
+                            block: block.name.clone(),
+                            region,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                for bits in 0..=u8::MAX {
+                    output.images.push((
+                        format!("cliffmask{bits}"),
+                        generate_cliff_mask(&faces, bits),
+                    ));
+                }
+                continue;
+            }
             if let EnvironmentBlock::OreBlock(_) = &*definition {
                 for variant in 1..=block.variants {
                     let name = format!("{}{variant}", block.name);

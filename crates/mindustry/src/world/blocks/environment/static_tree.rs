@@ -54,10 +54,14 @@ impl StaticTree {
                 }
             }
         }
+        let draw_scale = 1.0 / regions.region("scale_marker").width;
         draw.sprite_slice(
             &region.name,
             [left, top, width, height],
-            [tile.drawx(block) + ox * 0.25, tile.drawy(block) + oy * 0.25],
+            [
+                tile.drawx(block) + ox * draw_scale,
+                tile.drawy(block) + oy * draw_scale,
+            ],
             [width * region.scale, height * region.scale],
             0.0,
         );

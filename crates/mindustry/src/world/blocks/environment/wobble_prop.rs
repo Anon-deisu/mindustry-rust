@@ -51,6 +51,14 @@ impl WobbleProp {
         );
     }
 }
+/// Block.load replaces the base region with variantRegions[0] after @Load fields.
+pub(super) fn base_region(block: &Block, regions: &impl RegionSource) -> TextureRegion {
+    if block.variants == 0 {
+        regions.region(&block.name)
+    } else {
+        regions.region(&format!("{}1", block.name))
+    }
+}
 pub(super) fn variant_region(
     block: &Block,
     tile: &Tile,
@@ -80,22 +88,22 @@ pub(super) fn wobble(
     time_scale: f32,
     magnitude2: f32,
 ) {
+    // Arc Draw.rectv derives the fourth corner before applying the displacement.
+    let (ox, oy) = (width / 2.0, height / 2.0);
+    let (x, y) = (x - ox + ox, y - oy + oy);
+    let (fx, fy, fx2, fy2) = (-ox, -oy, width - ox, height - oy);
     let (cos, sin) = (Mathf::cos_deg(rotation), Mathf::sin_deg(rotation));
-    let points = [
-        [-width / 2.0, -height / 2.0],
-        [width / 2.0, -height / 2.0],
-        [width / 2.0, height / 2.0],
-        [-width / 2.0, height / 2.0],
-    ]
-    .map(|[vx, vy]| {
-        let px = x + vx * cos - vy * sin;
-        let py = y + vx * sin + vy * cos;
-        [
-            px + Mathf::sin_scaled(py * 3.0 + time, scale, magnitude)
-                + Mathf::sin_scaled(px * 3.0 - time, 70.0 * time_scale, 0.8 * magnitude2),
-            py + Mathf::cos_scaled(px * 3.0 + time + 8.0, scale + 6.0, magnitude * 1.1)
-                + Mathf::sin_scaled(py * 3.0 - time, 50.0 * time_scale, 0.2 * magnitude2),
-        ]
+    let p1 = [cos * fx - sin * fy + x, sin * fx + cos * fy + y];
+    let p2 = [cos * fx - sin * fy2 + x, sin * fx + cos * fy2 + y];
+    let p3 = [cos * fx2 - sin * fy2 + x, sin * fx2 + cos * fy2 + y];
+    let p4 = [p1[0] + (p3[0] - p2[0]), p3[1] - (p2[1] - p1[1])];
+    // TexturedQuad traverses the lower edge first instead of the left edge.
+    let points = [p1, p4, p3, p2].map(|[px, py]| {
+        let dx = Mathf::sin_scaled(py * 3.0 + time, scale, magnitude)
+            + Mathf::sin_scaled(px * 3.0 - time, 70.0 * time_scale, 0.8 * magnitude2);
+        let dy = Mathf::cos_scaled(px * 3.0 + time + 8.0, scale + 6.0, magnitude * 1.1)
+            + Mathf::sin_scaled(py * 3.0 - time, 50.0 * time_scale, 0.2 * magnitude2);
+        [px + dx, py + dy]
     });
     draw.textured_quad(&region.name, points, [draw.color; 4]);
 }

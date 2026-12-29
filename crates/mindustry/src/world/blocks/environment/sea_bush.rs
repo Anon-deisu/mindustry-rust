@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/world/blocks/environment/SeaBush.java
-use super::Prop;
+use super::{Prop, wobble_prop::base_region};
 use crate::{
     arc::math::{Angles, Mathf, Rand},
     graphics::draw::{DrawList, Primitive, RegionSource},
@@ -50,12 +50,12 @@ impl SeaBush {
         let mut random = Rand::new(tile.pos() as i64);
         let offset = random.random_max(180.0);
         let lobes = random.random_int(self.lobes_min, self.lobes_max);
-        let region = regions.region(&block.name);
-        let bot_name = format!("{}-bot", block.name);
-        let bottom = if regions.has_region(&bot_name) {
-            regions.region(&bot_name)
+        let region = base_region(block, regions);
+        let bottom = regions.region(&format!("{}-bot", block.name));
+        let bottom = if regions.is_found(&bottom) {
+            bottom
         } else {
-            region.clone()
+            regions.region(&block.name)
         };
         for i in 0..lobes {
             let base_angle = i as f32 / lobes as f32 * 360.0 + offset + random.range(self.spread);
@@ -74,23 +74,17 @@ impl SeaBush {
             draw.push(Primitive::Sprite {
                 region: region.name.clone(),
                 center: [
-                    tile.worldx() - Mathf::cos_deg(angle) * self.origin + width * 0.5,
-                    tile.worldy() - Mathf::sin_deg(angle) * self.origin,
+                    tile.worldx() - Angles::trnsx(angle, self.origin) + width * 0.5,
+                    tile.worldy() - Angles::trnsy(angle, self.origin),
                 ],
                 size: [width, height],
                 origin: [self.origin * 4.0, height / 2.0],
                 rotation: angle,
             });
         }
-        let center = format!("{}-center", block.name);
-        if regions.has_region(&center) {
-            sprite(
-                draw,
-                &regions.region(&center),
-                tile.worldx(),
-                tile.worldy(),
-                0.0,
-            );
+        let center = regions.region(&format!("{}-center", block.name));
+        if regions.is_found(&center) {
+            sprite(draw, &center, tile.worldx(), tile.worldy(), 0.0);
         }
     }
 }

@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/world/blocks/environment/TreeBlock.java
-use super::wobble_prop::{variant_region, wobble};
+use super::wobble_prop::{base_region, variant_region, wobble};
 use crate::{
     arc::math::Mathf,
     graphics::{
@@ -34,13 +34,13 @@ impl TreeBlock {
             + Mathf::sin_scaled(time + x, 50.0, 0.5)
             + Mathf::sin_scaled(time - y, 65.0, 0.9)
             + Mathf::sin_scaled(time + y - x, 85.0, 0.9);
-        let region = regions.region(&block.name);
-        let shadow = shadow_name(block, tile);
-        if regions.has_region(&shadow) {
+        let region = base_region(block, regions);
+        let shadow = regions.region(&shadow_name(block, tile));
+        if regions.is_found(&shadow) {
             draw.z = Layer::POWER - 1.0;
             sprite(
                 draw,
-                &regions.region(&shadow),
+                &shadow,
                 x + self.shadow_offset,
                 y + self.shadow_offset,
                 rotation,
