@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/comp/BulletComp.java
+pub use super::owner_comp::OwnerRef as BulletOwner;
 use crate::arc::math::geom::{Geometry, Rect};
 use crate::entities::{
     Unit, UnitRef,
@@ -64,24 +65,6 @@ pub enum BulletTargetRef {
     Building(BuildingRef),
 }
 
-/// Entityc identities accepted by BulletType.create, including logic-spawned bullets.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BulletOwner {
-    Unit(UnitRef),
-    Building(BuildingRef),
-    Bullet(crate::entities::entity_pool::EntityHandle),
-}
-impl From<UnitRef> for BulletOwner {
-    fn from(unit: UnitRef) -> Self {
-        Self::Unit(unit)
-    }
-}
-impl From<BuildingRef> for BulletOwner {
-    fn from(building: BuildingRef) -> Self {
-        Self::Building(building)
-    }
-}
-
 /// Integration boundary for type polymorphism, world lookup, damage, and visuals.
 /// Every hook is required: no event or collision can silently disappear.
 pub trait BulletContext {
@@ -141,7 +124,7 @@ pub struct Bullet {
     pub id: EntityId,
     pub type_id: ContentId,
     pub team: TeamId,
-    pub owner: Option<BulletOwner>,
+    pub owner: super::owner_comp::OwnerComp,
     /// The original shooter survives reflection and is passed down to child bullets.
     pub shooter: Option<BulletOwner>,
     pub x: f32,
