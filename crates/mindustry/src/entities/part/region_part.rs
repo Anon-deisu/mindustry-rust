@@ -5,7 +5,7 @@ use crate::{
     graphics::{
         draw::{BlendMode, DrawList, Primitive, RegionSource, TextureRegion},
         layer::Layer,
-        light_renderer::{LightRenderer, Lighting},
+        light_renderer::LightRequest,
         pal::Pal,
     },
 };
@@ -259,6 +259,25 @@ impl RegionPart {
                 d.color = self.heat_color;
                 d.color.a = heat * self.heat_color.a;
                 self.rect(d, &r.region(&self.heat), x, y, rotation);
+                // RegionPart emits light in the sprite pass, including on
+                // carried buildings and blocks without an emitLight pass.
+                if self.heat_light {
+                    let name = if r.has_region(&self.light) {
+                        &self.light
+                    } else {
+                        &self.heat
+                    };
+                    d.lights.push(LightRequest::Sprite {
+                        x,
+                        y,
+                        region: r.region(name),
+                        rotation,
+                        color: d.color,
+                        opacity: self.heat_light_opacity * heat,
+                        scale: d.scale,
+                        underwater: d.underwater,
+                    });
+                }
                 d.blend = BlendMode::Normal;
                 d.color = Color::WHITE;
                 d.z = old_z;
@@ -288,78 +307,6 @@ impl RegionPart {
             }
         }
         d.scale = previous_scale;
-    }
-    pub fn draw_light(
-        &self,
-        _part: &DrawPart,
-        p: &PartParams,
-        r: &dyn RegionSource,
-        l: &mut LightRenderer,
-        settings: &Lighting,
-        time: f32,
-        parent_scale: [f32; 2],
-    ) {
-        let (_, mx, my, mr, gx, gy) = self.motion(p, time);
-        let count = if self.mirror && p.side_override == -1 {
-            2
-        } else {
-            1
-        };
-        let scale = [
-            parent_scale[0] * (self.x_scl + gx),
-            parent_scale[1] * (self.y_scl + gy),
-        ];
-        for s in 0..count {
-            let i = if p.side_override == -1 {
-                s
-            } else {
-                p.side_override
-            };
-            let sign = if i == 0 { 1.0 } else { -1.0 } * p.side_multiplier as f32;
-            let angle = (p.rotation - 90.0) * crate::arc::math::mathf::DEG_RAD;
-            let cos = (angle as f64).cos() as f32;
-            let sin = (angle as f64).sin() as f32;
-            let child_x = p.x + (self.x + mx) * sign * cos - (self.y + my) * sin;
-            let child_y = p.y + (self.x + mx) * sign * sin + (self.y + my) * cos;
-            let (mut x, mut y) = (child_x, child_y);
-            if self.origin_x != 0.0 || self.origin_y != 0.0 {
-                let ox = -self.origin_x * scale[0] * sign;
-                let oy = -self.origin_y * scale[1];
-                let cos = Mathf::cos_deg(p.rotation - 90.0);
-                let sin = Mathf::sin_deg(p.rotation - 90.0);
-                x -= ox * cos - oy * sin + self.origin_x * scale[0] * sign;
-                y -= ox * sin + oy * cos + self.origin_y * scale[1];
-            }
-            let rotation = mr * sign + p.rotation - 90.0;
-            if self.heat_light && r.has_region(&self.heat) {
-                let heat = self.heat_progress.get_clamp(p, time, self.clamp_progress);
-                let mut color = self.heat_color;
-                color.a = heat * self.heat_color.a;
-                let name = if r.has_region(&self.light) {
-                    &self.light
-                } else {
-                    &self.heat
-                };
-                l.add_region(
-                    settings,
-                    x,
-                    y,
-                    &r.region(name),
-                    rotation,
-                    color,
-                    self.heat_light_opacity * heat,
-                    [scale[0] * sign, scale[1]],
-                );
-            }
-            let mut child = *p;
-            child.x = child_x;
-            child.y = child_y;
-            child.rotation = mr * sign + p.rotation;
-            child.side_override = i;
-            for part in &self.children {
-                part.draw_light_scaled(&child, r, l, settings, time, scale);
-            }
-        }
     }
     pub fn spawn_effects(&self, p: &PartParams, context: &mut super::PartEffectContext<'_>) {
         let (_, mx, my, mr, _, _) = self.motion(p, context.time);

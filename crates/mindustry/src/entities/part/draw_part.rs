@@ -7,10 +7,7 @@ use crate::{
         Mathf,
         interp::{Interp, Interpolation},
     },
-    graphics::{
-        draw::{DrawList, RegionSource, TextureRegion},
-        light_renderer::{LightRenderer, Lighting},
-    },
+    graphics::draw::{DrawList, RegionSource, TextureRegion},
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -306,36 +303,6 @@ impl DrawPart {
             PartKind::Flare(part) => part.draw(self, params, draw, time),
             PartKind::Halo(part) => part.draw(self, params, draw, time),
             PartKind::EffectSpawner(part) => part.draw(params, draw),
-        }
-    }
-    pub fn draw_light(
-        &self,
-        params: &PartParams,
-        regions: &dyn RegionSource,
-        lights: &mut LightRenderer,
-        lighting: &Lighting,
-        time: f32,
-    ) {
-        self.draw_light_scaled(params, regions, lights, lighting, time, [1.0, 1.0]);
-    }
-    pub(crate) fn draw_light_scaled(
-        &self,
-        params: &PartParams,
-        regions: &dyn RegionSource,
-        lights: &mut LightRenderer,
-        lighting: &Lighting,
-        time: f32,
-        scale: [f32; 2],
-    ) {
-        match &self.kind {
-            PartKind::Region(part) => {
-                part.draw_light(self, params, regions, lights, lighting, time, scale)
-            }
-            PartKind::Shape(_)
-            | PartKind::Hover(_)
-            | PartKind::Flare(_)
-            | PartKind::Halo(_)
-            | PartKind::EffectSpawner(_) => {}
         }
     }
     pub fn spawn_effects(&self, params: &PartParams, context: &mut PartEffectContext<'_>) {

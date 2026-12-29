@@ -3,10 +3,7 @@ use super::{DrawBehavior, DrawContext, PlanContext, sprite};
 use crate::{
     arc::math::Rand,
     entities::part::{DrawPart, PartParams},
-    graphics::{
-        draw::{DrawList, RegionSource, TextureRegion},
-        light_renderer::{LightRenderer, Lighting},
-    },
+    graphics::draw::{DrawList, RegionSource, TextureRegion},
     world::Block,
 };
 #[derive(Clone, Debug, Default)]
@@ -45,18 +42,6 @@ impl DrawBehavior for DrawBlockParts {
         let params = Self::params(c);
         for part in &self.parts {
             part.draw(&params, r, d, c.world.time);
-        }
-    }
-    fn draw_light(
-        &self,
-        c: &DrawContext<'_>,
-        r: &dyn RegionSource,
-        l: &mut LightRenderer,
-        s: &Lighting,
-    ) {
-        let params = Self::params(c);
-        for part in &self.parts {
-            part.draw_light(&params, r, l, s, c.world.time);
         }
     }
     fn draw_plan(&self, c: &PlanContext<'_>, r: &dyn RegionSource, d: &mut DrawList) {

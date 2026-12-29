@@ -10,7 +10,6 @@ use crate::{
         draw::{DrawList, RegionSource, TextureRegion},
         drawf::Drawf,
         layer::Layer,
-        light_renderer::{LightRenderer, Lighting},
     },
     world::{
         Block, Building,
@@ -233,32 +232,6 @@ impl DrawTurret {
             }
         }
     }
-    pub fn draw_turret_light(
-        &self,
-        config: &TurretDefinition,
-        state: &TurretBuild,
-        b: &Building,
-        world: &World,
-        r: &dyn RegionSource,
-        l: &mut LightRenderer,
-        s: &Lighting,
-    ) {
-        let mut params = Self::params(config, state, b);
-        let ammunition = Self::ammo_key(config, state, b).and_then(|key| self.ammo_parts.get(&key));
-        for part in self.parts.iter().chain(ammunition.into_iter().flatten()) {
-            params.recoil = if part.recoil_index >= 0 {
-                state
-                    .cur_recoils
-                    .as_ref()
-                    .map_or(state.cur_recoil, |values| {
-                        values[part.recoil_index as usize]
-                    })
-            } else {
-                state.cur_recoil
-            };
-            part.draw_light(&params, r, l, s, world.time);
-        }
-    }
 }
 impl DrawBehavior for DrawTurret {
     fn spawn_effects(
@@ -291,18 +264,6 @@ impl DrawBehavior for DrawTurret {
         let config = definition.borrow();
         let state = &c.world.defense.turrets.states[&c.building.id];
         self.draw_turret(&config, state, c.building, c.world, r, d);
-    }
-    fn draw_light(
-        &self,
-        c: &DrawContext<'_>,
-        r: &dyn RegionSource,
-        l: &mut LightRenderer,
-        s: &Lighting,
-    ) {
-        let definition = &c.world.defense.turrets.blocks[&c.building.block.object_id()];
-        let config = definition.borrow();
-        let state = &c.world.defense.turrets.states[&c.building.id];
-        self.draw_turret_light(&config, state, c.building, c.world, r, l, s);
     }
     fn draw_plan(&self, c: &PlanContext<'_>, r: &dyn RegionSource, d: &mut DrawList) {
         sprite(d, &self.base(c.block, r), c.x, c.y, 0.0);
