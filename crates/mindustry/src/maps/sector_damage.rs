@@ -4,7 +4,7 @@ use std::{collections::VecDeque, io};
 use crate::{
     EntityId,
     ai::Astar,
-    arc::math::geom::Geometry,
+    arc::math::{Mathf, geom::Geometry},
     content::Blocks,
     core::{World, runtime_context::UnitFrameContext},
     ctype::ContentRef,
@@ -80,7 +80,7 @@ impl SectorDamage {
                                     && wy >= 0
                                     && wx < world.width()
                                     && wy < world.height()
-                                    && dx * dx + dy * dy <= radius * radius
+                                    && dx * dx + dy * dy < radius * radius
                                 {
                                     let other = world.tiles.getn(wx, wy);
                                     if !is_core(world, &other.block) {
@@ -114,7 +114,7 @@ impl SectorDamage {
                                 && wy >= 0
                                 && wx < world.width()
                                 && wy < world.height()
-                                && dx * dx + dy * dy <= radius * radius
+                                && dx * dx + dy * dy < radius * radius
                             {
                                 let other = world.tiles.getn(wx, wy);
                                 if let Some(id) = other.build_id() {
@@ -285,7 +285,7 @@ fn record_plan(world: &World, frame: &UnitFrameContext<'_, '_>, id: EntityId) ->
 fn rubble(world: &mut World, frame: &UnitFrameContext<'_, '_>, x: i32, y: i32, id: EntityId) {
     let floor = &world.tiles.getn(x, y).floor;
     let dry = !world.resolve_block(floor).solid && !world.floor(floor).unwrap().is_liquid;
-    if dry && world.rng.chance(0.4) {
+    if dry && Mathf::chance(&mut world.rng, 0.4) {
         // The chance above also consumes Mathf.rand in the headless source branch.
         if !frame.services.headless {
             let building = &world.buildings[&id];
