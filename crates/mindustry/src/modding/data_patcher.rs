@@ -396,22 +396,17 @@ impl<'a> PatchContext<'a> {
                 .canonical_unit_type_mut(key.id)?
                 .after_patch(),
             ContentType::Bullet => {
-                // BulletType.afterPatch recalculates its derived range.  The
-                // range of unit spawning bullets uses the canonical UnitType
-                // lifetime and speed, matching CombatWorld's initialization
-                // pass instead of leaving stale values after a patch.
-                if let (Some(combat), Some(units)) =
-                    (self.combat.as_deref_mut(), self.units.as_deref())
-                {
-                    combat.initialize_unit_ranges(|id| {
-                        let unit = units.unit_type(id);
-                        (unit.lifetime, unit.speed)
-                    });
-                } else if let Some(combat) = self.combat.as_deref_mut() {
-                    let definitions = combat.bullet_types.clone();
+                // DataPatcher.visit schedules afterPatch only for this bullet,
+                // not other bullets referencing the same spawnUnit.
+                let units = self.units.as_deref();
+                if let Some(combat) = self.combat.as_deref_mut() {
+                    let definitions = &mut combat.bullet_types;
                     let index = key.id as usize;
-                    let range = definitions[index].range_with_units(&definitions, &mut |_| None);
-                    combat.bullet_types[index].range = range;
+                    let range = definitions[index].range_with_units(definitions, &mut |id| {
+                        let unit = units?.unit_type(id);
+                        Some(unit.lifetime * unit.speed)
+                    });
+                    definitions[index].range = range;
                 }
             }
             ContentType::Weather => self
@@ -1909,6 +1904,72 @@ mod block_tests {
             matches!(&*config, PayloadDefinition::Units(UnitDefinition::Factory(f))
             if f.capacities[ore] == 16)
         );
+    }
+
+    #[test]
+    fn bullet_after_patch_only_refreshes_visited_range_for_shared_spawn_unit() {
+        use crate::{
+            entities::bullet::BulletType,
+            type_::{UnitType, Weapon},
+        };
+
+        let (mut logic, mut registry, mut planets, mut presets) = owners();
+        let missile = registry.register(ContentType::Unit, "missile").unwrap();
+        let mut unit = UnitType::new(missile, "missile");
+        unit.lifetime = 12.0;
+        unit.speed = 2.0;
+        logic.units.unit_types.insert(missile, unit.into());
+
+        let shot = BulletType {
+            spawn_unit: Some(missile),
+            ..BulletType::default()
+        };
+        let visited = logic.combat.register_type(shot.clone());
+        let unvisited = logic.combat.register_type(shot);
+        logic.combat.initialize_unit_ranges(|id| {
+            let unit = logic.units.unit_type(id);
+            (unit.lifetime, unit.speed)
+        });
+        let launcher = registry.register(ContentType::Unit, "launcher").unwrap();
+        let mut unit = UnitType::new(launcher, "launcher");
+        for bullet in [visited, unvisited] {
+            unit.weapons.push(Weapon {
+                bullet,
+                ..Weapon::default()
+            });
+        }
+        logic.units.unit_types.insert(launcher, unit.into());
+
+        let mut context = PatchContext::from_logic(
+            &mut logic,
+            &mut registry,
+            (&mut planets, &mut presets),
+            true,
+        );
+        let mut patches = vec![PatchAsset::new(
+            "unit.launcher.weapons.0.bullet.spawnUnit.speed: 5".into(),
+            || "shared-missile".into(),
+        )];
+        let mut patcher = DataPatcher::default();
+        let ranges = |context: &PatchContext<'_>| {
+            let bullets = &context.combat.as_deref().unwrap().bullet_types;
+            [visited, unvisited].map(|id| bullets[id as usize].range)
+        };
+        assert_eq!(ranges(&context), [24.0, 24.0]);
+        let report = patcher.apply(&mut patches, &mut [], &mut context).unwrap();
+        assert_eq!(report.assignments, 1, "{report:?}");
+        assert_eq!(
+            context.units.as_deref().unwrap().unit_type(missile).speed,
+            5.0
+        );
+        assert_eq!(ranges(&context), [60.0, 24.0]);
+
+        patcher.unapply(&mut context).unwrap();
+        assert_eq!(
+            context.units.as_deref().unwrap().unit_type(missile).speed,
+            2.0
+        );
+        assert_eq!(ranges(&context), [24.0, 24.0]);
     }
 
     #[test]
