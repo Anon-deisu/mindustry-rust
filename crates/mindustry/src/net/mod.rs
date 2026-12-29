@@ -1,9 +1,12 @@
 pub mod arc_net_provider;
+pub mod be_control;
+pub mod crash_handler;
 pub mod host;
 pub mod network_io;
 pub mod packet;
 pub mod packets;
 pub mod server_group;
+pub mod steam_admin;
 pub mod streamable;
 pub use host::Host;
 pub use packet::{Packet, PacketCodec};

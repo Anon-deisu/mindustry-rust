@@ -154,6 +154,29 @@ pub fn format_new_save_date(timestamp_millis: i64) -> Result<String, DateFormatE
     SystemDateFormatter::new()?.new_save_date(timestamp_millis)
 }
 
+/// CrashHandler.createReport: localized month and day period with a 24-hour clock.
+pub fn format_crash_date(timestamp_millis: i64) -> Result<String, DateFormatError> {
+    let local = SystemDateFormatter::new()?.datetime(timestamp_millis)?;
+    let date = DateTime {
+        date: local.date.to_calendar(Gregorian),
+        time: local.time,
+    };
+    let locale = system_format_locale()?;
+    let pattern = DateTimePattern::try_from_pattern_str("MMMM d, yyyy HH:mm:ss a")
+        .map_err(|error| DateFormatError::new("Parsing crash date pattern", error))?;
+    let mut names = FixedCalendarDateTimeNames::<Gregorian>::try_new((&locale).into())
+        .map_err(|error| DateFormatError::new("Loading crash date names", error))?;
+    names
+        .include_for_pattern(&pattern)
+        .map_err(|error| DateFormatError::new("Loading crash date pattern data", error))?;
+    names
+        .with_pattern_unchecked(&pattern)
+        .format(&date)
+        .try_write_to_string()
+        .map(|text| text.into_owned())
+        .map_err(|(error, _)| DateFormatError::new("Formatting crash date", error))
+}
+
 fn system_format_locale() -> Result<Locale, DateFormatError> {
     let name = native_format_locale()?;
     let (base, modifier) = name
