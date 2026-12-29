@@ -31,7 +31,7 @@ use mindustry::{
         simulation_events::{ActiveGameService, SimulationEventBus},
     },
     ctype::{ContentKey, ContentType, ContentValue},
-    entities::{entity_pool::EntityHandle, sync_group::SyncEntity},
+    entities::{BulletSpawn, CombatWorld, entity_pool::EntityHandle, sync_group::SyncEntity},
     game::{
         Saves, Universe,
         event_type::{
@@ -2299,6 +2299,26 @@ fn receive_location_ping(
     Ok(())
 }
 
+// Source: TypeIO.readBulletType, ContentLoader.getByID, BulletType.createBullet
+fn read_create_bullet(packet: &RpcPacket, combat: &CombatWorld) -> io::Result<Option<BulletSpawn>> {
+    packet.read(|input| {
+        let id = input.read_i16()?;
+        let mut spawn = BulletSpawn::new(
+            id,
+            input.read_u8()?,
+            input.read_f32()?,
+            input.read_f32()?,
+            input.read_f32()?,
+        );
+        spawn.damage = input.read_f32()?;
+        spawn.velocity_scale = input.read_f32()?;
+        spawn.lifetime_scale = input.read_f32()?;
+        // Generated handled() reads all arguments before the null-type return.
+        // Bullets are unnamed content; their live ordinals belong to CombatWorld.
+        Ok(combat.bullet_types.get(id as usize).map(|_| spawn))
+    })
+}
+
 fn receive_client_rpc(
     client: &mut NetClient,
     logic: &mut Logic,
@@ -2738,19 +2758,9 @@ fn receive_client_rpc(
             }
         }
         RpcId::CreateBullet => {
-            let spawn = packet.read(|input| {
-                let mut spawn = mindustry::entities::BulletSpawn::new(
-                    input.read_i16()?,
-                    input.read_u8()?,
-                    input.read_f32()?,
-                    input.read_f32()?,
-                    input.read_f32()?,
-                );
-                spawn.damage = input.read_f32()?;
-                spawn.velocity_scale = input.read_f32()?;
-                spawn.lifetime_scale = input.read_f32()?;
-                Ok(spawn)
-            })?;
+            let Some(spawn) = read_create_bullet(&packet, &logic.combat)? else {
+                return Ok(());
+            };
             context.with_frame(client, logic, net, |world, units, combat, frame| {
                 combat.execute_create_bullet_body(
                     world,
@@ -3256,6 +3266,46 @@ mod tests {
         let mut blocks = BlockStore::new();
         blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
         Logic::new(World::new(blocks, 0, 0), Vec::new(), 0)
+    }
+
+    fn create_bullet_packet(id: i16) -> io::Result<RpcPacket> {
+        RpcPacket::new(RpcId::CreateBullet, |out| {
+            out.write_i16(id)?;
+            out.write_u8(201)?;
+            for value in [12.5, -34.0, 120.0, -1.0, 0.75, 1.5] {
+                out.write_f32(value)?;
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn create_bullet_resolves_live_types_and_preserves_wire_fields() -> io::Result<()> {
+        let mut combat = CombatWorld::default();
+        combat.register_type(Default::default());
+        for id in [i16::MIN, -2, -1, 1, i16::MAX] {
+            assert!(read_create_bullet(&create_bullet_packet(id)?, &combat)?.is_none());
+        }
+        let first = read_create_bullet(&create_bullet_packet(0)?, &combat)?.unwrap();
+        assert_eq!(first.bullet_type, 0);
+        combat.register_type(Default::default());
+        let spawn = read_create_bullet(&create_bullet_packet(1)?, &combat)?.unwrap();
+        assert_eq!((spawn.bullet_type, spawn.team), (1, 201));
+        assert_eq!((spawn.position.x, spawn.position.y), (12.5, -34.0));
+        assert_eq!((spawn.angle, spawn.damage), (120.0, -1.0));
+        assert_eq!((spawn.velocity_scale, spawn.lifetime_scale), (0.75, 1.5));
+        Ok(())
+    }
+
+    #[test]
+    fn create_bullet_reads_all_arguments_even_for_missing_types() -> io::Result<()> {
+        let mut packet = create_bullet_packet(-1)?;
+        packet.data.pop();
+        assert!(matches!(
+            read_create_bullet(&packet, &CombatWorld::default()),
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof
+        ));
+        Ok(())
     }
 
     #[test]
