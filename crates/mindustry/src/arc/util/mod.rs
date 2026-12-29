@@ -2,6 +2,7 @@
 pub mod command_handler;
 pub(crate) mod fd_big_integer;
 pub mod floating_decimal;
+pub mod http;
 pub mod interval;
 pub mod log;
 pub mod noise;

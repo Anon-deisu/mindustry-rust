@@ -9,6 +9,15 @@ use std::{
 
 type Job = Box<dyn FnOnce() + Send>;
 
+/// Source: Arc/arc-core/src/arc/util/Threads.java:daemon
+/// A detached Rust thread, like an Arc daemon, never keeps the process alive.
+pub fn daemon<T: Send + 'static>(
+    name: &str,
+    run: impl FnOnce() -> T + Send + 'static,
+) -> io::Result<thread::JoinHandle<T>> {
+    thread::Builder::new().name(name.into()).spawn(run)
+}
+
 /// Core.executor is shared by all submitters. Fixed-pool workers are created
 /// on submission and stay alive for the lifetime of the executor.
 pub static MAIN_EXECUTOR: LazyLock<Executor> = LazyLock::new(|| {
@@ -47,7 +56,7 @@ impl Executor {
         let mut workers = self.workers.lock().unwrap();
         if *workers < self.threads {
             let jobs = Arc::clone(&self.jobs);
-            thread::Builder::new().name(self.name.clone()).spawn(move || {
+            daemon(&self.name, move || {
                 job();
                 loop {
                     let next = jobs.lock().unwrap().recv();

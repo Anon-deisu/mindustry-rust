@@ -18,6 +18,10 @@ pub enum Level {
     None,
 }
 
+impl Level {
+    pub const ALL: [Self; 5] = [Self::Debug, Self::Info, Self::Warn, Self::Error, Self::None];
+}
+
 pub type LogHandler = fn(Level, &str);
 static LOGGER: RwLock<LogHandler> = RwLock::new(default_logger);
 static LEVEL: AtomicU8 = AtomicU8::new(Level::Info as u8);
@@ -31,16 +35,28 @@ pub fn set_level(level: Level) {
     LEVEL.store(level as u8, Ordering::Relaxed);
 }
 
+pub fn level() -> Level {
+    Level::ALL[LEVEL.load(Ordering::Relaxed) as usize]
+}
+
 pub fn set_use_colors(enabled: bool) {
     USE_COLORS.store(enabled, Ordering::Relaxed);
+}
+
+pub fn use_colors() -> bool {
+    USE_COLORS.load(Ordering::Relaxed)
 }
 
 pub fn log(level: Level, message: fmt::Arguments<'_>) {
     if LEVEL.load(Ordering::Relaxed) > level as u8 {
         return;
     }
+    write_formatted(level, &format(&message.to_string()));
+}
+
+pub(crate) fn write_formatted(level: Level, text: &str) {
     let handler = *LOGGER.read().unwrap();
-    handler(level, &format(&message.to_string()));
+    handler(level, text);
 }
 
 pub fn default_logger(level: Level, message: &str) {
@@ -84,7 +100,7 @@ const CODES: &[(&str, &str)] = &[
 ];
 
 pub fn format(text: &str) -> String {
-    if USE_COLORS.load(Ordering::Relaxed) {
+    if use_colors() {
         add_colors(text)
     } else {
         remove_colors(text)
