@@ -1,26 +1,16 @@
 // Source: core/src/mindustry/logic/LExecutor.java
 use super::{LUnitControl, LVar, LogicAccess, LogicExecutionError, LogicObject, VarRef};
 use crate::{
-    ContentId, EntityId,
+    EntityId,
     ai::types::{ControllerState, logic_ai::TRANSFER_DELAY},
     core::World,
     entities::{
         UnitCombatAccess, UnitWorld,
         units::{unit_controller::UnitControllerKind, weapon_mount::WeaponTargetRef},
     },
+    net::item_transfer_calls,
     world::blocks::logic::runtime::LogicRuntime,
 };
-
-#[derive(Clone, Debug)]
-pub struct LogicItemTransfer {
-    pub unit: EntityId,
-    pub building: EntityId,
-    pub item: ContentId,
-    pub amount: i32,
-    pub to_building: bool,
-    pub x: f32,
-    pub y: f32,
-}
 
 pub fn bind(
     world: &World,
@@ -138,7 +128,7 @@ pub fn control(
                 ai.move_radius = radius;
             }
             if kind == LUnitControl::Stop {
-                let unit = units.units.get_mut(&id).unwrap();
+                let unit = units.group_unit_mut(reference);
                 unit.mine_tile = None;
                 unit.clear_building();
             }
@@ -165,9 +155,9 @@ pub fn control(
             ai.shoot = p2.bool();
         }
         LUnitControl::Boost => logic_ai(world, units, reference).boost = p1.bool(),
-        LUnitControl::Flag => units.units.get_mut(&id).unwrap().flag = p1.num(),
+        LUnitControl::Flag => units.group_unit_mut(reference).flag = p1.num(),
         LUnitControl::Mine => {
-            let unit = &units.units[&id];
+            let unit = units.group_unit(reference);
             let definition = units.unit_type(unit.type_id);
             if unit.can_mine_any(definition, &frame.state.rules) {
                 let tile = world.tile_world(x, y);
@@ -176,18 +166,17 @@ pub fn control(
                 } else {
                     None
                 };
-                units.units.get_mut(&id).unwrap().mine_tile = mine;
+                units.group_unit_mut(reference).mine_tile = mine;
             }
         }
         LUnitControl::PayDrop => {
             if !timeout_done(runtime, id, world.time) {
                 return Ok(());
             }
-            if super::payload_control::is_payload_unit(units, id)
-                && !units.units[&id].payloads.is_empty()
-            {
+            let carrier = units.group_unit(reference);
+            if carrier.is_payload_carrier() && !carrier.payloads.is_empty() {
                 std::mem::swap(&mut world.processors, runtime);
-                let result = super::payload_control::drop(world, units, combat, frame, id);
+                let result = super::payload_control::drop(world, units, combat, frame, reference);
                 std::mem::swap(&mut world.processors, runtime);
                 result?;
                 runtime.unit_timeouts.insert(id, world.time);
@@ -197,12 +186,12 @@ pub fn control(
             if !timeout_done(runtime, id, world.time) {
                 return Ok(());
             }
-            if super::payload_control::is_payload_unit(units, id) {
+            if units.group_unit(reference).is_payload_carrier() {
                 std::mem::swap(&mut world.processors, runtime);
                 let result = if p1.bool() {
-                    super::payload_control::take_unit(world, units, combat, frame, id)
+                    super::payload_control::take_unit(world, units, combat, frame, reference)
                 } else {
-                    super::payload_control::take_building(world, units, combat, frame, id)
+                    super::payload_control::take_building(world, units, combat, frame, reference)
                 };
                 std::mem::swap(&mut world.processors, runtime);
                 result?;
@@ -221,7 +210,7 @@ pub fn control(
                 return Ok(());
             };
             let block = world.resolve_block(block_reference);
-            let unit = &units.units[&id];
+            let unit = units.group_unit(reference);
             let definition = units.unit_types[&unit.type_id].clone();
             if !(frame.state.rules.logic_unit_build || access.privileged)
                 || !unit.can_build(&definition)
@@ -273,7 +262,7 @@ pub fn control(
                     _ => None,
                 };
             }
-            let unit = units.units.get_mut(&id).unwrap();
+            let unit = units.group_unit_mut(reference);
             unit.clear_building();
             if world.tile(tx, ty).is_some_and(|tile| {
                 !(&tile.block == block_reference
@@ -287,7 +276,7 @@ pub fn control(
             }
         }
         LUnitControl::Deconstruct => {
-            let unit = &units.units[&id];
+            let unit = units.group_unit(reference);
             let definition = units.unit_types[&unit.type_id].clone();
             if !(frame.state.rules.logic_unit_deconstruct || access.privileged)
                 || !unit.can_build(&definition)
@@ -313,7 +302,7 @@ pub fn control(
                 plan.breaking = true;
             }
             let plan = ai.plan.clone();
-            let unit = units.units.get_mut(&id).unwrap();
+            let unit = units.group_unit_mut(reference);
             unit.clear_building();
             if crate::world::build::Build::valid_break_with_rules(
                 world,
@@ -327,7 +316,7 @@ pub fn control(
             }
         }
         LUnitControl::GetBlock => {
-            let unit = &units.units[&id];
+            let unit = units.group_unit(reference);
             let def = units.unit_type(unit.type_id);
             let tile = if unit.within(x, y, def.max_range.max(def.build_range)) {
                 world.tile_world(x, y)
@@ -358,14 +347,14 @@ pub fn control(
             if matches!(p1.obj(), Some(LogicObject::Block(block)) if block == &world.block_ref(crate::content::Blocks::AIR))
             {
                 if !frame.services.net.client() {
-                    units.units.get_mut(&id).unwrap().clear_item();
+                    units.group_unit_mut(reference).clear_item();
                 }
                 return Ok(());
             }
             if !timeout_done(runtime, id, world.time) {
                 return Ok(());
             }
-            let unit = &units.units[&id];
+            let unit = units.group_unit(reference);
             let Some(target_ref) = p1.building() else {
                 return Ok(());
             };
@@ -378,14 +367,7 @@ pub fn control(
                 && dropped > 0
                 && unit.within(target.x, target.y, 45.0 + block.size as f32 * 4.0)
             {
-                let (target_id, item, team, x, y, has_items) = (
-                    target.id,
-                    unit.stack.item,
-                    unit.team,
-                    unit.x,
-                    unit.y,
-                    target.items.is_some(),
-                );
+                let (item, team, x, y) = (unit.stack.item, unit.team, unit.x, unit.y);
                 let accepted = crate::world::blocks::distribution::stack_refs::accept_stack_ref(
                     world,
                     &UnitCombatAccess::new(units),
@@ -398,33 +380,13 @@ pub fn control(
                     None,
                 );
                 if accepted > 0 {
-                    if !has_items {
-                        return Ok(());
-                    }
-                    let unit = units.units.get_mut(&id).unwrap();
-                    unit.stack.amount = (unit.stack.amount - accepted).max(0);
-                    crate::world::blocks::distribution::stack_refs::handle_stack_ref(
-                        world,
-                        combat,
-                        &mut UnitCombatAccess::new(units),
-                        frame,
-                        &target_ref,
-                        item,
-                        accepted,
-                        Some(team),
-                        None,
-                        None,
-                    )?;
+                    let (mut unit, occupied) = units.take_group_unit(reference);
+                    let result = item_transfer_calls::transfer_item_to(
+                        world, units, combat, frame, &mut unit, item, accepted, x, y, &target_ref,
+                    );
+                    units.restore_updated_unit(unit, occupied);
+                    result?;
                     runtime.unit_timeouts.insert(id, world.time);
-                    runtime.item_transfers.push(LogicItemTransfer {
-                        unit: id,
-                        building: target_id,
-                        item,
-                        amount: accepted,
-                        to_building: true,
-                        x,
-                        y,
-                    });
                 }
             }
         }
@@ -432,7 +394,7 @@ pub fn control(
             if !timeout_done(runtime, id, world.time) {
                 return Ok(());
             }
-            let unit = &units.units[&id];
+            let unit = units.group_unit(reference);
             let Some(target_ref) = p1.building() else {
                 return Ok(());
             };
@@ -457,34 +419,12 @@ pub fn control(
                     .get(item)
                     .min(p3.numi().min(unit.max_accepted(item, def)));
                 if taken > 0 {
-                    let (target_id, x, y, type_id) = (target.id, target.x, target.y, unit.type_id);
-                    let removed = crate::world::blocks::distribution::stack_refs::remove_stack_ref(
-                        world,
-                        &mut UnitCombatAccess::new(units),
-                        frame,
-                        &target_ref,
-                        item,
-                        taken,
-                        None,
-                        None,
+                    let (mut unit, occupied) = units.take_group_unit(reference);
+                    let result = item_transfer_calls::take_items(
+                        world, units, combat, frame, &target_ref, item, taken, &mut unit,
                     );
-                    if removed != 0 {
-                        let definition = units.unit_type_ref(type_id);
-                        units.resolve_ref_mut(world, reference, None).add_item(
-                            item,
-                            removed,
-                            &definition,
-                        );
-                        runtime.item_transfers.push(LogicItemTransfer {
-                            unit: id,
-                            building: target_id,
-                            item,
-                            amount: removed,
-                            to_building: false,
-                            x,
-                            y,
-                        });
-                    }
+                    units.restore_updated_unit(unit, occupied);
+                    result?;
                     runtime.unit_timeouts.insert(id, world.time);
                 }
             }

@@ -67,7 +67,6 @@ pub struct LogicRuntime {
     pub delta: f32,
     pub unit_cache: HashMap<(crate::TeamId, ContentId), Vec<crate::entities::unit_ref::UnitRef>>,
     pub unit_timeouts: HashMap<EntityId, f32>,
-    pub item_transfers: Vec<crate::logic::unit_control::LogicItemTransfer>,
     pub displays: Vec<EntityId>,
     /// Client presentation state written by privileged cutscene instructions.
     pub cutscene: LogicCutsceneState,
@@ -143,7 +142,6 @@ impl Default for LogicRuntime {
             delta: 1.0,
             unit_cache: HashMap::new(),
             unit_timeouts: HashMap::new(),
-            item_transfers: Vec::new(),
             displays: Vec::new(),
             cutscene: LogicCutsceneState::default(),
             music_requests: Vec::new(),

@@ -66,11 +66,8 @@ pub fn sense(
                 .iter()
                 .filter(|p| matches!(p,Payload::Unit(p)if p.unit.type_id==*id))
                 .count() as f64,
-            5 => unit
-                .statuses
-                .iter()
-                .find(|entry| entry.effect == *id)
-                .map_or(0.0, |entry| (entry.time / 60.0) as f64),
+            5 if unit.has_effect(*id) => (unit.get_duration(*id) / 60.0) as f64,
+            5 => 0.0,
             _ => f64::NAN,
         };
         output.setnum(value);

@@ -2,25 +2,24 @@
 // Source: core/src/mindustry/entities/Units.java, closest / nearby
 use super::LogicExecutionError;
 use crate::{
-    EntityId, arc::math::Rect, core::World, entities::UnitWorld, net::payload_calls,
+    arc::math::Rect,
+    core::World,
+    entities::{UnitRef, UnitWorld},
+    net::payload_calls,
     world::meta::BuildVisibility,
 };
-
-pub(super) fn is_payload_unit(units: &UnitWorld, id: EntityId) -> bool {
-    units.units[&id].is_payload_carrier()
-}
 
 pub(super) fn drop(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut crate::entities::CombatWorld,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    id: EntityId,
+    reference: &UnitRef,
 ) -> Result<(), LogicExecutionError> {
-    let mut unit = units.units.remove(&id).unwrap();
+    let (mut unit, occupied) = units.take_group_unit(reference);
     let (x, y) = (unit.x, unit.y);
     let result = payload_calls::payload_dropped(world, units, combat, frame, &mut unit, x, y);
-    units.restore_updated_unit(unit, true);
+    units.restore_updated_unit(unit, occupied);
     result.map_err(Into::into)
 }
 
@@ -29,9 +28,9 @@ pub(super) fn take_unit(
     units: &mut UnitWorld,
     combat: &mut crate::entities::CombatWorld,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    id: EntityId,
+    reference: &UnitRef,
 ) -> Result<(), LogicExecutionError> {
-    let carrier = &units.units[&id];
+    let carrier = units.group_unit(reference);
     let definition = units.unit_type(carrier.type_id);
     let range = definition.hit_size * 2.0;
     let mut closest = None;
@@ -66,10 +65,10 @@ pub(super) fn take_unit(
         }
     }
     if let Some(target) = closest {
-        let mut carrier = units.units.remove(&id).unwrap();
+        let (mut carrier, occupied) = units.take_group_unit(reference);
         let result =
             payload_calls::picked_unit_payload(world, units, combat, frame, &mut carrier, &target);
-        units.restore_updated_unit(carrier, true);
+        units.restore_updated_unit(carrier, occupied);
         result?;
     }
     Ok(())
@@ -80,9 +79,9 @@ pub(super) fn take_building(
     units: &mut UnitWorld,
     combat: &mut crate::entities::CombatWorld,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    id: EntityId,
+    reference: &UnitRef,
 ) -> Result<(), LogicExecutionError> {
-    let carrier = &units.units[&id];
+    let carrier = units.group_unit(reference);
     let definition = units.unit_type(carrier.type_id);
     let Some(building) = world
         .build_world(carrier.x, carrier.y)
@@ -104,7 +103,7 @@ pub(super) fn take_building(
             true
         };
     let target = building.id;
-    let mut carrier = units.units.remove(&id).unwrap();
+    let (mut carrier, occupied) = units.take_group_unit(reference);
     let result = payload_calls::picked_build_payload(
         world,
         units,
@@ -114,7 +113,7 @@ pub(super) fn take_building(
         target,
         whole_building,
     );
-    units.restore_updated_unit(carrier, true);
+    units.restore_updated_unit(carrier, occupied);
     result.map_err(Into::into)
 }
 
@@ -123,7 +122,7 @@ pub(super) fn enter(
     units: &mut UnitWorld,
     combat: &mut crate::entities::CombatWorld,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    reference: &crate::entities::UnitRef,
+    reference: &UnitRef,
 ) -> Result<(), LogicExecutionError> {
     use crate::input::remote_control::{call_unit_building_control_select, can_control_select};
     let unit = units.resolve_ref(world, reference, None);
