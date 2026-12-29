@@ -1,18 +1,15 @@
 // Source: core/src/mindustry/content/UnitTypes.java
-use super::effects::{Explosion, register_explosion, wave};
+use super::effects::register_explosion;
 use super::*;
 use crate::{
     arc::math::interp::Interp,
     entities::{
         abilities::SuppressionFieldAbility,
         bullet::{BulletDefinition, ExplosionBulletType},
-        effect::{Effect, EffectContainer, EffectSystem},
+        effect::{EffectSystem, ExplosionEffect, WaveEffect},
         part::{DrawPart, PartMove, PartProgress, RegionPart, ShapePart},
     },
-    graphics::{
-        DrawList, Layer,
-        light_renderer::{LightRenderer, Lighting},
-    },
+    graphics::Layer,
     type_::unit::MissileUnitType,
 };
 
@@ -399,64 +396,35 @@ pub(super) fn disrupt(
 }
 
 pub(super) fn load_effects(effects: &mut EffectSystem) {
-    let wave = effects.register(Effect::new(
-        "obviate-shoot-wave",
-        14.0,
-        30.0,
-        obviate_shoot_wave,
-    ));
+    let mut wave = WaveEffect::new();
+    wave.color_to = Pal::SAP_BULLET_BACK;
+    wave.size_to = 26.0;
+    wave.lifetime = 14.0;
+    wave.stroke_from = 4.0;
+    let wave = wave.register(effects, "obviate-shoot-wave");
     let titan = effects.find("shootTitan").unwrap().id;
     effects.register_multi(OBVIATE_SHOOT, vec![titan, wave]);
-    register_explosion(effects, OBVIATE_EXPLOSION, 22.0, obviate_explosion);
+    register_explosion(effects, OBVIATE_EXPLOSION, 22.0, obviate_explosion());
     let pulse = effects.find("shootQuellPulse").unwrap().id;
     effects.register_wrap(QUELL_PULSE, pulse, Pal::SUPPRESS, 0.0);
-    register_explosion(effects, DISRUPT_EXPLOSION, 50.0, disrupt_explosion);
+    register_explosion(effects, DISRUPT_EXPLOSION, 50.0, disrupt_explosion());
 }
 
-fn obviate_shoot_wave(
-    e: &mut EffectContainer,
-    draw: &mut DrawList,
-    lights: &mut LightRenderer,
-    lighting: &Lighting,
-) {
-    wave(
-        e,
-        draw,
-        lights,
-        lighting,
-        Color::WHITE,
-        Pal::SAP_BULLET_BACK,
-        26.0,
-        4.0,
-    );
-}
-
-fn obviate_explosion(
-    e: &mut EffectContainer,
-    draw: &mut DrawList,
-    lights: &mut LightRenderer,
-    lighting: &Lighting,
-) {
-    Explosion {
+fn obviate_explosion() -> ExplosionEffect {
+    ExplosionEffect {
         wave_color: Pal::SAP_BULLET,
         smoke_color: Color::GRAY,
         spark_color: Pal::SAP,
         wave_stroke: 4.0,
         wave_rad: 40.0,
-        ..Explosion::default()
+        ..ExplosionEffect::default()
     }
-    .render(e, draw, lights, lighting);
 }
 
-fn disrupt_explosion(
-    e: &mut EffectContainer,
-    draw: &mut DrawList,
-    lights: &mut LightRenderer,
-    lighting: &Lighting,
-) {
+fn disrupt_explosion() -> ExplosionEffect {
     let mut wave_color = Pal::SAP;
     wave_color.mul(1.8);
-    Explosion {
+    ExplosionEffect {
         wave_stroke: 5.0,
         wave_life: 12.0,
         wave_color,
@@ -470,7 +438,6 @@ fn disrupt_explosion(
         spark_rad: 40.0,
         spark_len: 6.0,
         spark_stroke: 2.0,
-        ..Explosion::default()
+        ..ExplosionEffect::default()
     }
-    .render(e, draw, lights, lighting);
 }

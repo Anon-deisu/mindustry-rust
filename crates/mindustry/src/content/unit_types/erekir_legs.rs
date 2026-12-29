@@ -1,26 +1,22 @@
 // Source: core/src/mindustry/content/UnitTypes.java
-use super::effects::{Explosion, register_explosion, wave};
+use super::effects::{register_explosion, tech_wave};
 use super::*;
 use crate::{
     arc::math::{Mathf, interp::Interp},
     entities::{
         abilities::ShieldArcAbility,
         bullet::{BulletDefinition, ExplosionBulletType},
-        effect::{Effect, EffectContainer, EffectSystem},
+        effect::{Effect, EffectSystem, ExplosionEffect},
         part::{DrawPart, FlarePart, PartMove, PartProgress, RegionPart},
     },
-    graphics::{
-        DrawList,
-        layer::Layer,
-        light_renderer::{LightRenderer, Lighting},
-    },
+    graphics::layer::Layer,
     type_::{unit::MissileUnitType, weapons::PointDefenseWeapon},
 };
 
 pub(super) fn load_effects(effects: &mut EffectSystem) {
     let hit = effects.find("hitBulletColor").unwrap().id;
     let shoot = effects.find("shootBigColor").unwrap().id;
-    let wave_id = effects.register(Effect::new("unit-cleroi-hit-wave", 9.0, 36.0, cleroi_wave));
+    let wave_id = tech_wave(9.0, 33.0, 3.0).register(effects, "unit-cleroi-hit-wave");
     effects.register_multi("unit-cleroi-hit", vec![hit, wave_id]);
     let square = effects.register(Effect::new(
         "unit-cleroi-shoot-square",
@@ -35,95 +31,30 @@ pub(super) fn load_effects(effects: &mut EffectSystem) {
         50.0,
         super::merui_shoot_square,
     ));
-    let wave_id = effects.register(Effect::new(
-        "unit-anthicus-shoot-wave",
-        12.0,
-        18.0,
-        anthicus_wave,
-    ));
+    let wave_id = tech_wave(12.0, 15.0, 3.0).register(effects, "unit-anthicus-shoot-wave");
     effects.register_multi("unit-anthicus-shoot", vec![shoot, square, wave_id]);
     let spikes = effects.find("dynamicSpikes").unwrap().id;
     let wrapped =
         effects.register_wrap("unit-anthicus-missile-spikes", spikes, Pal::TECH_BLUE, 24.0);
-    let wave_id = effects.register(Effect::new(
-        "unit-anthicus-missile-wave",
-        12.0,
-        44.0,
-        anthicus_missile_wave,
-    ));
+    let wave_id = tech_wave(12.0, 40.0, 4.0).register(effects, "unit-anthicus-missile-wave");
     effects.register_multi("unit-anthicus-missile-shoot", vec![wrapped, wave_id]);
-    register_explosion(effects, "unit-tecta-hit", 20.0, tecta_hit);
+    register_explosion(effects, "unit-tecta-hit", 20.0, tecta_hit());
     let trail = effects.find("artilleryTrail").unwrap().id;
     let smoke = effects.find("artilleryTrailSmoke").unwrap().id;
     effects.register_multi("unit-collaris-trail", vec![trail, smoke]);
-    register_explosion(effects, "unit-collaris-hit", 50.0, collaris_hit);
+    register_explosion(effects, "unit-collaris-hit", 50.0, collaris_hit());
     let frag = register_explosion(
         effects,
         "unit-collaris-frag-explosion",
         30.0,
-        collaris_frag_hit,
+        collaris_frag_hit(),
     );
     let blast = effects.find("blastExplosion").unwrap().id;
     effects.register_multi("unit-collaris-frag-hit", vec![frag, blast]);
 }
-fn cleroi_wave(
-    e: &mut EffectContainer,
-    draw: &mut DrawList,
-    lights: &mut LightRenderer,
-    lighting: &Lighting,
-) {
-    wave(
-        e,
-        draw,
-        lights,
-        lighting,
-        Pal::TECH_BLUE,
-        Pal::TECH_BLUE,
-        33.0,
-        3.0,
-    );
-}
-fn anthicus_wave(
-    e: &mut EffectContainer,
-    draw: &mut DrawList,
-    lights: &mut LightRenderer,
-    lighting: &Lighting,
-) {
-    wave(
-        e,
-        draw,
-        lights,
-        lighting,
-        Pal::TECH_BLUE,
-        Pal::TECH_BLUE,
-        15.0,
-        3.0,
-    );
-}
-fn anthicus_missile_wave(
-    e: &mut EffectContainer,
-    draw: &mut DrawList,
-    lights: &mut LightRenderer,
-    lighting: &Lighting,
-) {
-    wave(
-        e,
-        draw,
-        lights,
-        lighting,
-        Pal::TECH_BLUE,
-        Pal::TECH_BLUE,
-        40.0,
-        4.0,
-    );
-}
-fn tecta_hit(
-    e: &mut EffectContainer,
-    draw: &mut DrawList,
-    lights: &mut LightRenderer,
-    lighting: &Lighting,
-) {
-    Explosion {
+
+fn tecta_hit() -> ExplosionEffect {
+    ExplosionEffect {
         wave_stroke: 2.0,
         wave_color: Pal::TECH_BLUE,
         spark_color: Pal::TECH_BLUE,
@@ -134,17 +65,11 @@ fn tecta_hit(
         spark_rad: 35.0,
         spark_len: 4.0,
         spark_stroke: 1.5,
-        ..Explosion::default()
+        ..ExplosionEffect::default()
     }
-    .render(e, draw, lights, lighting);
 }
-fn collaris_hit(
-    e: &mut EffectContainer,
-    draw: &mut DrawList,
-    lights: &mut LightRenderer,
-    lighting: &Lighting,
-) {
-    Explosion {
+fn collaris_hit() -> ExplosionEffect {
+    ExplosionEffect {
         wave_stroke: 5.0,
         wave_color: Pal::TECH_BLUE,
         spark_color: Pal::TECH_BLUE,
@@ -155,17 +80,11 @@ fn collaris_hit(
         spark_rad: 25.0,
         spark_len: 8.0,
         spark_stroke: 3.0,
-        ..Explosion::default()
+        ..ExplosionEffect::default()
     }
-    .render(e, draw, lights, lighting);
 }
-fn collaris_frag_hit(
-    e: &mut EffectContainer,
-    draw: &mut DrawList,
-    lights: &mut LightRenderer,
-    lighting: &Lighting,
-) {
-    Explosion {
+fn collaris_frag_hit() -> ExplosionEffect {
+    ExplosionEffect {
         wave_stroke: 2.0,
         wave_color: Pal::TECH_BLUE,
         spark_color: Pal::TECH_BLUE,
@@ -176,9 +95,8 @@ fn collaris_frag_hit(
         spark_rad: 20.0,
         spark_len: 6.0,
         spark_stroke: 2.0,
-        ..Explosion::default()
+        ..ExplosionEffect::default()
     }
-    .render(e, draw, lights, lighting);
 }
 pub(super) fn cleroi(combat: &mut CombatWorld) -> UnitType {
     let mut unit = ErekirUnitType::new(UnitTypes::CLEROI, "cleroi");

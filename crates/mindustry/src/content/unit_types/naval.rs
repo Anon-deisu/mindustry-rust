@@ -1,12 +1,12 @@
 // Source: core/src/mindustry/content/UnitTypes.java
-use super::effects::{Explosion, register_explosion};
+use super::effects::register_explosion;
 use super::*;
 use crate::{
     arc::math::{Angles, Mathf},
     entities::{
         abilities::{EnergyFieldAbility, SuppressionFieldAbility},
         bullet::{BulletDefinition, ContinuousLaserBulletType, EmpBulletType},
-        effect::{Effect, EffectContainer, EffectSystem},
+        effect::{Effect, EffectContainer, EffectSystem, ExplosionEffect},
     },
     graphics::{
         DrawList, Drawf,
@@ -169,18 +169,13 @@ pub(super) fn aegires(combat: &mut CombatWorld) -> UnitType {
     unit
 }
 pub(super) fn load_effects(effects: &mut EffectSystem) {
-    register_explosion(effects, "unit-cyerce-hit", 28.0, cyerce_hit);
-    register_explosion(effects, "unit-cyerce-frag-hit", 20.0, cyerce_frag_hit);
+    register_explosion(effects, "unit-cyerce-hit", 28.0, cyerce_hit());
+    register_explosion(effects, "unit-cyerce-frag-hit", 20.0, cyerce_frag_hit());
     effects.register(Effect::new("unit-navanax-trail", 16.0, 50.0, navanax_trail));
     effects.register(Effect::new("unit-navanax-hit", 50.0, 100.0, navanax_hit));
 }
-fn cyerce_hit(
-    e: &mut EffectContainer,
-    draw: &mut DrawList,
-    lights: &mut LightRenderer,
-    lighting: &Lighting,
-) {
-    Explosion {
+fn cyerce_hit() -> ExplosionEffect {
+    ExplosionEffect {
         wave_stroke: 6.0,
         wave_life: 10.0,
         wave_rad_base: 7.0,
@@ -193,17 +188,11 @@ fn cyerce_hit(
         spark_rad: 35.0,
         spark_stroke: 1.5,
         spark_len: 4.0,
-        ..Explosion::default()
+        ..ExplosionEffect::default()
     }
-    .render(e, draw, lights, lighting);
 }
-fn cyerce_frag_hit(
-    e: &mut EffectContainer,
-    draw: &mut DrawList,
-    lights: &mut LightRenderer,
-    lighting: &Lighting,
-) {
-    Explosion {
+fn cyerce_frag_hit() -> ExplosionEffect {
+    ExplosionEffect {
         wave_stroke: 2.0,
         wave_color: Pal::HEAL,
         wave_rad: 12.0,
@@ -214,9 +203,8 @@ fn cyerce_frag_hit(
         spark_rad: 35.0,
         spark_len: 4.0,
         spark_stroke: 1.5,
-        ..Explosion::default()
+        ..ExplosionEffect::default()
     }
-    .render(e, draw, lights, lighting);
 }
 pub(super) fn navanax(registry: &ContentRegistry, combat: &mut CombatWorld) -> UnitType {
     let mut unit = UnitType::new(UnitTypes::NAVANAX, "navanax");

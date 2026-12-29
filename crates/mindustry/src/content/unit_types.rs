@@ -286,12 +286,7 @@ impl UnitTypes {
             merui_shoot_square,
         ));
         effects.register_multi("unit-merui-shoot", vec![shoot_small, shoot_square]);
-        let wave = effects.register(Effect::new(
-            "unit-merui-hit-wave",
-            9.0,
-            23.0,
-            merui_hit_wave,
-        ));
+        let wave = effects::tech_wave(9.0, 21.0, 2.0).register(effects, "unit-merui-hit-wave");
         effects.register_multi("unit-merui-hit", vec![hit_squares, wave]);
         erekir_legs::load_effects(effects);
         effects.register_multi("unit-avert-hit", vec![hit_squares, square_wave]);
@@ -2555,26 +2550,4 @@ fn merui_shoot_square(
         closed: true,
     });
     lights.add(lighting, e.x, e.y, 23.0, e.color, e.fout() * 0.7);
-}
-
-// Source: core/src/mindustry/entities/effect/WaveEffect.java (Merui's configured instance)
-fn merui_hit_wave(
-    e: &mut crate::entities::effect::EffectContainer,
-    draw: &mut crate::graphics::DrawList,
-    lights: &mut crate::graphics::light_renderer::LightRenderer,
-    lighting: &crate::graphics::light_renderer::Lighting,
-) {
-    draw.color = Pal::TECH_BLUE;
-    draw.stroke = 2.0 + (0.0 - 2.0) * e.fin();
-    let radius = 21.0 * e.fin();
-    crate::world::draw::polygon(
-        draw,
-        e.x,
-        e.y,
-        11 + (radius * 0.4) as i32,
-        radius,
-        e.rotation,
-        false,
-    );
-    lights.add(lighting, e.x, e.y, radius * 3.0, draw.color, 0.8 * e.fout());
 }

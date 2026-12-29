@@ -1,17 +1,14 @@
 // Source: core/src/mindustry/content/UnitTypes.java
-use super::effects::{Explosion, register_explosion};
+use super::effects::register_explosion;
 use super::*;
 use crate::{
     arc::math::{Mathf, geom::Rect},
     entities::{
         bullet::BulletDefinition,
-        effect::{EffectContainer, EffectSystem},
+        effect::{EffectSystem, ExplosionEffect},
         part::{DrawPart, PartProgress, RegionPart},
     },
-    graphics::{
-        BlendMode, DrawList,
-        light_renderer::{LightRenderer, Lighting},
-    },
+    graphics::BlendMode,
 };
 
 const BULLET_COLOR: Color = Color {
@@ -197,25 +194,20 @@ pub(super) fn conquer(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
 }
 
 pub(super) fn load_effects(effects: &mut EffectSystem) {
-    register_explosion(effects, SHOOT_EFFECT, 40.0, shoot_explosion);
+    register_explosion(effects, SHOOT_EFFECT, 40.0, shoot_explosion());
     // Each loop iteration constructs a distinct Effect in UnitTypes.load.
     for index in 0..12 {
         register_explosion(
             effects,
             &format!("unit-conquer-spawn-{index}-despawn"),
             50.0,
-            spawn_explosion,
+            spawn_explosion(),
         );
     }
 }
 
-fn shoot_explosion(
-    e: &mut EffectContainer,
-    draw: &mut DrawList,
-    lights: &mut LightRenderer,
-    lighting: &Lighting,
-) {
-    Explosion {
+fn shoot_explosion() -> ExplosionEffect {
+    ExplosionEffect {
         wave_stroke: 4.0,
         wave_color: BULLET_COLOR,
         spark_color: BULLET_COLOR,
@@ -228,18 +220,12 @@ fn shoot_explosion(
         spark_rad: 40.0,
         spark_len: 4.0,
         spark_stroke: 3.0,
-        ..Explosion::default()
+        ..ExplosionEffect::default()
     }
-    .render(e, draw, lights, lighting);
 }
 
-fn spawn_explosion(
-    e: &mut EffectContainer,
-    draw: &mut DrawList,
-    lights: &mut LightRenderer,
-    lighting: &Lighting,
-) {
-    Explosion {
+fn spawn_explosion() -> ExplosionEffect {
+    ExplosionEffect {
         wave_stroke: 4.0,
         wave_color: BULLET_COLOR,
         spark_color: BULLET_COLOR,
@@ -252,7 +238,6 @@ fn spawn_explosion(
         spark_rad: 30.0,
         spark_len: 3.0,
         spark_stroke: 1.5,
-        ..Explosion::default()
+        ..ExplosionEffect::default()
     }
-    .render(e, draw, lights, lighting);
 }
