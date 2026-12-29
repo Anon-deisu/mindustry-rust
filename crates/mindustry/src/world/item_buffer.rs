@@ -10,14 +10,6 @@ pub struct ItemBuffer {
 }
 
 impl ItemBuffer {
-    pub fn remap_items(&mut self, mut map: impl FnMut(ContentId) -> Option<ContentId>) {
-        for index in 0..self.index {
-            let value = &mut self.buffer[index as usize];
-            let item = ((*value as u64 >> 16) & 0xffff) as i16;
-            let mapped = map(item).unwrap_or(-1);
-            *value = (*value & !(0xffff_i64 << 16)) | ((mapped as u16 as i64) << 16);
-        }
-    }
     pub fn new(capacity: usize) -> Self {
         Self {
             buffer: vec![0; capacity],
@@ -34,12 +26,13 @@ impl ItemBuffer {
         self.buffer[self.index as usize] = pack_time_item(data, item, time);
         self.index += 1;
     }
-    pub fn poll(&self, speed: f32, now: f32) -> Option<ContentId> {
+    pub fn poll(&self, speed: f32, now: f32, item_count: usize) -> Option<ContentId> {
         if self.index > 0 {
             let value = self.buffer[0];
             let time = f32::from_bits((value as u64 >> 32) as u32);
             if now >= time + speed || now < time {
-                return Some((value >> 16) as i16);
+                let item = (value >> 16) as i16;
+                return ((item as usize) < item_count).then_some(item);
             }
         }
         None

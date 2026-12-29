@@ -129,6 +129,7 @@ pub trait ItemWorldView<K: Copy + Eq = TilePosition> {
 }
 
 pub trait ItemWorld<K: Copy + Eq = TilePosition>: ItemWorldView<K> {
+    fn item_count(&self) -> usize;
     fn building_mut(&mut self, position: K) -> &mut Building;
     fn handle_item(
         &mut self,

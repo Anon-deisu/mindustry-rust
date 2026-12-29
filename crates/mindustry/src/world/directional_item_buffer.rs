@@ -10,15 +10,6 @@ pub struct DirectionalItemBuffer {
 }
 
 impl DirectionalItemBuffer {
-    pub fn remap_items(&mut self, mut map: impl FnMut(ContentId) -> Option<ContentId>) {
-        for direction in 0..4 {
-            for index in 0..self.indexes[direction] {
-                let value = &mut self.buffers[direction][index as usize];
-                *value =
-                    pack_buffer_item(map(buffer_item(*value)).unwrap_or(-1), buffer_time(*value));
-            }
-        }
-    }
     pub fn new(capacity: usize) -> Self {
         Self {
             buffers: std::array::from_fn(|_| vec![0; capacity]),
@@ -38,12 +29,19 @@ impl DirectionalItemBuffer {
         self.indexes[direction] += 1;
     }
 
-    pub fn poll(&self, direction: usize, speed: f32, now: f32) -> Option<ContentId> {
+    pub fn poll(
+        &self,
+        direction: usize,
+        speed: f32,
+        now: f32,
+        item_count: usize,
+    ) -> Option<ContentId> {
         if self.indexes[direction] > 0 {
             let value = self.buffers[direction][0];
             let time = buffer_time(value);
             if now >= time + speed || now < time {
-                return Some(buffer_item(value));
+                let item = buffer_item(value);
+                return ((item as usize) < item_count).then_some(item);
             }
         }
         None

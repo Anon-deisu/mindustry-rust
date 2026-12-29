@@ -961,14 +961,15 @@ pub fn item_bridge(
             let config = buffered_config();
             (config.speed, config.timer_accept as usize)
         };
+        let item_count = world.item_count;
         let item = buffered_state_mut(world, access, source)
             .buffer
-            .poll(speed / scale, time);
+            .poll(speed / scale, time, item_count);
         if block_unit_world::resolve_building_mut(world, access, source, None, None).timer(
             timer_accept,
             4.0 / scale,
             time,
-        ) && let Some(item) = item.filter(|item| *item != -1)
+        ) && let Some(item) = item
             && transfer_refs::accept_item_ref(
                 world, access, frame, &other, source, item, None, None,
             )
@@ -1629,6 +1630,7 @@ pub fn junction(
     for direction in 0..4 {
         let time = world.time;
         let time_scale = building(world, access, source).time_scale;
+        let item_count = world.item_count;
         let item = {
             let LogisticsState::Junction(state) =
                 state_refs::state_mut(world, access, source, None, None).unwrap()
@@ -1643,12 +1645,9 @@ pub fn junction(
             }
             state
                 .buffer
-                .poll(direction, config().speed / time_scale, time)
+                .poll(direction, config().speed / time_scale, time, item_count)
         };
         if let Some(item) = item {
-            if item == -1 {
-                continue;
-            }
             let body = building(world, access, source);
             if let Some(target) = adjacent_ref(world, body, direction as i32) {
                 if transfer_refs::accept_item_ref(

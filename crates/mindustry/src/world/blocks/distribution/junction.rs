@@ -84,10 +84,12 @@ impl JunctionBuild {
                 if self.buffer.indexes[direction] > block.capacity as i32 {
                     self.buffer.indexes[direction] = block.capacity as i32;
                 }
-                if let Some(item) = self.buffer.poll(direction, block.speed / time_scale, time) {
-                    if item == -1 {
-                        continue;
-                    }
+                if let Some(item) = self.buffer.poll(
+                    direction,
+                    block.speed / time_scale,
+                    time,
+                    world.item_count(),
+                ) {
                     if let Some(destination) = world.nearby(position, direction as i32) {
                         if world.accept_item(destination, position, item, item_context)
                             && world.building(destination).team == world.building(position).team

@@ -20,7 +20,9 @@ impl LogisticsState {
         match self {
             Self::ItemSource(s) => s.output_item = s.output_item.and_then(map),
             Self::StackConveyor(s) => s.last_item = s.last_item.and_then(map),
-            Self::BufferedItemBridge(s) => s.buffer.remap_items(map),
+            // Both Java buffers keep packed longs intact while the save's
+            // temporary content mapper is active. poll resolves the item later.
+            Self::BufferedItemBridge(_) | Self::Junction(_) => {}
             Self::Unloader(s) => s.sort_item = s.sort_item.and_then(map),
             Self::DirectionalUnloader(s) => s.unload_item = s.unload_item.and_then(map),
             Self::Conveyor(s) => {
@@ -34,7 +36,6 @@ impl LogisticsState {
                 s.config = s.config.and_then(&mut map);
                 s.arriving = s.arriving.and_then(map);
             }
-            Self::Junction(s) => s.buffer.remap_items(map),
             Self::Duct(s) => s.current = s.current.and_then(map),
             Self::DuctRouter(s) => {
                 s.current = s.current.and_then(&mut map);
