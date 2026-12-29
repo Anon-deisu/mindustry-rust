@@ -7,6 +7,7 @@ use crate::{
     content::{Blocks, ContentRegistry},
     core::World,
     io::data::{Reads, Writes},
+    world::blocks::distribution::runtime::LogisticsBlock,
 };
 use std::io::{self, Read, Write};
 
@@ -56,14 +57,24 @@ pub fn read_filters(
         add_default_ores(&mut filters, world);
         Ok(filters)
     } else {
-        let value = crate::io::json_reader::parse(serialized).map_err(|error| error.to_string())?;
-        value
-            .as_array()
-            .ok_or("Generation filters must be an array")?
-            .iter()
-            .map(|value| Filter::from_json(value, registry))
-            .collect()
+        // Both the map loader and MapInfoDialog use Maps.readFilters. Pasting
+        // through JsonIO directly instead reports the error to the editor.
+        decode_filters(serialized, registry).or_else(|error| {
+            eprintln!("[Maps] {error}");
+            read_filters("", world, registry)
+        })
     }
+}
+
+pub fn decode_filters(serialized: &str, registry: &ContentRegistry) -> Result<Vec<Filter>, String> {
+    let value = crate::io::json_reader::parse(&serialized.replace("io.anuke.", ""))
+        .map_err(|error| error.to_string())?;
+    value
+        .as_array()
+        .ok_or("Generation filters must be an array")?
+        .iter()
+        .map(|value| Filter::from_json(value, registry))
+        .collect()
 }
 
 pub fn add_default_ores(filters: &mut Vec<Filter>, world: &World) {
@@ -254,10 +265,8 @@ pub fn refresh_attributes(map: &mut Map, world: &World) {
     for x in 0..map.width {
         for y in 0..map.height {
             let tile = world.tiles.getn(x, y);
-            if world
-                .resolve_block(&tile.block)
-                .flags
-                .contains(&crate::world::meta::BlockFlag::Core)
+            if world.logistics.definitions.get(&tile.block.object_id())
+                .is_some_and(|definition| matches!(&*definition.borrow(), LogisticsBlock::Core(_)))
             {
                 map.teams.insert(world.build(x, y).unwrap().team as i32);
             }

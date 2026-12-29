@@ -1,4 +1,7 @@
 // Source: core/src/mindustry/io/MapIO.java
+// Source: core/src/mindustry/io/SaveVersion.java (readMap)
+// Source: core/src/mindustry/io/versions/LegacySaveVersion.java
+// Source: core/src/mindustry/io/versions/ShortChunkSaveVersion.java
 use super::{
     data::Reads,
     save_io,
@@ -6,12 +9,12 @@ use super::{
 };
 use crate::{
     ContentId,
-    content::ContentRegistry,
+    content::{Blocks, ContentRegistry},
     core::{World, runtime_context::UnitFrameContext},
     ctype::ContentType,
     entities::{CombatWorld, UnitCombatAccess},
     maps::Map,
-    world::{Building, meta::BlockFlag, modules::BlockModule},
+    world::{Building, modules::BlockModule},
 };
 use std::{
     fs::File,
@@ -66,7 +69,7 @@ fn map_content(
     let mut input = Reads::new(bytes);
     let map = match document.version {
         1..=3 => save_version::read_legacy_map(&mut input, |id| {
-            world.blocks[resolve_block(&header, registry, id) as usize].synthetic()
+            world.block(resolve_block(&header, registry, id)).has_building()
         })?,
         4..=9 => save_version::read_short_chunk_map(&mut input)?,
         10..=13 => save_version::read_map(&mut input)?,
@@ -114,6 +117,27 @@ fn resolve_block(header: &ContentHeader, registry: &ContentRegistry, id: Content
     // SaveVersion maps removed blocks to air; old official names use its migration table.
     header.map_id(registry, ContentType::Block, id).unwrap_or(0)
 }
+fn resolve_floor(header: &ContentHeader, registry: &ContentRegistry, id: ContentId) -> ContentId {
+    let floor = resolve_block(header, registry, id);
+    if floor == Blocks::AIR {
+        // readMap passes Blocks.stone.id through WorldContext.create's mapper.
+        resolve_block(header, registry, Blocks::STONE)
+    } else {
+        floor
+    }
+}
+fn preview_team(building: &save_version::StoredBuilding, version: i32) -> io::Result<crate::TeamId> {
+    let mut input = Reads::new(building.data.as_slice());
+    if version <= 3 {
+        input.read_u16()?;
+        let team = input.read_u8()? >> 4;
+        if team == 8 { input.read_u8() } else { Ok(team) }
+    } else {
+        input.read_f32()?;
+        input.read_u8()?;
+        input.read_u8()
+    }
+}
 fn info(
     file: &Path,
     document: &save_io::SaveDocument,
@@ -134,28 +158,15 @@ fn info(
         build,
     );
     for tile in &stored.tiles {
-        if header.name(ContentType::Block, tile.overlay) == Some("spawn") {
+        if resolve_block(header, registry, tile.overlay) == Blocks::SPAWN {
             map.spawns += 1;
         }
     }
     for (&index, building) in &stored.buildings {
         let id = resolve_block(header, registry, stored.tiles.array[index].block);
-        if world.blocks[id as usize].flags.contains(&BlockFlag::Core) {
-            let mut input = Reads::new(building.data.as_slice());
-            let team = if document.version <= 3 {
-                input.read_u16()?;
-                let packed = input.read_u8()?;
-                if packed >> 4 == 8 {
-                    input.read_u8()?
-                } else {
-                    packed >> 4
-                }
-            } else {
-                input.read_f32()?;
-                input.read_u8()?;
-                input.read_u8()?
-            };
-            map.teams.insert(team as i32);
+        if world.block(id).subclass.as_deref() == Some("CoreBlock") {
+            map.teams
+                .insert(preview_team(building, document.version)? as i32);
         }
     }
     Ok(map)
@@ -179,6 +190,8 @@ pub fn generate_preview(
         minimap_renderer::{block_minimap_color, map_color_for},
         unit_icons::RgbaImage,
     };
+    map.spawns = 0;
+    map.teams.clear();
     let document = save_io::read_map_file(&map.file)?;
     document.metadata()?;
     let (header, stored) = map_content(&document, world, registry, None)?;
@@ -186,19 +199,12 @@ pub fn generate_preview(
     let mut walls = RgbaImage::new(map.width as u32, map.height as u32);
     let mut floor_ids = Vec::with_capacity(stored.tiles.array.len());
     let mut overlays = Vec::with_capacity(stored.tiles.array.len());
-    map.spawns = 0;
-    map.teams.clear();
     for tile in &stored.tiles {
-        let floor = resolve_block(&header, registry, tile.floor);
-        let floor = if floor == crate::content::Blocks::AIR {
-            crate::content::Blocks::STONE
-        } else {
-            floor
-        };
+        let floor = resolve_floor(&header, registry, tile.floor);
         let overlay = resolve_block(&header, registry, tile.overlay);
         floor_ids.push(floor);
-        overlays.push(overlay != crate::content::Blocks::AIR);
-        if overlay == crate::content::Blocks::SPAWN {
+        overlays.push(tile.overlay != 0);
+        if overlay == Blocks::SPAWN {
             map.spawns += 1;
         }
         floors.set_raw(
@@ -206,7 +212,7 @@ pub fn generate_preview(
             floors.height - 1 - tile.y as u32,
             map_color_for(
                 world,
-                &world.block_ref(crate::content::Blocks::AIR),
+                &world.block_ref(Blocks::AIR),
                 &world.block_ref(floor),
                 &world.block_ref(overlay),
                 crate::game::team::DERELICT,
@@ -216,34 +222,36 @@ pub fn generate_preview(
     }
     // Original CachedTile is reused; only coordinates, block and present data
     // fields are changed while reading. Its floor remains the constructor air.
-    let air = world.block_ref(crate::content::Blocks::AIR);
+    let air = world.block_ref(Blocks::AIR);
     let mut cached = crate::world::CachedTile::new(air.clone());
+    // MapIO's setBlock override initializes the next preview building with
+    // this.team() before assigning this.build, including for static blocks.
+    let mut team = crate::game::team::DERELICT;
     for (index, tile) in stored.tiles.array.iter().enumerate() {
         cached.set_coordinates(tile.x as i32, tile.y as i32);
         let block = resolve_block(&header, registry, tile.block);
+        if document.version <= 3 && tile.block_run_continuation && block == Blocks::AIR {
+            continue;
+        }
         let x = tile.x as i32;
         let y = floors.height as i32 - 1 - tile.y as i32;
-        if !stored.linked_building_tiles.contains(&index) {
+        let set_block = |cached: &mut crate::world::CachedTile,
+                         floors: &mut RgbaImage,
+                         walls: &mut RgbaImage| {
             cached.block = world.block_ref(block);
-            // CachedTile.team() is derelict whenever this tile has no build.
-            // Do not carry a previous building's team into the next tile's
-            // synthetic block color.
-            let color = map_color_for(
-                world,
-                &cached.block,
-                &air,
-                &air,
-                crate::game::team::DERELICT,
-            );
+            let color = map_color_for(world, &cached.block, &air, &air, team);
             if color != 255 {
-                preview_set(&mut walls, x, y, color);
+                preview_set(walls, x, y, color);
                 preview_set(
-                    &mut floors,
+                    floors,
                     x,
                     y + 1,
                     crate::arc::graphics::Color::new(0.0, 0.0, 0.0, 0.5).rgba(),
                 );
             }
+        };
+        if !stored.linked_building_tiles.contains(&index) {
+            set_block(&mut cached, &mut floors, &mut walls);
         }
         if stored.data_tiles.contains(&index) {
             cached.data = tile.data;
@@ -262,33 +270,25 @@ pub fn generate_preview(
                 }
             }
         }
+        if let Some(data) = tile.legacy_data {
+            set_block(&mut cached, &mut floors, &mut walls);
+            cached.data = data;
+        }
         if let Some(building) = stored.buildings.get(&index) {
             if world.block(block).has_building() {
-                let mut input = Reads::new(building.data.as_slice());
-                let team = if document.version <= 3 {
-                    input.read_u16()?;
-                    let packed = input.read_u8()?;
-                    if packed >> 4 == 8 {
-                        input.read_u8()?
-                    } else {
-                        packed >> 4
-                    }
-                } else {
-                    input.read_f32()?;
-                    input.read_u8()?;
-                    input.read_u8()?
-                };
-                let color = crate::game::Team::get(team as i32).color.rgba();
-                let size = world.block(block).size;
-                let offset = -(size - 1) / 2;
-                for dx in 0..size {
-                    for dy in 0..size {
-                        preview_set(&mut walls, x + dx + offset, y - dy - offset, color);
-                    }
+                team = preview_team(building, document.version)?;
+            }
+            // onReadBuilding runs even when a removed block's chunk was skipped.
+            let color = crate::game::Team::get(team as i32).color.rgba();
+            let size = world.block(block).size;
+            let offset = -(size - 1) / 2;
+            for dx in 0..size {
+                for dy in 0..size {
+                    preview_set(&mut walls, x + dx + offset, y - dy - offset, color);
                 }
-                if world.block(block).flags.contains(&BlockFlag::Core) {
-                    map.teams.insert(team as i32);
-                }
+            }
+            if world.block(block).subclass.as_deref() == Some("CoreBlock") {
+                map.teams.insert(team as i32);
             }
         }
     }
@@ -736,51 +736,85 @@ pub fn install_stored_map(
     }
     world.resize(stored.tiles.width, stored.tiles.height);
     let result = (|| -> io::Result<()> {
-        let stone = registry
-            .id(ContentType::Block, "stone")
-            .expect("official content registers stone");
         for (index, tile) in stored.tiles.iter().enumerate() {
-            let floor = resolve_block(&header, registry, tile.floor);
             world.create_map_tile(
                 index,
-                if floor == 0 { stone } else { floor },
-                resolve_block(&header, registry, tile.overlay),
+                resolve_floor(header, registry, tile.floor),
+                resolve_block(header, registry, tile.overlay),
             );
         }
         for (index, tile) in stored.tiles.iter().enumerate() {
-            if stored.linked_building_tiles.contains(&index) {
+            let block = resolve_block(header, registry, tile.block);
+            if version <= 3 && tile.block_run_continuation && block == Blocks::AIR {
                 continue;
             }
-            let block = resolve_block(&header, registry, tile.block);
-            // Legacy air entries do not overwrite cells already occupied by a multiblock.
-            if version <= 3
-                && world.tiles.geti(index).build.is_some()
-                && (block == 0 || world.tiles.geti(index).block == world.block_ref(block))
-            {
-                continue;
-            }
-            world.set_block(
-                tile.x as i32,
-                tile.y as i32,
-                block,
-                0,
-                0,
-                combat,
-                access,
-                frame,
-            )?;
-            // created() and its synchronous listeners can replace tile.build.
-            // SaveVersion reads the tile's object after setBlock, not its return value.
-            let building_id = world.tiles.geti(index).build_id();
-            if let Some(id) = building_id {
-                if let Some(context) = entities.as_mut() {
-                    context
-                        .read_buildings
-                        .push(world.buildings[&id].object_ref());
+            let live = world.tiles.geti(index);
+            let occupied = version <= 3
+                && !tile.block_run_continuation
+                && world.build_at(live.pos()).is_some_and(|building| {
+                    building.tile_ref_opt() != Some(&live.object_ref())
+                        && (block == Blocks::AIR || building.block == world.block_ref(block))
+                });
+            if !occupied && !stored.linked_building_tiles.contains(&index) {
+                world.set_block(
+                    tile.x as i32,
+                    tile.y as i32,
+                    block,
+                    0,
+                    0,
+                    combat,
+                    access,
+                    frame,
+                )?;
+                if tile.block_run_continuation {
+                    continue;
                 }
-                world.buildings.get_mut(&id).unwrap().enabled = true;
+                // Synchronous created() listeners can replace tile.build.
+                if let Some(id) = world.tiles.geti(index).build_id() {
+                    if let Some(context) = entities.as_mut() {
+                        context.read_buildings.push(world.buildings[&id].object_ref());
+                    }
+                    world.buildings.get_mut(&id).unwrap().enabled = true;
+                }
             }
-            if let (Some(id), Some(saved)) = (building_id, stored.buildings.get(&index)) {
+            // Restore immediately after setBlock, even for a proxy cell. A
+            // subsequent readAll or setBlock may itself modify these fields.
+            if stored.data_tiles.contains(&index) {
+                let live = world.tiles.geti_mut(index);
+                live.data = tile.data;
+                live.floor_data = tile.floor_data;
+                live.overlay_data = tile.overlay_data;
+                live.extra_data = tile.extra_data;
+            }
+            if let Some(data) = tile.legacy_data {
+                world.set_block(
+                    tile.x as i32,
+                    tile.y as i32,
+                    block,
+                    0,
+                    0,
+                    combat,
+                    access,
+                    frame,
+                )?;
+                world.tiles.geti_mut(index).data = data;
+            }
+            if let Some(saved) = stored
+                .buildings
+                .get(&index)
+                .filter(|_| world.block(block).has_building())
+            {
+                // Legacy occupied cells still consume the subclass state of
+                // the existing building; only the placement was suppressed.
+                let id = world.tiles.geti(index).build_id().ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "Failed to read tile entity of block: {}",
+                            world.block(block).name
+                        ),
+                    )
+                })?;
                 let mut input = Reads::new(saved.data.as_slice());
                 let mut entity_context = MapEntityContext {
                     units: &mut *access.world,
@@ -826,16 +860,6 @@ pub fn install_stored_map(
                         ),
                     ));
                 }
-            }
-        }
-        // Setting blocks may reset packed data, so apply it after all multiblocks exist.
-        for (index, tile) in stored.tiles.iter().enumerate() {
-            if stored.data_tiles.contains(&index) {
-                let live = world.tiles.geti_mut(index);
-                live.data = tile.data;
-                live.floor_data = tile.floor_data;
-                live.overlay_data = tile.overlay_data;
-                live.extra_data = tile.extra_data;
             }
         }
         if entities.is_none() {

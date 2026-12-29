@@ -148,6 +148,18 @@ macro_rules! read_scalars {
         $( if let Some(value) = $object.get($name) { $rules.$field = serde_json::from_value(value.clone()).map_err(|e| format!("Rules.{}: {e}", $name))?; } )*
     }
 }
+macro_rules! read_named_scalar {
+    ($rules:ident, $value:ident, $key:ident, $($field:ident => $name:literal $([$kind:ident])?,)*) => {
+        match $key {
+            $($name => {
+                $rules.$field = serde_json::from_value($value.clone())
+                    .map_err(|e| format!("Rules.{}: {e}", $name))?;
+                return Ok(true);
+            },)*
+            _ => {}
+        }
+    }
+}
 
 impl Rules {
     pub fn to_json(
@@ -341,6 +353,20 @@ impl Rules {
         let attributes = registry.attributes();
         self.read_json_fields_with_attributes(value, registry, &attributes)
     }
+    /// Json.readField rejects unknown names, unlike JsonIO's readFields overlay.
+    pub fn read_named_json_field(
+        &mut self,
+        name: &str,
+        value: &Value,
+        registry: &ContentRegistry,
+    ) -> Result<(), String> {
+        let attributes = registry.attributes();
+        if self.read_json_field(name, value, registry, &attributes)? {
+            Ok(())
+        } else {
+            Err(format!("Field not found: {name} (mindustry.game.Rules)"))
+        }
+    }
     fn read_json_fields_with_attributes(
         &mut self,
         value: &Value,
@@ -359,139 +385,123 @@ impl Rules {
         value: &Value,
         registry: &ContentRegistry,
         attributes: &AttributeRegistry,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let rules = self;
-        let object = RuleJsonField { name, value };
-        scalar_fields!(read_scalars, rules, object);
-        if let Some(value) = object.get("defaultTeam") {
-            rules.default_team =
-                serde_json::from_value::<i32>(value.clone()).map_err(|e| e.to_string())? as u8;
-        }
-        if let Some(value) = object.get("waveTeam") {
-            rules.wave_team =
-                serde_json::from_value::<i32>(value.clone()).map_err(|e| e.to_string())? as u8;
-        }
-        if let Some(value) = object.get("planet") {
-            if value.is_null() {
-                rules.planet = crate::content::Planets::SERPULO;
-            } else {
-                let planet_name = value
-                    .as_str()
-                    .ok_or("Rules.planet must be a content name")?;
-                rules.planet = registry
-                    .id(ContentType::Planet, planet_name)
-                    .or_else(|| registry.id(ContentType::Planet, "serpulo"))
-                    .ok_or("Planet registry has no serpulo")?;
+        scalar_fields!(read_named_scalar, rules, value, name);
+        match name {
+            "defaultTeam" => {
+                rules.default_team =
+                    serde_json::from_value::<i32>(value.clone()).map_err(|e| e.to_string())? as u8;
             }
-        }
-        if let Some(value) = object.get("sector") {
-            rules.sector = if value.is_null() {
-                None
-            } else {
-                let value = value
-                    .as_str()
-                    .ok_or("Rules.sector must be a planet-sector string")?;
-                let (planet_name, index) = value
-                    .rsplit_once('-')
-                    .ok_or("Rules.sector must contain a planet and index")?;
-                Some(SectorId {
-                    planet: registry
+            "waveTeam" => {
+                rules.wave_team =
+                    serde_json::from_value::<i32>(value.clone()).map_err(|e| e.to_string())? as u8;
+            }
+            "planet" => {
+                if value.is_null() {
+                    rules.planet = crate::content::Planets::SERPULO;
+                } else {
+                    let planet_name = value
+                        .as_str()
+                        .ok_or("Rules.planet must be a content name")?;
+                    rules.planet = registry
                         .id(ContentType::Planet, planet_name)
-                        .ok_or_else(|| format!("Unknown planet {planet_name}"))?,
-                    id: index.parse::<i32>().map_err(|e| e.to_string())?,
-                })
-            };
-        }
-        if let Some(value) = object.get("spawns") {
-            rules.spawns = array(value, "spawns")?
-                .iter()
-                .map(|value| super::SpawnGroup::from_json(value, registry))
-                .collect::<Result<_, _>>()?;
-        }
-        if let Some(value) = object.get("loadout") {
-            rules.loadout = array(value, "loadout")?
-                .iter()
-                .map(|value| ItemStack::from_json(value, registry))
-                .collect::<Result<_, _>>()?;
-        }
-        if let Some(value) = object.get("weather") {
-            rules.weather = array(value, "weather")?
-                .iter()
-                .map(|value| weather_from_json(value, registry))
-                .collect::<Result<_, _>>()?;
-        }
-        for (field, values) in [
-            ("bannedBlocks", &mut rules.banned_blocks),
-            ("revealedBlocks", &mut rules.revealed_blocks),
-        ] {
-            if let Some(value) = object.get(field) {
-                *values = read_block_set(value, field, registry)?;
+                        .or_else(|| registry.id(ContentType::Planet, "serpulo"))
+                        .ok_or("Planet registry has no serpulo")?;
+                }
             }
-        }
-        if let Some(value) = object.get("bannedUnits") {
-            rules.banned_units =
-                read_content_set(value, "bannedUnits", ContentType::Unit, registry)?;
-        }
-        if let Some(value) = object.get("researched") {
-            rules.researched = object_set_values(value, "researched")?
-                .map(|value| {
+            "sector" => {
+                rules.sector = if value.is_null() {
+                    None
+                } else {
                     let value = value
                         .as_str()
-                        .ok_or("Rules.researched entries must be content names")?;
-                    registry
-                        .by_name_value(value)
-                        .ok_or_else(|| format!("Unknown research content {value}"))
-                })
-                .collect::<Result<HashSet<ContentValue>, String>>()?;
+                        .ok_or("Rules.sector must be a planet-sector string")?;
+                    let (planet_name, index) = value
+                        .rsplit_once('-')
+                        .ok_or("Rules.sector must contain a planet and index")?;
+                    Some(SectorId {
+                        planet: registry
+                            .id(ContentType::Planet, planet_name)
+                            .ok_or_else(|| format!("Unknown planet {planet_name}"))?,
+                        id: index.parse::<i32>().map_err(|e| e.to_string())?,
+                    })
+                };
+            }
+            "spawns" => {
+                rules.spawns = array(value, "spawns")?
+                    .iter()
+                    .map(|value| super::SpawnGroup::from_json(value, registry))
+                    .collect::<Result<_, _>>()?;
+            }
+            "loadout" => {
+                rules.loadout = array(value, "loadout")?
+                    .iter()
+                    .map(|value| ItemStack::from_json(value, registry))
+                    .collect::<Result<_, _>>()?;
+            }
+            "weather" => {
+                rules.weather = array(value, "weather")?
+                    .iter()
+                    .map(|value| weather_from_json(value, registry))
+                    .collect::<Result<_, _>>()?;
+            }
+            "bannedBlocks" => rules.banned_blocks = read_block_set(value, name, registry)?,
+            "revealedBlocks" => rules.revealed_blocks = read_block_set(value, name, registry)?,
+            "bannedUnits" => {
+                rules.banned_units =
+                    read_content_set(value, "bannedUnits", ContentType::Unit, registry)?;
+            }
+            "researched" => {
+                rules.researched = object_set_values(value, "researched")?
+                    .map(|value| {
+                        let value = value
+                            .as_str()
+                            .ok_or("Rules.researched entries must be content names")?;
+                        registry
+                            .by_name_value(value)
+                            .ok_or_else(|| format!("Unknown research content {value}"))
+                    })
+                    .collect::<Result<HashSet<ContentValue>, String>>()?;
+            }
+            "objectiveFlags" => {
+                rules.objective_flags = object_set_values(value, "objectiveFlags")?
+                    .map(|value| {
+                        serde_json::from_value(value.clone())
+                            .map_err(|error| format!("Rules.objectiveFlags: {error}"))
+                    })
+                    .collect::<Result<_, _>>()?;
+            }
+            "blockLimits" => {
+                let entries = value
+                    .as_object()
+                    .ok_or("Rules.blockLimits must be an object")?;
+                rules.block_limits = entries
+                    .iter()
+                    .map(|(block, value)| {
+                        Ok((
+                            registry.block_reference(read_block_id(registry, block)),
+                            serde_json::from_value(value.clone()).map_err(|e| e.to_string())?,
+                        ))
+                    })
+                    .collect::<Result<_, String>>()?;
+            }
+            "attributes" => {
+                rules.attributes.read_values(attributes, value)?;
+            }
+            "planetBackground" => {
+                rules.planet_background = if value.is_null() {
+                    None
+                } else {
+                    Some(planet_from_json(value, registry)?)
+                };
+            }
+            "objectives" => {
+                rules.objectives = super::MapObjectives::from_json(value, registry)?;
+            }
+            _ => return Ok(false),
         }
-        if let Some(value) = object.get("objectiveFlags") {
-            rules.objective_flags = object_set_values(value, "objectiveFlags")?
-                .map(|value| {
-                    serde_json::from_value(value.clone())
-                        .map_err(|error| format!("Rules.objectiveFlags: {error}"))
-                })
-                .collect::<Result<_, _>>()?;
-        }
-        if let Some(value) = object.get("blockLimits") {
-            let entries = value
-                .as_object()
-                .ok_or("Rules.blockLimits must be an object")?;
-            rules.block_limits = entries
-                .iter()
-                .map(|(block, value)| {
-                    Ok((
-                        registry.block_reference(read_block_id(registry, block)),
-                        serde_json::from_value(value.clone()).map_err(|e| e.to_string())?,
-                    ))
-                })
-                .collect::<Result<_, String>>()?;
-        }
-        if let Some(value) = object.get("attributes") {
-            rules.attributes.read_values(attributes, value)?;
-        }
-        if let Some(value) = object.get("planetBackground") {
-            rules.planet_background = if value.is_null() {
-                None
-            } else {
-                Some(planet_from_json(value, registry)?)
-            };
-        }
-        if let Some(value) = object.get("objectives") {
-            rules.objectives = super::MapObjectives::from_json(value, registry)?;
-        }
-        Ok(())
-    }
-}
-
-// A borrowed single-field view keeps readFields order without copying JSON or
-// serializing any untouched runtime fields through the current registry.
-struct RuleJsonField<'a> {
-    name: &'a str,
-    value: &'a Value,
-}
-impl<'a> RuleJsonField<'a> {
-    fn get(&self, name: &str) -> Option<&'a Value> {
-        (self.name == name).then_some(self.value)
+        Ok(true)
     }
 }
 

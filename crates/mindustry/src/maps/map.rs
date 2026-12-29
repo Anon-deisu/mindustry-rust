@@ -174,13 +174,18 @@ impl Map {
         waves: &mut Waves,
     ) -> Result<Rules, String> {
         let serialized = self.tags.get("rules").map(String::as_str).unwrap_or("{}");
-        // Maps.rules catches every decode/content error and returns a fresh
+        // Map.rules catches every decode/content error and returns a fresh
         // default Rules instance. Keep the caller's mode base only on success.
         let decoded = (|| {
-            let value = crate::io::json_reader::parse(serialized)
+            let value = crate::io::json_reader::parse(&serialized.replace("io.anuke.", ""))
                 .map_err(|error| error.to_string())?;
             let mut rules = Rules::from_json_base(base, &value, registry)?;
-            if rules.planet == Planets::SERPULO && rules.has_env(env::SCORCHING) {
+            // JsonIO reads an explicit null planet as null. Map.rules assigns
+            // serpulo for that case only *after* checking the scorching flag.
+            if !value.get("planet").is_some_and(serde_json::Value::is_null)
+                && rules.planet == Planets::SERPULO
+                && rules.has_env(env::SCORCHING)
+            {
                 rules.planet = Planets::EREKIR;
             }
             if rules.spawns.is_empty() {
@@ -188,7 +193,10 @@ impl Map {
             }
             Ok::<_, String>(rules)
         })();
-        Ok(decoded.unwrap_or_default())
+        Ok(decoded.unwrap_or_else(|error| {
+            eprintln!("[Map] {error}");
+            Rules::default()
+        }))
     }
 
     pub fn filters(
@@ -209,12 +217,7 @@ impl Map {
         if build < 83 && build != -1 && serialized.is_empty() {
             return Ok(Vec::new());
         }
-        // Maps.readFilters falls back to the generated default filter list
-        // when a serialized filter array cannot be decoded.
-        match super::maps::read_filters(serialized, world, registry) {
-            Ok(filters) => Ok(filters),
-            Err(_) => super::maps::read_filters("", world, registry),
-        }
+        super::maps::read_filters(serialized, world, registry)
     }
 
     pub fn apply_filters(

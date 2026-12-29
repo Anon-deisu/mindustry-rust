@@ -154,6 +154,10 @@ pub struct StoredTile {
     pub floor_data: i8,
     pub overlay_data: i8,
     pub extra_data: i32,
+    /// ShortChunkSaveVersion's second setBlock and one-byte data assignment.
+    pub legacy_data: Option<i8>,
+    /// Consecutive blocks call setBlock only, without registering a building.
+    pub block_run_continuation: bool,
 }
 #[derive(Clone, Debug)]
 pub struct StoredTiles {
@@ -180,6 +184,8 @@ impl StoredTiles {
                     floor_data: 0,
                     overlay_data: 0,
                     extra_data: 0,
+                    legacy_data: None,
+                    block_run_continuation: false,
                 })
                 .collect(),
         }
@@ -306,6 +312,7 @@ pub fn read_legacy_map<R: Read>(
             })?;
             for tile in slice {
                 tile.block = block;
+                tile.block_run_continuation = true;
             }
             index += run;
         }
@@ -330,12 +337,10 @@ fn read_map_format<R: Read>(input: &mut Reads<R>, legacy_short: bool) -> io::Res
         let had_building = flags & 1 != 0;
         let old_data = legacy_short && flags & 2 != 0;
         let data = flags & 4 != 0;
-        if data || old_data {
-            data_tiles.insert(index);
-        }
         let tile = &mut tiles.array[index];
         tile.block = block;
         if data {
+            data_tiles.insert(index);
             tile.data = input.read_i8()?;
             tile.floor_data = input.read_i8()?;
             tile.overlay_data = input.read_i8()?;
@@ -356,11 +361,9 @@ fn read_map_format<R: Read>(input: &mut Reads<R>, legacy_short: bool) -> io::Res
             } else {
                 linked_building_tiles.insert(index);
             }
-        } else if old_data || data {
-            if old_data {
-                tile.data = input.read_i8()?;
-            }
-        } else {
+        } else if old_data {
+            tile.legacy_data = Some(input.read_i8()?);
+        } else if !data {
             let run = input.read_u8()? as usize;
             let end = index + run + 1;
             let slice = tiles.array.get_mut(index + 1..end).ok_or_else(|| {
@@ -368,6 +371,7 @@ fn read_map_format<R: Read>(input: &mut Reads<R>, legacy_short: bool) -> io::Res
             })?;
             for tile in slice {
                 tile.block = block;
+                tile.block_run_continuation = true;
             }
             index += run;
         }
@@ -436,11 +440,11 @@ pub fn write_map<W: Write>(output: &mut Writes<W>, map: &StoredMap) -> io::Resul
         let tile = &tiles[index];
         let building = map.buildings.get(&index);
         let has_building = building.is_some() || map.linked_building_tiles.contains(&index);
-        let has_data = map.data_tiles.contains(&index);
+        let has_data = map.data_tiles.contains(&index) || tile.legacy_data.is_some();
         output.write_i16(tile.block)?;
         output.write_u8(has_building as u8 | ((has_data as u8) << 2))?;
         if has_data {
-            output.write_i8(tile.data)?;
+            output.write_i8(tile.legacy_data.unwrap_or(tile.data))?;
             output.write_i8(tile.floor_data)?;
             output.write_i8(tile.overlay_data)?;
             output.write_i32(tile.extra_data)?;
@@ -457,7 +461,10 @@ pub fn write_map<W: Write>(output: &mut Writes<W>, map: &StoredMap) -> io::Resul
             let mut run = 0;
             while index + run + 1 < tiles.len() && run < 255 {
                 let next = &tiles[index + run + 1];
-                if next.block != tile.block || map.data_tiles.contains(&(index + run + 1)) {
+                if next.block != tile.block
+                    || map.data_tiles.contains(&(index + run + 1))
+                    || next.legacy_data.is_some()
+                {
                     break;
                 }
                 run += 1;

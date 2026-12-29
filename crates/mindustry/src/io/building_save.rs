@@ -87,7 +87,7 @@ pub fn capture_map(writer: &EntityWriter<'_>) -> io::Result<StoredMap> {
         }
         if let Some(reference) = tile.build.as_ref() {
             let building = writer.units.building(world, reference);
-            if building.tile == tile.pos() {
+            if building.tile_ref_opt() == Some(&tile.object_ref()) {
                 buildings.insert(index, capture_building(writer, building)?);
             } else {
                 linked_building_tiles.insert(index);

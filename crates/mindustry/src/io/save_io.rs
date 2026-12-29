@@ -1,7 +1,8 @@
 // Source: core/src/mindustry/io/SaveIO.java
+// Source: core/src/mindustry/io/MapIO.java (generatePreview)
 use super::{
     data::{Reads, Writes},
-    save_file_reader::{read_region, read_string_map},
+    save_file_reader::{read_region, read_string_map, skip_chunk},
     type_io::array_length,
 };
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
@@ -205,8 +206,7 @@ pub fn read_document<R: Read>(input: &mut Reads<R>) -> io::Result<SaveDocument> 
 pub fn read_file(file: &Path) -> io::Result<SaveDocument> {
     read_document(&mut get_stream(file)?)
 }
-/// MapIO reads only metadata, patches, content and map for its map preview/info
-/// paths; entities, markers, and custom data remain untouched.
+/// MapIO skips the patch chunk and stops before entities, markers and custom data.
 pub fn read_map_file(file: &Path) -> io::Result<SaveDocument> {
     read_map_document(&mut get_stream(file)?)
 }
@@ -215,6 +215,11 @@ fn read_map_document<R: Read>(input: &mut Reads<R>) -> io::Result<SaveDocument> 
     let version = read_version(input)?;
     let mut regions = Vec::new();
     for &name in region_names(version)? {
+        if name == "patches" {
+            // Save11 places patches after the content header, Save12+ before it.
+            skip_chunk(input)?;
+            continue;
+        }
         let length = array_length(input.read_i32()?)?;
         regions.push(SaveRegion {
             name,
@@ -302,13 +307,16 @@ mod tests {
         let mut bytes = Writes::new(Vec::new());
         bytes.write_all(&super::HEADER).unwrap();
         bytes.write_i32(13).unwrap();
-        for _ in ["meta", "patches", "content", "map"] {
-            bytes.write_i32(0).unwrap();
+        for value in [1, 2, 3, 4] {
+            bytes.write_i32(1).unwrap();
+            bytes.write_u8(value).unwrap();
         }
         bytes.write_i32(100).unwrap();
         let document =
             super::read_map_document(&mut Reads::new(bytes.into_inner().as_slice())).unwrap();
         assert_eq!(document.regions.last().unwrap().name, "map");
-        assert_eq!(document.regions.len(), 4);
+        assert!(document.region("patches").is_none());
+        assert_eq!(document.region("content").unwrap(), &[3]);
+        assert_eq!(document.region("map").unwrap(), &[4]);
     }
 }
