@@ -13,9 +13,13 @@ impl LogicScript {
     pub const MAX_TIMEOUT_MS: i32 = 2000;
     pub fn new(script: String, globals: &GlobalVars) -> Result<Self, AssembleError> {
         let assembler = LAssembler::assemble(&script, true, globals)?;
+        // LogicScript uses a privileged assembler but, unlike runLogicScript,
+        // never changes the freshly constructed executor's access level.
+        let mut executor = LExecutor::load(assembler, 0);
+        executor.privileged = false;
         Ok(Self {
             timeout: 0,
-            executor: LExecutor::load(assembler, 0),
+            executor,
             reset_vars: false,
             script,
         })
