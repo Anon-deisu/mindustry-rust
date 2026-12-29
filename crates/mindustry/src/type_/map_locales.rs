@@ -95,9 +95,11 @@ impl MapLocales {
             None => format!("???{key}???"),
         }
     }
-    pub fn current_locale<'a>(configured: &'a str, system_language: &'a str) -> &'a str {
+    /// Locale.getDefault().getLanguage() applies only to the "default"
+    /// setting. Explicit map keys such as zh_CN retain their country code.
+    pub fn current_locale<'a>(configured: &'a str, default_locale: &'a str) -> &'a str {
         if configured == "default" {
-            system_language
+            default_locale.split('_').next().unwrap()
         } else {
             configured
         }

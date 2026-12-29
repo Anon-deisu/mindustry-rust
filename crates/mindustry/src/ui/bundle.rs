@@ -4,10 +4,39 @@
 
 use std::{borrow::Cow, collections::BTreeMap, fmt::Write};
 
+/// The process default before Vars.loadSettings selects a translation.
+/// Android and iOS clients obtain it from their platform display instead.
+pub fn system_locale() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetUserDefaultLocaleName(name: *mut u16, length: i32) -> i32;
+        }
+        let mut name = [0u16; 85];
+        let length = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), name.len() as i32) };
+        String::from_utf16(&name[..(length - 1) as usize])
+            .unwrap()
+            .replace('-', "_")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let locale = ["LC_ALL", "LC_CTYPE", "LANG"].into_iter()
+            .filter_map(|key| std::env::var(key).ok())
+            .find(|value| !value.is_empty());
+        match locale.as_deref().unwrap_or("C").split(['.', '@']).next().unwrap() {
+            "C" | "POSIX" => "en_US".into(),
+            name => name.replace('-', "_"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Bundle {
     entries: BTreeMap<String, String>,
     locale: String,
+    // Locale.getDefault() is independent of the matched translation file.
+    default_locale: String,
     parent: Option<Box<Bundle>>,
     // createEmptyBundle uses the simple formatter. setLocale selects MessageFormat
     // for files, including the root bundle whose locale is also the empty string.
@@ -22,12 +51,22 @@ impl Bundle {
         Self {
             entries: BTreeMap::new(),
             locale: locale.into(),
+            default_locale: parent.default_locale.clone(),
             parent: Some(Box::new(parent)),
             use_message_format: true,
         }
     }
     pub fn locale(&self) -> &str {
         &self.locale
+    }
+    pub fn default_locale(&self) -> &str {
+        &self.default_locale
+    }
+    pub fn set_default_locale(&mut self, locale: &str) {
+        self.default_locale = locale.to_owned();
+        if let Some(parent) = self.parent_mut() {
+            parent.set_default_locale(locale);
+        }
     }
     pub fn parent(&self) -> Option<&Bundle> {
         self.parent.as_deref()
@@ -47,6 +86,7 @@ impl Bundle {
     pub fn parse_locale(source: &str, locale: &str) -> Result<Self, String> {
         let mut bundle = Self {
             locale: locale.to_owned(),
+            default_locale: locale.to_owned(),
             use_message_format: true,
             ..Self::default()
         };

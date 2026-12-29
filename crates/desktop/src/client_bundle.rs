@@ -60,6 +60,9 @@ fn read_bundle(
             break;
         }
     }
+    if let Some(bundle) = &mut bundle {
+        bundle.set_default_locale(default_locale);
+    }
     Ok(bundle)
 }
 
