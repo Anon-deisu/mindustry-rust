@@ -249,6 +249,8 @@ pub struct LogisticsRuntime {
     pub power_events: Vec<PowerEvent>,
     pub pending_power_autolinks: BTreeSet<TilePosition>,
     pub allow_core_unloaders: bool,
+    /// Control.lastDamagedCore is the original receiver, even if its tile is recaptured.
+    pub last_damaged_core: Option<crate::world::BuildingRef>,
     /// CoreBlock.itemTaken requires the campaign SectorInfo service; its
     /// synchronous consumer is part of the campaign runtime context wiring.
     pub item_taken_events: Vec<(TilePosition, ContentId)>,

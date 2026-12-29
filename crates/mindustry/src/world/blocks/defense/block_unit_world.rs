@@ -5,6 +5,7 @@
 // Source: core/src/mindustry/world/blocks/ConstructBlock.java
 // Source: core/src/mindustry/world/blocks/defense/ShieldWall.java
 // Source: core/src/mindustry/world/blocks/defense/turrets/Turret.java
+// Source: core/src/mindustry/world/blocks/storage/CoreBlock.java
 // Source: Arc/arc-core/src/arc/struct/ObjectSet.java
 use crate::{
     ContentId, TeamId,
@@ -429,13 +430,36 @@ pub fn damage_building_base_ref(
     mut detached_unit: Option<&mut Unit>,
     mut detached_building: Option<&mut Building>,
 ) -> io::Result<()> {
-    let building = resolve_building(
+    let mut building = resolve_building(
         world,
         units,
         reference,
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
+    // CoreBuild.damage(float) runs before Building.damage's dead check and health change.
+    if is_core(world, building)
+        && frame
+            .services
+            .local_player_id
+            .is_some_and(|id| frame.players.player(id).team == building.team)
+    {
+        world.logistics.last_damaged_core = Some(reference.clone());
+        frame.fire_trigger_with_detached(
+            world,
+            units,
+            crate::game::event_type::Trigger::TeamCoreDamage,
+            detached_unit.as_deref_mut(),
+            detached_building.as_deref_mut(),
+        )?;
+        building = resolve_building(
+            world,
+            units,
+            reference,
+            detached_unit.as_deref(),
+            detached_building.as_deref(),
+        );
+    }
     if building.dead {
         return Ok(());
     }
